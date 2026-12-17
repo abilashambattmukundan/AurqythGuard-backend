@@ -26,6 +26,7 @@ public static class DependencyInjection
         };
         services.AddSingleton(jwt);
         services.AddScoped<ITokenService, TokenService>();
+        services.AddScoped<SessionService>();
         return services;
     }
 }
