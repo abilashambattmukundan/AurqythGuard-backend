@@ -32,7 +32,7 @@ public static class DependencyInjection
         services.AddScoped<SessionService>();
         services.AddScoped<AuditWriter>();
         services.AddSingleton<IEmployeeDocumentStorage, LocalEmployeeDocumentStorage>();
-        services.AddHttpClient();
+        services.AddSingleton<HttpClient>();
         services.AddSingleton<INotificationSender, WebhookNotificationSender>();
         services.AddHostedService<NotificationOutboxWorker>();
         return services;
