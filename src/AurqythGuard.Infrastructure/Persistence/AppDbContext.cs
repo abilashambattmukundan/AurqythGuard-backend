@@ -18,5 +18,11 @@ m.Entity<WorkSchedule>(e=>{e.ToTable("work_schedules");e.HasKey(x=>x.Id);e.HasIn
 m.Entity<Visit>(e=>{e.ToTable("visits");e.HasKey(x=>x.Id);e.HasIndex(x=>new{x.TenantId,x.EmployeeId,x.PlannedAt});e.Property(x=>x.State).HasConversion<string>();e.Property(x=>x.Title).HasMaxLength(180);});
 m.Entity<EmployeeRequest>(e=>{e.ToTable("employee_requests");e.HasKey(x=>x.Id);e.HasIndex(x=>new{x.TenantId,x.EmployeeId,x.State});e.Property(x=>x.State).HasConversion<string>();e.Property(x=>x.Category).HasMaxLength(80);e.Property(x=>x.Description).HasMaxLength(2000);e.Property(x=>x.ResolutionNote).HasMaxLength(1000);});
 m.Entity<ExpenseClaim>(e=>{e.ToTable("expense_claims");e.HasKey(x=>x.Id);e.HasIndex(x=>new{x.TenantId,x.EmployeeId,x.State});e.Property(x=>x.State).HasConversion<string>();e.Property(x=>x.Amount).HasPrecision(18,2);e.Property(x=>x.Currency).HasMaxLength(3);e.Property(x=>x.Description).HasMaxLength(1000);});
-m.Entity<AuditEntry>(e=>{e.ToTable("audit_entries");e.HasKey(x=>x.Id);e.HasIndex(x=>new{x.TenantId,x.CreatedAt});e.Property(x=>x.Action).HasMaxLength(100);e.Property(x=>x.ResourceType).HasMaxLength(100);e.Property(x=>x.ResourceId).HasMaxLength(128);e.Property(x=>x.CorrelationId).HasMaxLength(128);});}
+m.Entity<AuditEntry>(e=>{e.ToTable("audit_entries");e.HasKey(x=>x.Id);e.HasIndex(x=>new{x.TenantId,x.CreatedAt});e.Property(x=>x.Action).HasMaxLength(100);e.Property(x=>x.ResourceType).HasMaxLength(100);e.Property(x=>x.ResourceId).HasMaxLength(128);e.Property(x=>x.CorrelationId).HasMaxLength(128);});
+foreach (var entityType in m.Model.GetEntityTypes())
+{
+    var version = entityType.FindProperty(nameof(AurqythGuard.Domain.Common.Entity.Version));
+    if (version is not null) version.IsConcurrencyToken = true;
+}
+}
 public override Task<int> SaveChangesAsync(CancellationToken ct=default){foreach(var entry in ChangeTracker.Entries().Where(x=>x.State==EntityState.Modified))if(entry.Entity is AurqythGuard.Domain.Common.Entity entity)entity.Touch();return base.SaveChangesAsync(ct);}}
