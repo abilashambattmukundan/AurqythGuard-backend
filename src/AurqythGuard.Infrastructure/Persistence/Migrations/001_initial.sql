@@ -24,3 +24,43 @@ CREATE TABLE IF NOT EXISTS expense_claims (id uuid PRIMARY KEY,created_at timest
 CREATE INDEX IF NOT EXISTS ix_expense_claims_state ON expense_claims(tenant_id,employee_id,state);
 CREATE TABLE IF NOT EXISTS audit_entries (id uuid PRIMARY KEY,created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL,version bigint NOT NULL,tenant_id uuid NOT NULL REFERENCES tenants(id),actor_user_id uuid,action varchar(100) NOT NULL,resource_type varchar(100) NOT NULL,resource_id varchar(128) NOT NULL,correlation_id varchar(128));
 CREATE INDEX IF NOT EXISTS ix_audit_entries_tenant_created ON audit_entries(tenant_id,created_at);
+
+CREATE TABLE IF NOT EXISTS geofences (
+ id uuid PRIMARY KEY,created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL,version bigint NOT NULL,
+ tenant_id uuid NOT NULL REFERENCES tenants(id),branch_id uuid NOT NULL REFERENCES branches(id),
+ latitude double precision NOT NULL,longitude double precision NOT NULL,radius_meters double precision NOT NULL,
+ max_accuracy_meters double precision NOT NULL,is_enabled boolean NOT NULL,UNIQUE(tenant_id,branch_id)
+);
+CREATE TABLE IF NOT EXISTS attendance_correction_requests (
+ id uuid PRIMARY KEY,created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL,version bigint NOT NULL,
+ tenant_id uuid NOT NULL REFERENCES tenants(id),employee_id uuid NOT NULL REFERENCES employees(id),
+ attendance_record_id uuid NOT NULL REFERENCES attendance_records(id),proposed_time timestamptz NOT NULL,
+ reason varchar(1000) NOT NULL,state varchar(32) NOT NULL,reviewed_by uuid,reviewed_at timestamptz,review_note varchar(1000)
+);
+CREATE INDEX IF NOT EXISTS ix_attendance_corrections_employee_state ON attendance_correction_requests(tenant_id,employee_id,state);
+CREATE TABLE IF NOT EXISTS task_assignments (
+ id uuid PRIMARY KEY,created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL,version bigint NOT NULL,
+ tenant_id uuid NOT NULL REFERENCES tenants(id),branch_id uuid NOT NULL REFERENCES branches(id),employee_id uuid NOT NULL REFERENCES employees(id),
+ title varchar(180) NOT NULL,description varchar(2000) NOT NULL,due_at timestamptz,status varchar(32) NOT NULL,completed_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS ix_task_assignments_employee_status_due ON task_assignments(tenant_id,employee_id,status,due_at);
+CREATE TABLE IF NOT EXISTS leave_requests (
+ id uuid PRIMARY KEY,created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL,version bigint NOT NULL,
+ tenant_id uuid NOT NULL REFERENCES tenants(id),employee_id uuid NOT NULL REFERENCES employees(id),
+ start_date date NOT NULL,end_date date NOT NULL,leave_type varchar(80) NOT NULL,reason varchar(2000) NOT NULL,
+ state varchar(32) NOT NULL,reviewed_by uuid,reviewed_at timestamptz,review_note varchar(1000)
+);
+CREATE INDEX IF NOT EXISTS ix_leave_requests_employee_state ON leave_requests(tenant_id,employee_id,state);
+CREATE TABLE IF NOT EXISTS device_registrations (
+ id uuid PRIMARY KEY,created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL,version bigint NOT NULL,
+ tenant_id uuid NOT NULL REFERENCES tenants(id),employee_id uuid NOT NULL REFERENCES employees(id),
+ device_id varchar(128) NOT NULL,platform varchar(32) NOT NULL,public_key_hash varchar(128) NOT NULL,
+ last_seen_at timestamptz NOT NULL,revoked_at timestamptz,UNIQUE(tenant_id,employee_id,device_id)
+);
+CREATE TABLE IF NOT EXISTS notification_outbox (
+ id uuid PRIMARY KEY,created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL,version bigint NOT NULL,
+ tenant_id uuid NOT NULL REFERENCES tenants(id),user_id uuid,channel varchar(40) NOT NULL,template varchar(120) NOT NULL,
+ payload jsonb NOT NULL,state varchar(32) NOT NULL,attempt_count integer NOT NULL,next_attempt_at timestamptz NOT NULL,
+ delivered_at timestamptz,last_error varchar(2000)
+);
+CREATE INDEX IF NOT EXISTS ix_notification_outbox_state_next_attempt ON notification_outbox(state,next_attempt_at);
