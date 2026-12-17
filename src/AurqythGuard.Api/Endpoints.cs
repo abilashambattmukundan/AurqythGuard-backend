@@ -29,7 +29,7 @@ public static class Endpoints
         api.MapPost("/identity/mfa/enroll", EnrollMfa).RequireAuthorization();
         api.MapPost("/identity/mfa/confirm", ConfirmMfa).RequireAuthorization();
         api.MapPost("/identity/mfa/disable", DisableMfa).RequireAuthorization();
-        api.Post("/identity/mfa/recovery-codes", RegenerateRecoveryCodes).RequireAuthorization();
+        api.MapPost("/identity/mfa/recovery-codes", RegenerateRecoveryCodes).RequireAuthorization();
         api.MapGet("/identity/me", (ICurrentActor actor) => actor.IsAuthenticated
             ? Results.Ok(new { userId = actor.UserId, tenantId = actor.TenantId, employeeId = actor.EmployeeId })
             : Results.Unauthorized()).RequireAuthorization();
