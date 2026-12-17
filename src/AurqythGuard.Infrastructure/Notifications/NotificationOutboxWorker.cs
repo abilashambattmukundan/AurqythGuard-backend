@@ -48,7 +48,7 @@ public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, ILogge
         {
             try
             {
-                await sender.SendAsync(message.Channel, message.Template, message.Payload, ct);
+                await sender.SendAsync(message.Id, message.Channel, message.Template, message.Payload, ct);
                 message.MarkDelivered();
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
