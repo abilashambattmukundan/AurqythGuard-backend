@@ -9,7 +9,7 @@ The following internal roles must use Microsoft Entra ID: Company Owner (`Owner`
 1. Create a single-tenant Microsoft Entra application registration for AurqythGuard's web client.
 2. Configure the SPA redirect URI to the deployed frontend origin (and the local development origin when needed).
 3. Use OpenID Connect `openid profile email` scopes. Do not create a client secret in the browser.
-4. Configure backend `Entra:TenantId` with the directory tenant GUID and `Entra:ClientId` with the SPA application client ID. Configure frontend `VITE_ENTRA_TENANT_ID` and `VITE_ENTRA_CLIENT_ID` with the same values.
+4. Create a separate API app registration and expose a delegated `access_as_user` scope. Configure backend `Entra:TenantId` with the directory tenant GUID and `Entra:ApiClientId` with the API app registration's client ID. Configure frontend `VITE_ENTRA_TENANT_ID`, `VITE_ENTRA_CLIENT_ID` (SPA client ID), and `VITE_ENTRA_API_SCOPE` (for example `api://<api-client-id>/access_as_user`). Authorize the SPA registration for that delegated API scope.
 5. Keep the API HTTPS-only in production and configure the exact frontend origin in CORS.
 
 ## Link administrator directory identities
@@ -31,6 +31,6 @@ Verify exactly one row was updated. The database enforces uniqueness of each Ent
 
 ## Exchange flow
 
-The frontend obtains an Entra ID token using MSAL and sends it as a bearer token to `POST /api/v1/identity/entra` with `X-Client-Type: web`. The API validates issuer, audience, signature, lifetime, `oid` and `tid`, resolves the pre-linked user, verifies that the internal role is Entra-only, and issues an AurqythGuard access token plus an HttpOnly refresh cookie. Subsequent API calls use AurqythGuard tokens and existing tenant-scoped permission policies.
+The frontend obtains an Entra access token for the exposed API scope using MSAL and sends it as a bearer token to `POST /api/v1/identity/entra` with `X-Client-Type: web`. The API validates issuer, audience, signature, lifetime, `oid` and `tid`, resolves the pre-linked user, verifies that the internal role is Entra-only, and issues an AurqythGuard access token plus an HttpOnly refresh cookie. Subsequent API calls use AurqythGuard tokens and existing tenant-scoped permission policies.
 
 The legacy password endpoint rejects all Entra-only administrator roles. Employees and customers continue using `POST /identity/login`; no Entra login is required for those users.
