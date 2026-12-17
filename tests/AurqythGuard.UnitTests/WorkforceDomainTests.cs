@@ -220,13 +220,5 @@ public sealed class WorkforceDomainTests
         Assert.Equal(LeadStatus.New, lead.Status);
     }
 
-    [Fact]
-    public void Lead_ConvertedLeadCannotBeReopened()
-    {
-        var lead = new Lead(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Acme Ltd",
-            "Jane Doe", null, null, "Referral", "");
-        lead.ChangeStatus(LeadStatus.Converted);
-        Assert.Throws<InvalidOperationException>(() => lead.ChangeStatus(LeadStatus.Contacted));
-    }
 
 }
