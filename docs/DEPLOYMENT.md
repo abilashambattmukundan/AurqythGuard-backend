@@ -28,7 +28,8 @@ The webhook adapter is provider-neutral. Connect it to a controlled integration 
 ## First deployment
 1. Provision host, private network, TLS proxy, PostgreSQL backups and encrypted persistent volumes.
 2. Copy the environment file and verify every production-required setting.
-3. For a fresh PostgreSQL volume, Docker Compose runs schema scripts 001_initial.sql, 002_work_mode_policies.sql, 003_crm_leads_followups.sql and 004_employee_mobile_workspace.sql in filename order.\n4. Run docker compose up -d --build.
+3. For a fresh PostgreSQL volume, Docker Compose runs schema scripts 001_initial.sql, 002_work_mode_policies.sql, 003_crm_leads_followups.sql and 004_employee_mobile_workspace.sql in filename order.
+4. Run docker compose up -d --build.
 5. Verify GET /health/ready through the private health route and GET /api/v1/health through the TLS proxy.
 6. Bootstrap the first tenant owner once using the server-side enrollment key; never put it in the client app.
 7. Set Bootstrap__Enabled=false and remove the bootstrap secret after provisioning; restart the API. Bootstrap is rejected when disabled.
