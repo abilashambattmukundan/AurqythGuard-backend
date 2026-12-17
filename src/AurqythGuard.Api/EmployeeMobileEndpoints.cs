@@ -19,6 +19,7 @@ public sealed record PublishEmployeeNotificationRequest(Guid EmployeeId,string T
 public sealed record CreateCustomerVerificationRequest(string CustomerReference,string Email);
 public sealed record VerifyCustomerCodeRequest(string Code);
 public sealed record DocumentAcknowledgementRequest(bool Acknowledge,string ConsentText);
+public sealed record VisitLocationRequest(double Latitude,double Longitude,double AccuracyMeters,DateTimeOffset CapturedAt,string Event);
 public sealed record EmployeePrivacyRequest(bool LocationForAttendance,bool LocationForVisits,bool PushNotifications,bool ProductUpdates);
 
 public static class EmployeeMobileEndpoints
@@ -43,6 +44,7 @@ public static class EmployeeMobileEndpoints
         group.MapGet("/crm/leads/me",MyLeads);
         group.MapPost("/crm/leads/{leadId:guid}/follow-ups/me",CreateMyLeadFollowUp);
         group.MapPost("/visits/me/{visitId:guid}/evidence",UploadVisitEvidence).DisableAntiforgery();
+        group.MapPost("/visits/me/{visitId:guid}/location",RecordVisitLocation);
         group.MapPost("/expenses/me/{expenseId:guid}/evidence",UploadExpenseEvidence).DisableAntiforgery();
         group.MapGet("/expenses/me/{expenseId:guid}/evidence/{evidenceId:guid}",DownloadExpenseEvidence);
         group.MapGet("/visits/me/{visitId:guid}/evidence/{evidenceId:guid}",DownloadVisitEvidence);
@@ -211,6 +213,26 @@ public static class EmployeeMobileEndpoints
         }catch{await storage.DeleteAsync(key,ct);throw;}
     }
 
+
+
+    private static async Task<IResult> RecordVisitLocation(Guid visitId,VisitLocationRequest request,AppDbContext db,
+        ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        if(request.Latitude is <-90 or >90||request.Longitude is <-180 or >180||request.AccuracyMeters is <0 or >1000)
+            return Results.BadRequest(new{code="invalid_location",message="Valid coordinates and accuracy up to 1000 metres are required."});
+        if(request.CapturedAt>DateTimeOffset.UtcNow.AddMinutes(5)||request.CapturedAt<DateTimeOffset.UtcNow.AddHours(-1))
+            return Results.BadRequest(new{code="invalid_timestamp",message="Visit location timestamp is outside the accepted window."});
+        if(request.Event is not ("start" or "complete"))return Results.BadRequest(new{code="invalid_event",message="Event must be start or complete."});
+        var visit=await db.Visits.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==visitId&&x.TenantId==tenantId&&x.EmployeeId==employeeId,ct);
+        if(visit is null)return Results.NotFound();
+        var payload=JsonSerializer.Serialize(new{visitId,eventType=request.Event,latitude=request.Latitude,longitude=request.Longitude,
+            accuracyMeters=request.AccuracyMeters,capturedAt=request.CapturedAt});
+        var item=new EmployeeWorkspaceItem(tenantId,employeeId,null,"activity","Visit "+request.Event+" location",
+            "Location captured during an explicit visit action.",payload);
+        db.EmployeeWorkspaceItems.Add(item);await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/mobile/activity/{item.Id}",new{id=item.Id,visitId,request.Event,request.CapturedAt});
+    }
 
     private static async Task<IResult> UploadExpenseEvidence(Guid expenseId,IFormFile file,AppDbContext db,ICurrentActor actor,
         AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,CancellationToken ct)
