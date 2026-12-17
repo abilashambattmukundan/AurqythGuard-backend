@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Net;
 using Microsoft.AspNetCore.Mvc.Testing;
 
@@ -35,6 +36,25 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
     public async Task AttendanceHistory_RequiresBearerAuthentication()
     {
         var response = await _client.GetAsync("/api/v1/attendance/me");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+
+    [Fact]
+    public async Task PasswordResetRequest_DoesNotRevealUnknownAccount()
+    {
+        var response = await _client.PostAsJsonAsync("/api/v1/identity/password-reset/request",
+            new { tenantCode = "UNKNOWN", email = "unknown@example.test" });
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("not found", body, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task InvitationAcceptance_RejectsUnknownToken()
+    {
+        var response = await _client.PostAsJsonAsync("/api/v1/identity/invitations/accept",
+            new { token = "invalid-token", password = "long-enough-password-123", displayName = "Test" });
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
