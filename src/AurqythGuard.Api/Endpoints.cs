@@ -128,13 +128,13 @@ public static class Endpoints
         return Results.Ok(rows);
     }
 
-    private static async Task<IResult> DownloadEmployeeDocument(Guid documentId,AppDbContext db,ICurrentActor actor,
+    private static async Task<IResult> DownloadEmployeeDocument(Guid documentId,AppDbContext db,ICurrentActor actor,HttpContext http,
         AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,CancellationToken ct)
     {
         if(actor.TenantId is null)return Results.Forbid();
         var document=await db.EmployeeDocuments.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==documentId&&x.TenantId==actor.TenantId&&x.DeletedAt==null,ct);
         if(document is null)return Results.NotFound();
-        if(actor.EmployeeId!=document.EmployeeId)return Results.Forbid();
+        if(actor.EmployeeId!=document.EmployeeId&&!http.User.HasClaim("permission","employee.read"))return Results.Forbid();
         var stream=await storage.OpenReadAsync(document.StorageKey,ct);
         return stream is null?Results.NotFound():Results.File(stream,document.ContentType,document.Name);
     }
