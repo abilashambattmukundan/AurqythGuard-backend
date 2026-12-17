@@ -449,7 +449,14 @@ public static class EmployeeMobileEndpoints
         var item=new EmployeeWorkspaceItem(tenantId,employee.Id,employee.BranchId,"notifications",request.Title,request.Message,payload);
         db.EmployeeWorkspaceItems.Add(item);
         var user=await db.Users.AsNoTracking().FirstOrDefaultAsync(x=>x.TenantId==tenantId&&x.EmployeeId==employee.Id&&x.IsActive,ct);
-        if(user is not null)db.NotificationOutbox.Add(new NotificationOutbox(tenantId,user.Id,"webhook","employee-notification",JsonSerializer.Serialize(new{userId=user.Id,employeeId=employee.Id,title=request.Title,message=request.Message,category=request.Category??"general",notificationId=item.Id})));
+        var preferenceJson=await db.EmployeeWorkspaceItems.AsNoTracking().Where(x=>x.TenantId==tenantId&&x.EmployeeId==employee.Id&&x.Category=="privacy-preferences")
+            .OrderByDescending(x=>x.CreatedAt).Select(x=>x.PayloadJson).FirstOrDefaultAsync(ct);
+        var pushEnabled=true;
+        if(!string.IsNullOrWhiteSpace(preferenceJson)){
+            try{using var preferences=JsonDocument.Parse(preferenceJson);if(preferences.RootElement.TryGetProperty("pushNotifications",out var enabled))pushEnabled=enabled.GetBoolean();}
+            catch(JsonException){pushEnabled=false;}
+        }
+        if(user is not null&&pushEnabled)db.NotificationOutbox.Add(new NotificationOutbox(tenantId,user.Id,"webhook","employee-notification",JsonSerializer.Serialize(new{userId=user.Id,employeeId=employee.Id,title=request.Title,message=request.Message,category=request.Category??"general",notificationId=item.Id})));
         await db.SaveChangesAsync(ct);
         return Results.Created($"/api/v1/mobile/notifications/{item.Id}",new{id=item.Id,employeeId=employee.Id,title=item.Title,status=item.Status});
     }
