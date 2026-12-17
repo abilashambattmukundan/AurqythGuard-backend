@@ -13,6 +13,7 @@ using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddDataProtection();
 builder.Services.AddScoped<ICurrentActor, CurrentActor>();
 var jwt = new JwtOptions
 {
@@ -43,7 +44,7 @@ else
 }
 builder.Services.AddAuthorization(options =>
 {
-    foreach (var permission in new[] { "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read" })
+    foreach (var permission in new[] { "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage" })
     {
         var code = permission;
         options.AddPolicy("permission:" + code, policy => policy.RequireAuthenticatedUser().RequireClaim("permission", code));
