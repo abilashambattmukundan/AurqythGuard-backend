@@ -131,7 +131,7 @@ public static class EmployeeMobileEndpoints
         var lead=await db.Leads.FirstOrDefaultAsync(x=>x.Id==leadId&&x.TenantId==tenantId&&x.AssignedEmployeeId==employeeId,ct);
         if(lead is null)return Results.NotFound();
         var scheduled=DateTimeOffset.UtcNow.AddDays(1);
-        if(request.Payload is { } payload&&payload.Value.TryGetProperty("scheduledAt",out var date)&&date.TryGetDateTimeOffset(out var parsed))scheduled=parsed;
+        if(request.Payload is JsonElement payload&&payload.ValueKind==JsonValueKind.Object&&payload.TryGetProperty("scheduledAt",out var date)&&date.TryGetDateTimeOffset(out var parsed))scheduled=parsed;
         try{var followUp=new AurqythGuard.Domain.Crm.LeadFollowUp(tenantId,leadId,employeeId,scheduled,request.Description??request.Title);db.LeadFollowUps.Add(followUp);await db.SaveChangesAsync(ct);
             return Results.Created($"/api/v1/crm/leads/{leadId}/follow-ups/{followUp.Id}",new{id=followUp.Id,scheduledAt=followUp.ScheduledAt,notes=followUp.Notes});}
         catch(ArgumentException ex){return Results.BadRequest(new{code="validation",message=ex.Message});}
