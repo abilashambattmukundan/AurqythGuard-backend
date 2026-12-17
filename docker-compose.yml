@@ -1,18 +1,47 @@
 services:
   postgres:
     image: postgres:17
+    restart: unless-stopped
     environment:
       POSTGRES_DB: aurqythguard
       POSTGRES_USER: aurqythguard
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-development-only}
-    ports: ["5432:5432"]
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
-      - "aurqythguard-postgres:/var/lib/postgresql/data"
-      - "./src/AurqythGuard.Infrastructure/Persistence/Migrations/001_initial.sql:/docker-entrypoint-initdb.d/001_initial.sql:ro"
+      - aurqythguard-postgres:/var/lib/postgresql/data
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/001_initial.sql:/docker-entrypoint-initdb.d/001_initial.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U aurqythguard -d aurqythguard"]
       interval: 5s
       timeout: 3s
       retries: 20
+    networks: [backend]
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: 8080
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=aurqythguard;Username=aurqythguard;Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      DataProtection__KeysPath: /var/lib/aurqythguard/keyring
+      Documents__Root: /var/lib/aurqythguard/documents
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - aurqythguard-api-data:/var/lib/aurqythguard
+    networks: [backend]
+
 volumes:
   aurqythguard-postgres:
+  aurqythguard-api-data:
+
+networks:
+  backend:
+    driver: bridge
