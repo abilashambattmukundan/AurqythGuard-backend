@@ -25,7 +25,15 @@ public sealed class PostgresConcurrencyTests
         var employee=new Employee(tenant.Id,branch.Id,"C"+Guid.NewGuid().ToString("N")[..8].ToUpperInvariant(),"Test","User","concurrency@example.test","000");
         var user=new User(tenant.Id,employee.Id,employee.Email,"test-hash","Concurrency Test");
         var token=new PasswordResetToken(tenant.Id,user.Id,Guid.NewGuid().ToString("N"),DateTimeOffset.UtcNow.AddMinutes(10));
-        firstDb.AddRange(tenant,branch,employee,user,token);
+        firstDb.Tenants.Add(tenant);
+        await firstDb.SaveChangesAsync();
+        firstDb.Branches.Add(branch);
+        await firstDb.SaveChangesAsync();
+        firstDb.Employees.Add(employee);
+        await firstDb.SaveChangesAsync();
+        firstDb.Users.Add(user);
+        await firstDb.SaveChangesAsync();
+        firstDb.PasswordResetTokens.Add(token);
         await firstDb.SaveChangesAsync();
 
         await using var secondDb=new AppDbContext(options);
