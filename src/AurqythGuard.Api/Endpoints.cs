@@ -32,6 +32,7 @@ public static class Endpoints
         api.MapPost("/employees", CreateEmployee).RequireAuthorization("permission:employee.manage");
         api.MapGet("/employees", ListEmployees).RequireAuthorization("permission:employee.read");
         api.MapPost("/attendance/events", RecordAttendance).RequireAuthorization("permission:attendance.record");
+        api.MapPost("/attendance/sync", SyncAttendance).RequireAuthorization("permission:attendance.record");
         api.MapGet("/attendance/me", MyAttendance).RequireAuthorization();
         api.MapPost("/attendance/qr-challenges", CreateQrChallenge).RequireAuthorization("permission:attendance.qr.issue").RequireRateLimiting("qr");
         api.MapPost("/attendance/qr-redeem", RedeemQr).RequireAuthorization("permission:attendance.record").RequireRateLimiting("qr");
@@ -501,6 +502,117 @@ public static class Endpoints
         }
         return Results.Created($"/api/v1/attendance/events/{record.Id}",
             new AttendanceResponse(record.Id, record.EventType.ToString(), record.OccurredAt, record.Status.ToString(), false));
+    }
+
+    private static async Task<IResult> SyncAttendance(AttendanceSyncRequest request, AppDbContext db,
+        ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
+        if (request.Events is null || request.Events.Count is < 1 or > 50)
+            return Results.BadRequest(new ApiError("invalid_batch", "Attendance sync must contain between 1 and 50 events.", null));
+        var employee = await db.Employees.AsNoTracking().FirstOrDefaultAsync(
+            x => x.Id == actor.EmployeeId && x.TenantId == actor.TenantId && x.Status == EmploymentStatus.Active, ct);
+        if (employee is null) return Results.Forbid();
+
+        var results = new List<AttendanceSyncItemResult>();
+        var accepted = 0;
+        var duplicate = 0;
+        var rejected = 0;
+        var ordered = request.Events.OrderBy(x => x.OccurredAt).ToList();
+
+        foreach (var item in ordered)
+        {
+            if (string.IsNullOrWhiteSpace(item.IdempotencyKey) ||
+                !Enum.TryParse<AttendanceEventType>(item.EventType, true, out var eventType) ||
+                !Enum.TryParse<AttendanceSource>(item.Source, true, out var source))
+            {
+                rejected++;
+                results.Add(new AttendanceSyncItemResult(item.IdempotencyKey, "rejected", null, "invalid_event", "Event type, source and idempotency key are required."));
+                continue;
+            }
+
+            var already = await db.AttendanceRecords.AsNoTracking().FirstOrDefaultAsync(
+                x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId && x.IdempotencyKey == item.IdempotencyKey, ct);
+            if (already is not null)
+            {
+                duplicate++;
+                results.Add(new AttendanceSyncItemResult(item.IdempotencyKey, "duplicate", already.Id, null, null));
+                continue;
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            if (item.OccurredAt > now.AddMinutes(5) || item.OccurredAt < now.AddDays(-7))
+            {
+                rejected++;
+                results.Add(new AttendanceSyncItemResult(item.IdempotencyKey, "rejected", null, "timestamp_out_of_range", "Timestamp is outside the accepted offline synchronization window."));
+                continue;
+            }
+
+            if (source == AttendanceSource.Gps)
+            {
+                if (item.Latitude is null || item.Longitude is null || item.AccuracyMeters is null)
+                {
+                    rejected++;
+                    results.Add(new AttendanceSyncItemResult(item.IdempotencyKey, "rejected", null, "gps_required", "GPS coordinates and accuracy are required for GPS source events."));
+                    continue;
+                }
+                var fence = await db.Geofences.AsNoTracking().FirstOrDefaultAsync(
+                    x => x.TenantId == actor.TenantId && x.BranchId == employee.BranchId && x.IsEnabled, ct);
+                if (fence is not null && !fence.Contains(item.Latitude.Value, item.Longitude.Value, item.AccuracyMeters.Value))
+                {
+                    rejected++;
+                    results.Add(new AttendanceSyncItemResult(item.IdempotencyKey, "rejected", null, "outside_geofence", "GPS evidence is outside the configured geofence."));
+                    continue;
+                }
+            }
+
+            var previous = await db.AttendanceRecords.AsNoTracking()
+                .Where(x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId && x.OccurredAt <= item.OccurredAt && x.Status == AttendanceStatus.Accepted)
+                .OrderByDescending(x => x.OccurredAt).FirstOrDefaultAsync(ct);
+            var allowed = eventType switch
+            {
+                AttendanceEventType.CheckIn => previous?.EventType is null or AttendanceEventType.CheckOut,
+                AttendanceEventType.BreakStart => previous?.EventType is AttendanceEventType.CheckIn or AttendanceEventType.BreakEnd,
+                AttendanceEventType.BreakEnd => previous?.EventType == AttendanceEventType.BreakStart,
+                AttendanceEventType.CheckOut => previous?.EventType is AttendanceEventType.CheckIn or AttendanceEventType.BreakEnd,
+                _ => false
+            };
+            if (!allowed)
+            {
+                rejected++;
+                results.Add(new AttendanceSyncItemResult(item.IdempotencyKey, "rejected", null, "invalid_transition", "Event does not follow the previous attendance state."));
+                continue;
+            }
+
+            var record = new AttendanceRecord(actor.TenantId.Value, employee.BranchId, employee.Id,
+                eventType, item.OccurredAt, source, item.IdempotencyKey, item.Latitude, item.Longitude,
+                item.AccuracyMeters, item.EvidenceReference);
+            db.AttendanceRecords.Add(record);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                accepted++;
+                results.Add(new AttendanceSyncItemResult(item.IdempotencyKey, "accepted", record.Id, null, null));
+            }
+            catch (DbUpdateException)
+            {
+                db.ChangeTracker.Clear();
+                var raced = await db.AttendanceRecords.AsNoTracking().FirstOrDefaultAsync(
+                    x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId && x.IdempotencyKey == item.IdempotencyKey, ct);
+                if (raced is not null)
+                {
+                    duplicate++;
+                    results.Add(new AttendanceSyncItemResult(item.IdempotencyKey, "duplicate", raced.Id, null, null));
+                }
+                else
+                {
+                    rejected++;
+                    results.Add(new AttendanceSyncItemResult(item.IdempotencyKey, "rejected", null, "persistence_conflict", "Event could not be persisted."));
+                }
+            }
+        }
+
+        return Results.Ok(new AttendanceSyncResponse(accepted, duplicate, rejected, results));
     }
 
     private static async Task<IResult> MyAttendance(AppDbContext db, ICurrentActor actor, DateOnly? from, DateOnly? to, CancellationToken ct)
