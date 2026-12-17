@@ -8,7 +8,11 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - aurqythguard-postgres:/var/lib/postgresql/data
-      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/001_initial.sql:/docker-entrypoint-initdb.d/001_initial.sql:ro\n      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/002_work_mode_policies.sql:/docker-entrypoint-initdb.d/002_work_mode_policies.sql:ro\n      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/003_crm_leads_followups.sql:/docker-entrypoint-initdb.d/003_crm_leads_followups.sql:ro\n      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/004_employee_mobile_workspace.sql:/docker-entrypoint-initdb.d/004_employee_mobile_workspace.sql:ro\n      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/005_employee_push_registrations.sql:/docker-entrypoint-initdb.d/005_employee_push_registrations.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/001_initial.sql:/docker-entrypoint-initdb.d/001_initial.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/002_work_mode_policies.sql:/docker-entrypoint-initdb.d/002_work_mode_policies.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/003_crm_leads_followups.sql:/docker-entrypoint-initdb.d/003_crm_leads_followups.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/004_employee_mobile_workspace.sql:/docker-entrypoint-initdb.d/004_employee_mobile_workspace.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/005_employee_push_registrations.sql:/docker-entrypoint-initdb.d/005_employee_push_registrations.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U aurqythguard -d aurqythguard"]
       interval: 5s
