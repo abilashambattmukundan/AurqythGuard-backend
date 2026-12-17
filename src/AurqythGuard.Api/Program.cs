@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
+using System.Net;
 using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
@@ -13,6 +15,26 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
+if(builder.Environment.IsProduction())
+{
+    if(string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("Default"))) throw new InvalidOperationException("ConnectionStrings:Default is required in production.");
+    if(Encoding.UTF8.GetByteCount(builder.Configuration["Jwt:SigningKey"] ?? "")<32) throw new InvalidOperationException("A production JWT signing key of at least 32 bytes is required.");
+    if(string.IsNullOrWhiteSpace(builder.Configuration["Jwt:Issuer"])||string.IsNullOrWhiteSpace(builder.Configuration["Jwt:Audience"])) throw new InvalidOperationException("JWT issuer and audience are required in production.");
+    if((builder.Configuration["Bootstrap:EnrollmentKey"] ?? "").Length<32) throw new InvalidOperationException("A production bootstrap enrollment key of at least 32 characters is required.");
+    if(string.IsNullOrWhiteSpace(builder.Configuration["DataProtection:KeysPath"])) throw new InvalidOperationException("A persistent DataProtection:KeysPath is required in production.");
+    var allowedOrigins=builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
+    if(allowedOrigins.Length==0||allowedOrigins.Any(x=>!Uri.TryCreate(x,UriKind.Absolute,out var origin)||origin.Scheme!=Uri.UriSchemeHttps))
+        throw new InvalidOperationException("Production CORS must contain at least one HTTPS origin.");
+}
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor |
+                               Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto;
+    options.KnownProxies.Clear();
+    foreach(var proxy in builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? Array.Empty<string>())
+        if(IPAddress.TryParse(proxy,out var address)) options.KnownProxies.Add(address);
+});
 builder.Services.AddHttpContextAccessor();
 var keyPath=builder.Configuration["DataProtection:KeysPath"];
 var dataProtection=builder.Services.AddDataProtection().SetApplicationName("AurqythGuard");
@@ -104,6 +126,7 @@ app.UseExceptionHandler(handler => handler.Run(async context =>
     context.Response.ContentType = "application/problem+json";
     await context.Response.WriteAsJsonAsync(new { title = "An unexpected error occurred.", status = 500, traceId = context.TraceIdentifier });
 }));
+app.UseForwardedHeaders();
 if(!app.Environment.IsDevelopment())
 {
     app.UseHsts();
