@@ -52,10 +52,186 @@ public static class Endpoints
         api.MapGet("/branches/{branchId:guid}/geofence", GetGeofence).RequireAuthorization("permission:branch.manage");
         api.MapPost("/devices", RegisterDevice).RequireAuthorization();
         api.MapDelete("/devices/{deviceId}", RevokeDevice).RequireAuthorization();
+        api.MapPost("/visits", CreateVisit).RequireAuthorization("permission:visit.manage");
+        api.MapGet("/visits/me", ListMyVisits).RequireAuthorization();
+        api.MapPatch("/visits/{visitId:guid}", TransitionVisit).RequireAuthorization();
+        api.MapPost("/expenses", SubmitExpense).RequireAuthorization();
+        api.MapGet("/expenses/me", ListMyExpenses).RequireAuthorization();
+        api.MapPost("/expenses/{expenseId:guid}/review", ReviewExpense).RequireAuthorization("permission:expense.manage");
+        api.MapGet("/audit", ListAuditEntries).RequireAuthorization("permission:audit.read");
+        api.MapPost("/payroll", CreatePayroll).RequireAuthorization("permission:payroll.manage");
+        api.MapPost("/payroll/{payrollId:guid}/publish", PublishPayroll).RequireAuthorization("permission:payroll.manage");
+        api.MapGet("/payroll/me", ListMyPayroll).RequireAuthorization();
+        api.MapPost("/employees/{employeeId:guid}/invitations", CreateInvitation).RequireAuthorization("permission:employee.manage");
+        api.MapPost("/identity/invitations/accept", AcceptInvitation).AllowAnonymous().RequireRateLimiting("auth");
+        api.MapPost("/identity/password-reset/request", RequestPasswordReset).AllowAnonymous().RequireRateLimiting("auth");
+        api.MapPost("/identity/password-reset/complete", CompletePasswordReset).AllowAnonymous().RequireRateLimiting("auth");
+        api.MapPost("/employees/{employeeId:guid}/documents", UploadEmployeeDocument).RequireAuthorization("permission:employee.manage").DisableAntiforgery();
+        api.MapGet("/employees/{employeeId:guid}/documents", ListEmployeeDocuments).RequireAuthorization();
+        api.MapGet("/documents/{documentId:guid}", DownloadEmployeeDocument).RequireAuthorization();
+        api.MapDelete("/documents/{documentId:guid}", DeleteEmployeeDocument).RequireAuthorization("permission:employee.manage");
         return app;
     }
 
-    private static async Task<IResult> BootstrapTenantOwner(BootstrapTenantOwnerRequest request,
+
+    private static async Task<IResult> CreateVisit(CreateVisitRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
+    {
+        if(actor.TenantId is null) return Results.Forbid();
+        var employee=await db.Employees.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==request.EmployeeId&&x.TenantId==actor.TenantId&&x.Status==EmploymentStatus.Active,ct);
+        if(employee is null)return Results.NotFound();
+        var visit=new Visit(actor.TenantId.Value,employee.Id,request.Title,request.PlannedAt);
+        db.Visits.Add(visit); await db.SaveChangesAsync(ct);
+        await audit.WriteAsync(actor.TenantId.Value,actor.UserId,"visit.created","visit",visit.Id.ToString(),http.TraceIdentifier,ct);
+        return Results.Created($"/api/v1/visits/{visit.Id}",new {visit.Id,visit.Title,visit.PlannedAt,State=visit.State.ToString()});
+    }
+
+    private static async Task<IResult> ListMyVisits(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if(actor.TenantId is null||actor.EmployeeId is null)return Results.Forbid();
+        var rows=await db.Visits.AsNoTracking().Where(x=>x.TenantId==actor.TenantId&&x.EmployeeId==actor.EmployeeId).OrderByDescending(x=>x.PlannedAt)
+            .Select(x=>new{x.Id,x.Title,x.PlannedAt,State=x.State.ToString()}).ToListAsync(ct);
+        return Results.Ok(rows);
+    }
+
+    private static async Task<IResult> TransitionVisit(Guid visitId,VisitTransitionRequest request,AppDbContext db,ICurrentActor actor,AuditWriter audit,HttpContext http,CancellationToken ct)
+    {
+        if(actor.TenantId is null||actor.EmployeeId is null)return Results.Forbid();
+        var visit=await db.Visits.FirstOrDefaultAsync(x=>x.Id==visitId&&x.TenantId==actor.TenantId&&x.EmployeeId==actor.EmployeeId,ct);
+        if(visit is null)return Results.NotFound();
+        try{if(request.Action.Equals("start",StringComparison.OrdinalIgnoreCase))visit.Start();else if(request.Action.Equals("complete",StringComparison.OrdinalIgnoreCase))visit.Complete();else return Results.BadRequest(new ApiError("invalid_action","Action must be start or complete.",null));await db.SaveChangesAsync(ct);}
+        catch(InvalidOperationException){return Results.Conflict(new ApiError("invalid_transition","Visit transition is not allowed.",null));}
+        await audit.WriteAsync(actor.TenantId.Value,actor.UserId,"visit."+request.Action,"visit",visit.Id.ToString(),http.TraceIdentifier,ct);
+        return Results.Ok(new{visit.Id,State=visit.State.ToString()});
+    }
+
+    private static async Task<IResult> SubmitExpense(CreateExpenseRequest request,AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(actor.TenantId is null||actor.EmployeeId is null)return Results.Forbid();
+        try{var claim=new ExpenseClaim(actor.TenantId.Value,actor.EmployeeId.Value,request.Amount,request.Currency,request.Description);db.ExpenseClaims.Add(claim);await db.SaveChangesAsync(ct);return Results.Created($"/api/v1/expenses/{claim.Id}",new{claim.Id,claim.Amount,claim.Currency,State=claim.State.ToString()});}
+        catch(ArgumentException){return Results.BadRequest(new ApiError("invalid_expense","Amount and ISO currency code are invalid.",null));}
+    }
+
+    private static async Task<IResult> ListMyExpenses(AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(actor.TenantId is null||actor.EmployeeId is null)return Results.Forbid();
+        var rows=await db.ExpenseClaims.AsNoTracking().Where(x=>x.TenantId==actor.TenantId&&x.EmployeeId==actor.EmployeeId).OrderByDescending(x=>x.CreatedAt)
+            .Select(x=>new{x.Id,x.Amount,x.Currency,x.Description,State=x.State.ToString(),x.ReviewedAt,x.ReviewNote}).ToListAsync(ct);
+        return Results.Ok(rows);
+    }
+
+    private static async Task<IResult> ReviewExpense(Guid expenseId,ReviewWorkflowRequest request,AppDbContext db,ICurrentActor actor,AuditWriter audit,HttpContext http,CancellationToken ct)
+    {
+        if(actor.TenantId is null||actor.UserId is null)return Results.Forbid();
+        var claim=await db.ExpenseClaims.FirstOrDefaultAsync(x=>x.Id==expenseId&&x.TenantId==actor.TenantId,ct);
+        if(claim is null)return Results.NotFound();
+        try{claim.Review(actor.UserId.Value,request.Approve,request.Note);await db.SaveChangesAsync(ct);}
+        catch(InvalidOperationException){return Results.Conflict(new ApiError("already_reviewed","Expense claim is no longer pending.",null));}
+        await audit.WriteAsync(actor.TenantId.Value,actor.UserId,"expense.reviewed","expense",claim.Id.ToString(),http.TraceIdentifier,ct);
+        return Results.Ok(new{claim.Id,State=claim.State.ToString(),claim.ReviewedAt});
+    }
+
+    private static async Task<IResult> ListAuditEntries(AppDbContext db,ICurrentActor actor,int page=1,int pageSize=50,CancellationToken ct=default)
+    {
+        if(actor.TenantId is null)return Results.Forbid();
+        page=Math.Max(1,page);pageSize=Math.Clamp(pageSize,1,100);
+        var q=db.AuditEntries.AsNoTracking().Where(x=>x.TenantId==actor.TenantId);
+        var total=await q.CountAsync(ct);
+        var items=await q.OrderByDescending(x=>x.CreatedAt).Skip((page-1)*pageSize).Take(pageSize).ToListAsync(ct);
+        return Results.Ok(new{page,pageSize,total,items});
+    }
+
+    private static async Task<IResult> CreatePayroll(CreatePayrollRequest request,AppDbContext db,ICurrentActor actor,AuditWriter audit,HttpContext http,CancellationToken ct)
+    {
+        if(actor.TenantId is null)return Results.Forbid();
+        if(!await db.Employees.AnyAsync(x=>x.Id==request.EmployeeId&&x.TenantId==actor.TenantId,ct))return Results.NotFound();
+        try{var payroll=new PayrollRecord(actor.TenantId.Value,request.EmployeeId,request.Year,request.Month,request.GrossAmount,request.DeductionAmount,request.Currency,request.Reference);db.PayrollRecords.Add(payroll);await db.SaveChangesAsync(ct);await audit.WriteAsync(actor.TenantId.Value,actor.UserId,"payroll.created","payroll",payroll.Id.ToString(),http.TraceIdentifier,ct);return Results.Created($"/api/v1/payroll/{payroll.Id}",new{payroll.Id,payroll.NetAmount,payroll.State});}
+        catch(ArgumentException){return Results.BadRequest(new ApiError("invalid_payroll","Payroll period or amounts are invalid.",null));}
+    }
+
+    private static async Task<IResult> PublishPayroll(Guid payrollId,AppDbContext db,ICurrentActor actor,AuditWriter audit,HttpContext http,CancellationToken ct)
+    {
+        if(actor.TenantId is null)return Results.Forbid();
+        var payroll=await db.PayrollRecords.FirstOrDefaultAsync(x=>x.Id==payrollId&&x.TenantId==actor.TenantId,ct);
+        if(payroll is null)return Results.NotFound();
+        try{payroll.Publish();await db.SaveChangesAsync(ct);}catch(InvalidOperationException){return Results.Conflict(new ApiError("already_published","Payroll is not a draft.",null));}
+        await audit.WriteAsync(actor.TenantId.Value,actor.UserId,"payroll.published","payroll",payroll.Id.ToString(),http.TraceIdentifier,ct);
+        return Results.Ok(new{payroll.Id,payroll.NetAmount,payroll.PublishedAt});
+    }
+
+    private static async Task<IResult> ListMyPayroll(AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(actor.TenantId is null||actor.EmployeeId is null)return Results.Forbid();
+        var rows=await db.PayrollRecords.AsNoTracking().Where(x=>x.TenantId==actor.TenantId&&x.EmployeeId==actor.EmployeeId&&x.State=="Published")
+            .OrderByDescending(x=>x.Year).ThenByDescending(x=>x.Month).Select(x=>new{x.Id,x.Year,x.Month,x.GrossAmount,x.DeductionAmount,x.NetAmount,x.Currency,x.Reference,x.PublishedAt}).ToListAsync(ct);
+        return Results.Ok(rows);
+    }
+
+    private static async Task<IResult> CreateInvitation(Guid employeeId,CreateEmployeeRequestInvite request,AppDbContext db,ICurrentActor actor,AuditWriter audit,HttpContext http,CancellationToken ct)
+    {
+        if(actor.TenantId is null||actor.UserId is null)return Results.Forbid();
+        var employee=await db.Employees.FirstOrDefaultAsync(x=>x.Id==employeeId&&x.TenantId==actor.TenantId&&x.Email.ToUpper()==request.Email.Trim().ToUpper(),ct);
+        if(employee is null)return Results.NotFound();
+        if(await db.Users.AnyAsync(x=>x.TenantId==actor.TenantId&&x.EmployeeId==employeeId,ct))return Results.Conflict(new ApiError("account_exists","Employee already has an account.",null));
+        var raw=Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)).TrimEnd('=').Replace('+','-').Replace('/','_');
+        var invite=new EmployeeInvitation(actor.TenantId.Value,employeeId,employee.Email,SessionService.Hash(raw),DateTimeOffset.UtcNow.AddHours(48),actor.UserId.Value);
+        db.EmployeeInvitations.Add(invite);
+        db.NotificationOutbox.Add(new AurqythGuard.Domain.Notifications.NotificationOutbox(actor.TenantId.Value,null,"email","employee-invitation",System.Text.Json.JsonSerializer.Serialize(new{to=employee.Email,token=raw,expiresAt=invite.ExpiresAt})));
+        await db.SaveChangesAsync(ct);
+        await audit.WriteAsync(actor.TenantId.Value,actor.UserId,"employee.invited","employee",employeeId.ToString(),http.TraceIdentifier,ct);
+        return Results.Accepted(value:new{invite.Id,invite.ExpiresAt,message="Invitation queued for configured notification delivery."});
+    }
+
+    private static async Task<IResult> AcceptInvitation(AcceptInvitationRequest request,AppDbContext db,CancellationToken ct)
+    {
+        if(string.IsNullOrWhiteSpace(request.Password)||request.Password.Length<12)return Results.BadRequest(new ApiError("weak_password","Password must be at least 12 characters.",null));
+        var hash=SessionService.Hash(request.Token??"");
+        var invite=await db.EmployeeInvitations.FirstOrDefaultAsync(x=>x.TokenHash==hash,ct);
+        if(invite is null||!invite.IsUsable(DateTimeOffset.UtcNow))return Results.Unauthorized();
+        var employee=await db.Employees.FirstOrDefaultAsync(x=>x.Id==invite.EmployeeId&&x.TenantId==invite.TenantId&&x.Email.ToUpper()==invite.Email.ToUpper(),ct);
+        if(employee is null)return Results.Unauthorized();
+        if(await db.Users.AnyAsync(x=>x.TenantId==invite.TenantId&&x.EmployeeId==employee.Id,ct))return Results.Conflict();
+        invite.Accept(DateTimeOffset.UtcNow);
+        var user=new User(invite.TenantId,employee.Id,employee.Email,PasswordHashing.Hash(request.Password),request.DisplayName);
+        db.Users.Add(user);
+        var defaultRole=await db.Roles.FirstOrDefaultAsync(x=>x.TenantId==invite.TenantId&&x.NormalizedName=="EMPLOYEE",ct);
+        if(defaultRole is null){defaultRole=new Role(invite.TenantId,"Employee","EMPLOYEE","Standard employee access.");db.Roles.Add(defaultRole);await db.SaveChangesAsync(ct);}
+        db.UserRoles.Add(new UserRole(invite.TenantId,user.Id,defaultRole.Id));
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new{user.Id,message="Invitation accepted. Sign in to continue."});
+    }
+
+    private static async Task<IResult> RequestPasswordReset(RequestPasswordResetRequest request,AppDbContext db,CancellationToken ct)
+    {
+        var tenant=await db.Tenants.AsNoTracking().FirstOrDefaultAsync(x=>x.Code==request.TenantCode.Trim().ToUpper()&&x.IsActive,ct);
+        if(tenant is not null)
+        {
+            var user=await db.Users.FirstOrDefaultAsync(x=>x.TenantId==tenant.Id&&x.NormalizedEmail==request.Email.Trim().ToUpper()&&x.IsActive,ct);
+            if(user is not null)
+            {
+                var raw=Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)).TrimEnd('=').Replace('+','-').Replace('/','_');
+                var token=new PasswordResetToken(tenant.Id,user.Id,SessionService.Hash(raw),DateTimeOffset.UtcNow.AddMinutes(30));
+                db.PasswordResetTokens.Add(token);
+                db.NotificationOutbox.Add(new AurqythGuard.Domain.Notifications.NotificationOutbox(tenant.Id,user.Id,"email","password-reset",System.Text.Json.JsonSerializer.Serialize(new{to=user.Email,token=raw,expiresAt=token.ExpiresAt})));
+                await db.SaveChangesAsync(ct);
+            }
+        }
+        return Results.Accepted(value:new{message="If the account exists, password reset instructions will be sent."});
+    }
+
+    private static async Task<IResult> CompletePasswordReset(ResetPasswordRequest request,AppDbContext db,CancellationToken ct)
+    {
+        if(string.IsNullOrWhiteSpace(request.NewPassword)||request.NewPassword.Length<12)return Results.BadRequest(new ApiError("weak_password","Password must be at least 12 characters.",null));
+        var token=await db.PasswordResetTokens.FirstOrDefaultAsync(x=>x.TokenHash==SessionService.Hash(request.Token??""),ct);
+        if(token is null||!token.IsUsable(DateTimeOffset.UtcNow))return Results.Unauthorized();
+        var user=await db.Users.FirstOrDefaultAsync(x=>x.Id==token.UserId&&x.TenantId==token.TenantId&&x.IsActive,ct);
+        if(user is null)return Results.Unauthorized();
+        token.Consume(DateTimeOffset.UtcNow);user.ChangePasswordHash(PasswordHashing.Hash(request.NewPassword));
+        var sessions=await db.RefreshTokens.Where(x=>x.TenantId==token.TenantId&&x.UserId==token.UserId&&x.RevokedAt==null).ToListAsync(ct);
+        foreach(var session in sessions)session.Revoke(null,DateTimeOffset.UtcNow);
+        await db.SaveChangesAsync(ct);
+        return Results.NoContent();
+    }
+\n    private static async Task<IResult> BootstrapTenantOwner(BootstrapTenantOwnerRequest request,
         AppDbContext db, IConfiguration configuration, HttpContext context, CancellationToken ct)
     {
         var configuredKey = configuration["Bootstrap:EnrollmentKey"];
