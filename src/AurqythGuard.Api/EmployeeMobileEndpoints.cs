@@ -195,7 +195,7 @@ public static class EmployeeMobileEndpoints
     private static async Task<IResult> UploadVisitEvidence(Guid visitId,IFormFile file,AppDbContext db,
         ICurrentActor actor,AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,CancellationToken ct)
     {
-        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        if(!Scope(actor,out var tenantId,out var employeeId)||actor.UserId is not Guid userId)return Results.Forbid();
         if(file is null||file.Length<=0||file.Length>15*1024*1024)return Results.BadRequest(new{code="invalid_file",message="Evidence must be between 1 byte and 15 MB."});
         var visit=await db.Visits.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==visitId&&x.TenantId==tenantId&&x.EmployeeId==employeeId,ct);
         if(visit is null)return Results.NotFound();
@@ -209,7 +209,7 @@ public static class EmployeeMobileEndpoints
         if(bytes.Length<signature.Length||!bytes.AsSpan(0,signature.Length).SequenceEqual(signature))return Results.BadRequest(new{code="invalid_signature",message="File content does not match its declared type."});
         buffer.Position=0;var key=await storage.SaveAsync(buffer,bytes.Length,ct);
         try{
-            var document=new EmployeeDocument(tenantId,employeeId,Path.GetFileName(file.FileName),file.ContentType,key,bytes.Length,actor.UserId??Guid.Empty);
+            var document=new EmployeeDocument(tenantId,employeeId,Path.GetFileName(file.FileName),file.ContentType,key,bytes.Length,userId);
             db.EmployeeDocuments.Add(document);
             var payload=JsonSerializer.Serialize(new{documentId=document.Id,visitId,fileName=document.Name,contentType=document.ContentType,sizeBytes=document.SizeBytes});
             var item=new EmployeeWorkspaceItem(tenantId,employeeId,null,"visit-evidence",document.Name, "Evidence uploaded for visit "+visitId,payload);
