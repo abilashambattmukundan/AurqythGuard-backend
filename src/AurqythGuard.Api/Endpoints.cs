@@ -72,12 +72,85 @@ public static class Endpoints
         api.MapPost("/identity/password-reset/request", RequestPasswordReset).AllowAnonymous().RequireRateLimiting("auth");
         api.MapPost("/identity/password-reset/complete", CompletePasswordReset).AllowAnonymous().RequireRateLimiting("auth");
         api.MapPost("/employees/{employeeId:guid}/documents", UploadEmployeeDocument).RequireAuthorization("permission:employee.manage").DisableAntiforgery();
-        api.MapGet("/employees/{employeeId:guid}/documents", ListEmployeeDocuments).RequireAuthorization();
+        api.MapGet("/employees/{employeeId:guid}/documents", ListEmployeeDocuments).RequireAuthorization("permission:employee.read");
+        api.MapGet("/documents/me", ListMyDocuments).RequireAuthorization();
         api.MapGet("/documents/{documentId:guid}", DownloadEmployeeDocument).RequireAuthorization();
         api.MapDelete("/documents/{documentId:guid}", DeleteEmployeeDocument).RequireAuthorization("permission:employee.manage");
         return app;
     }
 
+
+
+    private static async Task<IResult> UploadEmployeeDocument(Guid employeeId,IFormFile file,AppDbContext db,ICurrentActor actor,
+        AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,AuditWriter audit,HttpContext http,CancellationToken ct)
+    {
+        if(actor.TenantId is null||actor.UserId is null)return Results.Forbid();
+        if(file is null||file.Length<=0||file.Length>25*1024*1024)return Results.BadRequest(new ApiError("invalid_file","File must be between 1 byte and 25 MB.",null));
+        var allowed=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["application/pdf"]=new byte[]{0x25,0x50,0x44,0x46},
+            ["image/png"]=new byte[]{0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a},
+            ["image/jpeg"]=new byte[]{0xff,0xd8,0xff}
+        };
+        if(!allowed.TryGetValue(file.ContentType,out var signature))return Results.BadRequest(new ApiError("unsupported_file","Only PDF, PNG and JPEG documents are accepted.",null));
+        var employee=await db.Employees.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==employeeId&&x.TenantId==actor.TenantId,ct);
+        if(employee is null)return Results.NotFound();
+        await using var buffer=new MemoryStream();
+        await file.CopyToAsync(buffer,ct);
+        var bytes=buffer.ToArray();
+        if(bytes.Length<signature.Length||!bytes.AsSpan(0,signature.Length).SequenceEqual(signature))
+            return Results.BadRequest(new ApiError("invalid_file_signature","File content does not match its declared type.",null));
+        buffer.Position=0;
+        var key=await storage.SaveAsync(buffer,bytes.Length,ct);
+        var name=Path.GetFileName(file.FileName);
+        if(string.IsNullOrWhiteSpace(name))name="document";
+        var document=new EmployeeDocument(actor.TenantId.Value,employeeId,name,file.ContentType,key,bytes.Length,actor.UserId.Value);
+        db.EmployeeDocuments.Add(document);
+        await db.SaveChangesAsync(ct);
+        await audit.WriteAsync(actor.TenantId.Value,actor.UserId,"document.uploaded","employee_document",document.Id.ToString(),http.TraceIdentifier,ct);
+        return Results.Created($"/api/v1/documents/{document.Id}",new{document.Id,document.Name,document.ContentType,document.SizeBytes});
+    }
+
+    private static async Task<IResult> ListEmployeeDocuments(Guid employeeId,AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(actor.TenantId is null)return Results.Forbid();
+        if(!await db.Employees.AnyAsync(x=>x.Id==employeeId&&x.TenantId==actor.TenantId,ct))return Results.NotFound();
+        var rows=await db.EmployeeDocuments.AsNoTracking().Where(x=>x.TenantId==actor.TenantId&&x.EmployeeId==employeeId&&x.DeletedAt==null)
+            .OrderByDescending(x=>x.CreatedAt).Select(x=>new{x.Id,x.Name,x.ContentType,x.SizeBytes,x.CreatedAt}).ToListAsync(ct);
+        return Results.Ok(rows);
+    }
+
+    private static async Task<IResult> ListMyDocuments(AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(actor.TenantId is null||actor.EmployeeId is null)return Results.Forbid();
+        var rows=await db.EmployeeDocuments.AsNoTracking().Where(x=>x.TenantId==actor.TenantId&&x.EmployeeId==actor.EmployeeId&&x.DeletedAt==null)
+            .OrderByDescending(x=>x.CreatedAt).Select(x=>new{x.Id,x.Name,x.ContentType,x.SizeBytes,x.CreatedAt}).ToListAsync(ct);
+        return Results.Ok(rows);
+    }
+
+    private static async Task<IResult> DownloadEmployeeDocument(Guid documentId,AppDbContext db,ICurrentActor actor,
+        AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,CancellationToken ct)
+    {
+        if(actor.TenantId is null)return Results.Forbid();
+        var document=await db.EmployeeDocuments.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==documentId&&x.TenantId==actor.TenantId&&x.DeletedAt==null,ct);
+        if(document is null)return Results.NotFound();
+        if(actor.EmployeeId!=document.EmployeeId)return Results.Forbid();
+        var stream=await storage.OpenReadAsync(document.StorageKey,ct);
+        return stream is null?Results.NotFound():Results.File(stream,document.ContentType,document.Name);
+    }
+
+    private static async Task<IResult> DeleteEmployeeDocument(Guid documentId,AppDbContext db,ICurrentActor actor,
+        AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,AuditWriter audit,HttpContext http,CancellationToken ct)
+    {
+        if(actor.TenantId is null||actor.UserId is null)return Results.Forbid();
+        var document=await db.EmployeeDocuments.FirstOrDefaultAsync(x=>x.Id==documentId&&x.TenantId==actor.TenantId&&x.DeletedAt==null,ct);
+        if(document is null)return Results.NotFound();
+        document.SoftDelete();
+        await db.SaveChangesAsync(ct);
+        await storage.DeleteAsync(document.StorageKey,ct);
+        await audit.WriteAsync(actor.TenantId.Value,actor.UserId,"document.deleted","employee_document",document.Id.ToString(),http.TraceIdentifier,ct);
+        return Results.NoContent();
+    }
 
     private static async Task<IResult> CreateVisit(CreateVisitRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
     {
