@@ -5,6 +5,8 @@ using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Domain.Attendance;
 using AurqythGuard.Domain.Employees;
 using AurqythGuard.Domain.Organization;
+using AurqythGuard.Domain.Operations;
+using AurqythGuard.Domain.Identity;
 using AurqythGuard.Infrastructure.Persistence;
 using AurqythGuard.Infrastructure.Security;
 using AurqythGuard.Api.Security;
@@ -135,7 +137,7 @@ public static class Endpoints
         var rotated = await sessions.RotateAsync(request.RefreshToken, now,
             now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90)),
             context.Request.Headers["X-Device-Id"].FirstOrDefault(),
-            context.Request.Headers.UserAgent.ToString(),
+            context.Request.Headers["User-Agent"].ToString(),
             context.Connection.RemoteIpAddress?.ToString(), ct);
         if (!rotated.Success || string.IsNullOrWhiteSpace(rotated.ReplacedBy))
             return Results.Unauthorized();
@@ -170,6 +172,140 @@ public static class Endpoints
                                  where userRole.TenantId == tenantId && userRole.UserId == userId
                                  select permission.Code).Distinct().ToListAsync(ct);
         return (roles, permissions);
+    }
+
+
+    private static async Task<IResult> ListMyTasks(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
+        var tasks = await db.TaskAssignments.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId)
+            .OrderBy(x => x.DueAt).Select(x => new { x.Id, x.Title, x.Description, x.DueAt, Status = x.Status.ToString() })
+            .ToListAsync(ct);
+        return Results.Ok(tasks);
+    }
+
+    private static async Task<IResult> CreateTask(CreateTaskRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var employee = await db.Employees.AsNoTracking().FirstOrDefaultAsync(
+            x => x.Id == request.EmployeeId && x.TenantId == actor.TenantId && x.BranchId == request.BranchId && x.Status == EmploymentStatus.Active, ct);
+        if (employee is null) return Results.NotFound();
+        var task = new TaskAssignment(actor.TenantId.Value, request.BranchId, request.EmployeeId, request.Title, request.Description, request.DueAt);
+        db.TaskAssignments.Add(task);
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/tasks/{task.Id}", new { task.Id, task.Title, task.EmployeeId, Status = task.Status.ToString() });
+    }
+
+    private static async Task<IResult> UpdateTaskStatus(Guid taskId, UpdateTaskStatusRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
+        if (!Enum.TryParse<WorkItemStatus>(request.Status, true, out var status)) return Results.BadRequest(new ApiError("invalid_status", "Unknown task status.", null));
+        var task = await db.TaskAssignments.FirstOrDefaultAsync(x => x.Id == taskId && x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId, ct);
+        if (task is null) return Results.NotFound();
+        try { task.Transition(status); await db.SaveChangesAsync(ct); }
+        catch (InvalidOperationException) { return Results.Conflict(new ApiError("invalid_transition", "Task cannot transition to that state.", null)); }
+        return Results.Ok(new { task.Id, Status = task.Status.ToString(), task.CompletedAt });
+    }
+
+    private static async Task<IResult> SubmitLeave(CreateLeaveRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
+        var leave = new LeaveRequest(actor.TenantId.Value, actor.EmployeeId.Value, request.StartDate, request.EndDate, request.LeaveType, request.Reason);
+        db.LeaveRequests.Add(leave);
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/leave/{leave.Id}", new { leave.Id, State = leave.State.ToString(), leave.StartDate, leave.EndDate });
+    }
+
+    private static async Task<IResult> ListMyLeave(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
+        var rows = await db.LeaveRequests.AsNoTracking().Where(x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId)
+            .OrderByDescending(x => x.StartDate).ToListAsync(ct);
+        return Results.Ok(rows);
+    }
+
+    private static async Task<IResult> ReviewLeave(Guid leaveId, ReviewWorkflowRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        var leave = await db.LeaveRequests.FirstOrDefaultAsync(x => x.Id == leaveId && x.TenantId == actor.TenantId, ct);
+        if (leave is null) return Results.NotFound();
+        try { leave.Review(actor.UserId.Value, request.Approve, request.Note); await db.SaveChangesAsync(ct); }
+        catch (InvalidOperationException) { return Results.Conflict(new ApiError("already_reviewed", "Leave request is no longer pending.", null)); }
+        return Results.Ok(new { leave.Id, State = leave.State.ToString(), leave.ReviewedAt });
+    }
+
+    private static async Task<IResult> SubmitAttendanceCorrection(CreateAttendanceCorrectionRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
+        var record = await db.AttendanceRecords.AsNoTracking().FirstOrDefaultAsync(
+            x => x.Id == request.AttendanceRecordId && x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId, ct);
+        if (record is null) return Results.NotFound();
+        var correction = new AttendanceCorrectionRequest(actor.TenantId.Value, actor.EmployeeId.Value, record.Id, request.ProposedTime, request.Reason);
+        db.AttendanceCorrectionRequests.Add(correction);
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/attendance/corrections/{correction.Id}", new { correction.Id, State = correction.State.ToString() });
+    }
+
+    private static async Task<IResult> ReviewAttendanceCorrection(Guid correctionId, ReviewWorkflowRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        var correction = await db.AttendanceCorrectionRequests.FirstOrDefaultAsync(x => x.Id == correctionId && x.TenantId == actor.TenantId, ct);
+        if (correction is null) return Results.NotFound();
+        try
+        {
+            correction.Review(actor.UserId.Value, request.Approve, request.Note);
+            if (request.Approve)
+            {
+                var record = await db.AttendanceRecords.FirstOrDefaultAsync(x => x.Id == correction.AttendanceRecordId && x.TenantId == actor.TenantId, ct);
+                if (record is null) return Results.Conflict(new ApiError("attendance_not_found", "Linked attendance record is missing.", null));
+                // Original event timestamp remains immutable; approved correction is persisted as an audited correction request.
+            }
+            await db.SaveChangesAsync(ct);
+        }
+        catch (InvalidOperationException) { return Results.Conflict(new ApiError("already_reviewed", "Correction is no longer pending.", null)); }
+        return Results.Ok(new { correction.Id, State = correction.State.ToString(), correction.ReviewedAt });
+    }
+
+    private static async Task<IResult> CreateGeofence(CreateGeofenceRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        if (!await db.Branches.AnyAsync(x => x.Id == request.BranchId && x.TenantId == actor.TenantId, ct)) return Results.NotFound();
+        var existing = await db.Geofences.FirstOrDefaultAsync(x => x.TenantId == actor.TenantId && x.BranchId == request.BranchId, ct);
+        if (existing is not null) return Results.Conflict(new ApiError("geofence_exists", "Branch already has a geofence.", null));
+        var geofence = new Geofence(actor.TenantId.Value, request.BranchId, request.Latitude, request.Longitude, request.RadiusMeters, request.MaxAccuracyMeters);
+        db.Geofences.Add(geofence);
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/branches/{request.BranchId}/geofence", new { geofence.Id, geofence.Latitude, geofence.Longitude, geofence.RadiusMeters, geofence.MaxAccuracyMeters });
+    }
+
+    private static async Task<IResult> GetGeofence(Guid branchId, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var g = await db.Geofences.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == actor.TenantId && x.BranchId == branchId, ct);
+        return g is null ? Results.NotFound() : Results.Ok(new { g.Id, g.BranchId, g.Latitude, g.Longitude, g.RadiusMeters, g.MaxAccuracyMeters, g.IsEnabled });
+    }
+
+    private static async Task<IResult> RegisterDevice(RegisterDeviceRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
+        if (!Enum.TryParse<DevicePlatform>(request.Platform, true, out var platform)) return Results.BadRequest(new ApiError("invalid_platform", "Platform must be Android, iOS or Web.", null));
+        var existing = await db.DeviceRegistrations.FirstOrDefaultAsync(x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId && x.DeviceId == request.DeviceId, ct);
+        if (existing is not null) return Results.Conflict(new ApiError("device_exists", "Device is already registered.", null));
+        var device = new DeviceRegistration(actor.TenantId.Value, actor.EmployeeId.Value, request.DeviceId, platform, request.PublicKeyHash);
+        db.DeviceRegistrations.Add(device);
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/devices/{device.Id}", new { device.Id, device.DeviceId, Platform = device.Platform.ToString() });
+    }
+
+    private static async Task<IResult> RevokeDevice(string deviceId, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
+        var device = await db.DeviceRegistrations.FirstOrDefaultAsync(x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId && x.DeviceId == deviceId, ct);
+        if (device is null) return Results.NotFound();
+        device.Revoke();
+        await db.SaveChangesAsync(ct);
+        return Results.NoContent();
     }
 
     private static async Task<IResult> CreateTenant(CreateTenantRequest request, AppDbContext db, CancellationToken ct)
