@@ -12,6 +12,7 @@ using AurqythGuard.Infrastructure.Persistence;
 using AurqythGuard.Infrastructure.Security;
 using AurqythGuard.Api.Security;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.DataProtection;
 
 namespace AurqythGuard.Api;
 
