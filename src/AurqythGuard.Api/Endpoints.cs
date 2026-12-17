@@ -41,6 +41,7 @@ public static class Endpoints
         api.MapPost("/leave", SubmitLeave).RequireAuthorization();
         api.MapGet("/leave/me", ListMyLeave).RequireAuthorization();
         api.MapPost("/leave/{leaveId:guid}/review", ReviewLeave).RequireAuthorization("permission:leave.review");
+        api.MapGet("/attendance/corrections/me", ListMyAttendanceCorrections).RequireAuthorization();
         api.MapPost("/attendance/corrections", SubmitAttendanceCorrection).RequireAuthorization();
         api.MapPost("/attendance/corrections/{correctionId:guid}/review", ReviewAttendanceCorrection).RequireAuthorization("permission:attendance.review");
         api.MapPost("/branches/geofences", CreateGeofence).RequireAuthorization("permission:branch.manage");
@@ -247,6 +248,17 @@ public static class Endpoints
         try { leave.Review(actor.UserId.Value, request.Approve, request.Note); await db.SaveChangesAsync(ct); }
         catch (InvalidOperationException) { return Results.Conflict(new ApiError("already_reviewed", "Leave request is no longer pending.", null)); }
         return Results.Ok(new { leave.Id, State = leave.State.ToString(), leave.ReviewedAt });
+    }
+
+    private static async Task<IResult> ListMyAttendanceCorrections(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
+        var rows = await db.AttendanceCorrectionRequests.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId)
+            .OrderByDescending(x => x.CreatedAt)
+            .Select(x => new { x.Id, x.AttendanceRecordId, x.ProposedTime, x.Reason, State = x.State.ToString(), x.ReviewedAt, x.ReviewNote })
+            .ToListAsync(ct);
+        return Results.Ok(rows);
     }
 
     private static async Task<IResult> SubmitAttendanceCorrection(CreateAttendanceCorrectionRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
