@@ -17,7 +17,7 @@ using Microsoft.IdentityModel.Tokens;
 var builder = WebApplication.CreateBuilder(args);
 if(builder.Environment.IsProduction())
 {
-    if(string.IsNullOrWhiteSpace(builder.Configuration["Entra:TenantId"])||string.IsNullOrWhiteSpace(builder.Configuration["Entra:ClientId"])) throw new InvalidOperationException("Entra:TenantId and Entra:ClientId are required in production.");
+    if(string.IsNullOrWhiteSpace(builder.Configuration["Entra:TenantId"])||string.IsNullOrWhiteSpace(builder.Configuration["Entra:ApiClientId"])) throw new InvalidOperationException("Entra:TenantId and Entra:ApiClientId are required in production.");
     var connectionString=builder.Configuration.GetConnectionString("Default") ?? "";
     if(string.IsNullOrWhiteSpace(connectionString)||connectionString.Contains("replace",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("A real ConnectionStrings:Default value is required in production.");
     var configuredSigningKey=builder.Configuration["Jwt:SigningKey"] ?? "";
@@ -86,15 +86,15 @@ if (Encoding.UTF8.GetByteCount(jwt.SigningKey) >= 32)
     });
 }
 var entraTenantId = builder.Configuration["Entra:TenantId"] ?? "organizations";
-var entraClientId = builder.Configuration["Entra:ClientId"] ?? "missing-client-id";
+var entraApiClientId = builder.Configuration["Entra:ApiClientId"] ?? "missing-client-id";
 authentication.AddJwtBearer("Entra", options =>
 {
     options.Authority = $"https://login.microsoftonline.com/{entraTenantId}/v2.0";
-    options.Audience = entraClientId;
+    options.Audience = entraApiClientId;
     options.MapInboundClaims = false;
     options.TokenValidationParameters = new TokenValidationParameters
     {
-        ValidateIssuer = true, ValidateAudience = true, ValidAudience = entraClientId,
+        ValidateIssuer = true, ValidateAudience = true, ValidAudience = entraApiClientId,
         ValidateLifetime = true, ValidateIssuerSigningKey = true, NameClaimType = "name"
     };
 });
