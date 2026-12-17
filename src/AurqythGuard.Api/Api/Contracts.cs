@@ -1,9 +1,9 @@
 namespace AurqythGuard.Api.Api;
 public sealed record LoginRequest(string TenantCode, string Email, string Password, string? MfaCode = null);
-public sealed record LoginResponse(string AccessToken, DateTimeOffset AccessTokenExpiresAt, string RefreshToken, DateTimeOffset RefreshTokenExpiresAt);
-public sealed record RefreshRequest(string RefreshToken);
+public sealed record LoginResponse(string AccessToken, DateTimeOffset AccessTokenExpiresAt);
+public sealed record RefreshRequest(string? RefreshToken = null);
 public sealed record BootstrapTenantOwnerRequest(string TenantName, string TenantCode, string BranchName, string BranchCode, string TimeZoneId, string EmployeeCode, string FirstName, string LastName, string Email, string Phone, string Password);
-public sealed record RefreshResponse(string AccessToken, DateTimeOffset AccessTokenExpiresAt, string RefreshToken, DateTimeOffset RefreshTokenExpiresAt);
+public sealed record RefreshResponse(string AccessToken, DateTimeOffset AccessTokenExpiresAt);
 public sealed record CreateTenantRequest(string Name, string Code);
 public sealed record AttendanceEventRequest(string EventType, DateTimeOffset OccurredAt, string Source, string IdempotencyKey, double? Latitude, double? Longitude, double? AccuracyMeters, string? EvidenceReference);
 public sealed record AttendanceResponse(Guid Id, string EventType, DateTimeOffset OccurredAt, string Status, bool Duplicate);
