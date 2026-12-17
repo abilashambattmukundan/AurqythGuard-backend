@@ -245,6 +245,19 @@ public sealed class WorkforceDomainTests
         Assert.Equal("Completed",item.Status);
     }
 
+
+    [Fact]
+    public void EmployeePushRegistration_RotatesAndRevokesToken()
+    {
+        var registration=new EmployeePushRegistration(Guid.NewGuid(),Guid.NewGuid(),"device-01","android","protected-token-1");
+        registration.Register("protected-token-2");
+        Assert.Null(registration.RevokedAt);
+        Assert.Equal("protected-token-2",registration.ProtectedToken);
+        registration.Revoke();
+        Assert.NotNull(registration.RevokedAt);
+        Assert.Equal("",registration.ProtectedToken);
+    }
+
     [Fact]
     public void NotificationOutbox_ClearsSensitivePayloadAfterDelivery()
     {
