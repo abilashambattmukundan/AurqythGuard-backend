@@ -17,6 +17,7 @@ using Microsoft.IdentityModel.Tokens;
 var builder = WebApplication.CreateBuilder(args);
 if(builder.Environment.IsProduction())
 {
+    if(string.IsNullOrWhiteSpace(builder.Configuration["Entra:TenantId"])||string.IsNullOrWhiteSpace(builder.Configuration["Entra:ClientId"])) throw new InvalidOperationException("Entra:TenantId and Entra:ClientId are required in production.");
     var connectionString=builder.Configuration.GetConnectionString("Default") ?? "";
     if(string.IsNullOrWhiteSpace(connectionString)||connectionString.Contains("replace",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("A real ConnectionStrings:Default value is required in production.");
     var configuredSigningKey=builder.Configuration["Jwt:SigningKey"] ?? "";
@@ -67,15 +68,31 @@ builder.Services.AddSingleton(jwt);
 builder.Services.AddInfrastructure(builder.Configuration);
 if (Encoding.UTF8.GetByteCount(jwt.SigningKey) >= 32)
 {
-    builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
+    var authentication = builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+        .AddJwtBearer(options =>
+        {
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidateIssuer = true, ValidIssuer = jwt.Issuer,
+                ValidateAudience = true, ValidAudience = jwt.Audience,
+                ValidateIssuerSigningKey = true, IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.SigningKey)),
+                ValidateLifetime = true, ClockSkew = TimeSpan.FromSeconds(30),
+                NameClaimType = ClaimTypes.NameIdentifier, RoleClaimType = ClaimTypes.Role
+            };
+        });
+    var entraTenantId = builder.Configuration["Entra:TenantId"] ?? "organizations";
+    var entraClientId = builder.Configuration["Entra:ClientId"] ?? "missing-client-id";
+    authentication.AddJwtBearer("Entra", options =>
+    {
+        options.Authority = $"https://login.microsoftonline.com/{entraTenantId}/v2.0";
+        options.Audience = entraClientId;
+        options.MapInboundClaims = false;
         options.TokenValidationParameters = new TokenValidationParameters
         {
-            ValidateIssuer = true, ValidIssuer = jwt.Issuer,
-            ValidateAudience = true, ValidAudience = jwt.Audience,
-            ValidateIssuerSigningKey = true, IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.SigningKey)),
-            ValidateLifetime = true, ClockSkew = TimeSpan.FromSeconds(30),
-            NameClaimType = ClaimTypes.NameIdentifier, RoleClaimType = ClaimTypes.Role
-        });
+            ValidateIssuer = true, ValidateAudience = true, ValidAudience = entraClientId,
+            ValidateLifetime = true, ValidateIssuerSigningKey = true, NameClaimType = "name"
+        };
+    });
 }
 else
 {
@@ -92,6 +109,7 @@ builder.Services.AddCors(options =>
 });
 builder.Services.AddAuthorization(options =>
 {
+    options.AddPolicy("entra-admin", policy => policy.AddAuthenticationSchemes("Entra").RequireAuthenticatedUser().RequireClaim("oid").RequireClaim("tid"));
     foreach (var permission in new[] { "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage" })
     {
         var code = permission;
