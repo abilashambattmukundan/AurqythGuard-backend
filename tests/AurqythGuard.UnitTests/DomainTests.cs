@@ -1,9 +1,13 @@
-using AurqythGuard.Domain.Attendance;using AurqythGuard.Domain.Operations;using AurqythGuard.Domain.Scheduling;
+using AurqythGuard.Domain.Attendance;
+using AurqythGuard.Domain.Operations;
+using AurqythGuard.Domain.Scheduling;
 namespace AurqythGuard.UnitTests;
-public sealed class DomainTests{
-[Fact]public void AttendanceRejectsInvalidLatitude()=>Assert.Throws<ArgumentOutOfRangeException>(()=>new AttendanceRecord(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),AttendanceEventType.CheckIn,DateTimeOffset.UtcNow,AttendanceSource.Gps,Guid.NewGuid().ToString(),91,10,2,null));
-[Fact]public void AttendanceRequiresIdempotencyKey()=>Assert.Throws<ArgumentException>(()=>new AttendanceRecord(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),AttendanceEventType.CheckIn,DateTimeOffset.UtcNow,AttendanceSource.Pin,"",null,null,null,null));
-[Fact]public void ScheduleRejectsInvalidRange()=>Assert.Throws<ArgumentException>(()=>new WorkSchedule(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),DayOfWeek.Monday,new TimeOnly(10,0),new TimeOnly(9,0),"Asia/Kolkata"));
-[Fact]public void ScheduleAllowsOvernight()=>Assert.True(new WorkSchedule(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),DayOfWeek.Friday,new TimeOnly(22,0),new TimeOnly(6,0),"Asia/Kolkata",true).CrossesMidnight);
-[Fact]public void QrRedeemsOnce(){var q=new QrChallenge(Guid.NewGuid(),Guid.NewGuid(),"hash",DateTimeOffset.UtcNow.AddMinutes(1));Assert.True(q.TryRedeem(Guid.NewGuid(),DateTimeOffset.UtcNow));Assert.False(q.TryRedeem(Guid.NewGuid(),DateTimeOffset.UtcNow));}
-[Fact]public void VisitMustStartBeforeComplete(){var v=new Visit(Guid.NewGuid(),Guid.NewGuid(),"Test",DateTimeOffset.UtcNow);Assert.Throws<InvalidOperationException>(()=>v.Complete());v.Start();v.Complete();Assert.Equal(VisitState.Completed,v.State);}}
+public sealed class DomainTests
+{
+ [Fact] public void AttendanceRejectsInvalidLatitude() => Assert.Throws<ArgumentOutOfRangeException>(() => new AttendanceRecord(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),AttendanceEventType.CheckIn,DateTimeOffset.UtcNow,AttendanceSource.Gps,Guid.NewGuid().ToString(),91,10,2,null));
+ [Fact] public void AttendanceRequiresIdempotency() => Assert.Throws<ArgumentException>(() => new AttendanceRecord(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),AttendanceEventType.CheckIn,DateTimeOffset.UtcNow,AttendanceSource.Pin,"",null,null,null,null));
+ [Fact] public void ScheduleRejectsBadRange() => Assert.Throws<ArgumentException>(() => new WorkSchedule(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),DayOfWeek.Monday,new TimeOnly(10,0),new TimeOnly(9,0),"Asia/Kolkata"));
+ [Fact] public void ScheduleAllowsOvernight() => Assert.True(new WorkSchedule(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),DayOfWeek.Friday,new TimeOnly(22,0),new TimeOnly(6,0),"Asia/Kolkata",true).CrossesMidnight);
+ [Fact] public void QrRedeemsOnlyOnce(){var q=new QrChallenge(Guid.NewGuid(),Guid.NewGuid(),"hash",DateTimeOffset.UtcNow.AddMinutes(1));Assert.True(q.TryRedeem(Guid.NewGuid(),DateTimeOffset.UtcNow));Assert.False(q.TryRedeem(Guid.NewGuid(),DateTimeOffset.UtcNow));}
+ [Fact] public void VisitRequiresStart(){var v=new Visit(Guid.NewGuid(),Guid.NewGuid(),"visit",DateTimeOffset.UtcNow);Assert.Throws<InvalidOperationException>(()=>v.Complete());v.Start();v.Complete();Assert.Equal(VisitState.Completed,v.State);}
+}
