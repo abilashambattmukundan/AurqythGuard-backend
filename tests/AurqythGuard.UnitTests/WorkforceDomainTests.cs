@@ -2,11 +2,38 @@ using AurqythGuard.Domain.Attendance;
 using AurqythGuard.Domain.Identity;
 using AurqythGuard.Domain.Notifications;
 using AurqythGuard.Domain.Operations;
+using AurqythGuard.Infrastructure.Security;
 
 namespace AurqythGuard.UnitTests;
 
 public sealed class WorkforceDomainTests
 {
+
+    [Fact]
+    public void Totp_VerifiesRfc6238Sha1TestVector()
+    {
+        var secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        var timestamp = DateTimeOffset.FromUnixTimeSeconds(59);
+        Assert.True(Totp.Verify(secret, "287082", timestamp, 0));
+        Assert.False(Totp.Verify(secret, "287083", timestamp, 0));
+    }
+
+    [Fact]
+    public void Payroll_RejectsDeductionsGreaterThanGross()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new PayrollRecord(
+            Guid.NewGuid(), Guid.NewGuid(), 2026, 12, 100m, 101m, "INR", "PAY-001"));
+    }
+
+    [Fact]
+    public void Payroll_PublishesOnlyOnce()
+    {
+        var payroll = new PayrollRecord(Guid.NewGuid(), Guid.NewGuid(), 2026, 12, 1000m, 100m, "INR", "PAY-002");
+        payroll.Publish();
+        Assert.Equal("Published", payroll.State);
+        Assert.Throws<InvalidOperationException>(() => payroll.Publish());
+    }
+
     [Fact]
     public void Geofence_AcceptsLocationWithinRadius()
     {
