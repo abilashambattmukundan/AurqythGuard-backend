@@ -26,7 +26,7 @@ public static class EmployeeMobileEndpoints
         group.MapGet("/mobile/{category}",List);
         group.MapPost("/mobile/{category}",Create);
         group.MapPatch("/mobile/{category}/{id:guid}",Transition);
-        group.MapGet("/schedules/me",MySchedules);
+        group.MapGet("/schedules/me",MySchedules);\n        group.MapGet("/attendance/exceptions/me",MyAttendanceExceptions);
         group.MapGet("/reimbursements/me",MyReimbursements);
         group.MapGet("/payroll/me/{payrollId:guid}/pdf",DownloadPayslip);
         group.MapGet("/crm/leads/me",MyLeads);
@@ -194,6 +194,17 @@ public static class EmployeeMobileEndpoints
         if(document is null)return Results.NotFound();
         var stream=await storage.OpenReadAsync(document.StorageKey,ct);
         return stream is null?Results.NotFound():Results.File(stream,document.ContentType,document.Name);
+    }
+
+
+    private static async Task<IResult> MyAttendanceExceptions(AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        var items=await db.AttendanceRecords.AsNoTracking().Where(x=>x.TenantId==tenantId&&x.EmployeeId==employeeId&&
+            (x.Status==AurqythGuard.Domain.Attendance.AttendanceStatus.PendingReview||x.Status==AurqythGuard.Domain.Attendance.AttendanceStatus.Rejected))
+            .OrderByDescending(x=>x.OccurredAt).Take(200)
+            .Select(x=>new{id=x.Id,eventType=x.EventType.ToString(),occurredAt=x.OccurredAt,source=x.Source.ToString(),status=x.Status.ToString(),reason=x.ReviewReason}).ToListAsync(ct);
+        return Results.Ok(new{items});
     }
 
     private static async Task<IResult> MySchedules(AppDbContext db,ICurrentActor actor,CancellationToken ct)
