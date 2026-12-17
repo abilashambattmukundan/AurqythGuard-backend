@@ -1,7 +1,8 @@
 using AurqythGuard.Domain.Attendance;
 using AurqythGuard.Domain.Identity;
 using AurqythGuard.Domain.Notifications;
-using AurqythGuard.Domain.Operations;\nusing AurqythGuard.Domain.Scheduling;
+using AurqythGuard.Domain.Operations;
+using AurqythGuard.Domain.Scheduling;
 using AurqythGuard.Infrastructure.Security;
 
 namespace AurqythGuard.UnitTests;
