@@ -1324,7 +1324,7 @@ public static class Endpoints
                           join employee in db.Employees.AsNoTracking() on new { device.TenantId, device.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
                           where device.TenantId == actor.TenantId
                           orderby device.CreatedAt descending
-                          select new { id = device.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, deviceId = device.DeviceId, platform = device.Platform.ToString(), status = device.Status.ToString(), createdAt = device.CreatedAt }).Take(500).ToListAsync(ct);
+                          select new { id = device.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, deviceId = device.DeviceId, platform = device.Platform.ToString(), status = device.IsActive ? "Active" : "Revoked", lastSeenAt = device.LastSeenAt, createdAt = device.CreatedAt }).Take(500).ToListAsync(ct);
         return Results.Ok(new { items = rows });
     }
 
