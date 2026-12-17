@@ -1,7 +1,10 @@
 using System.Text;
-using System.Text.Json;\nusing System.Security.Cryptography;\nusing System.Net.Mail;
+using System.Text.Json;
+using System.Security.Cryptography;
+using System.Net.Mail;
 using AurqythGuard.Application.Abstractions;
-using AurqythGuard.Domain.Operations;\nusing AurqythGuard.Domain.Notifications;
+using AurqythGuard.Domain.Operations;
+using AurqythGuard.Domain.Notifications;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,7 +12,13 @@ namespace AurqythGuard.Api;
 
 public sealed record CreateEmployeeWorkspaceRequest(string Title,string? Description,JsonElement? Payload);
 public sealed record EmployeeWorkspaceTransitionRequest(string Status);
-public sealed record EmployeeRequestCreate(string Category,string Description);\npublic sealed record AssignEmployeeWorkspaceRequest(Guid EmployeeId,string Category,string Title,string? Description,JsonElement? Payload);\npublic sealed record PublishEmployeeNotificationRequest(Guid EmployeeId,string Title,string Message,string? Category);\npublic sealed record CreateCustomerVerificationRequest(string CustomerReference,string Email);\npublic sealed record VerifyCustomerCodeRequest(string Code);\npublic sealed record DocumentAcknowledgementRequest(bool Acknowledge,string ConsentText);\npublic sealed record EmployeePrivacyRequest(bool LocationForAttendance,bool LocationForVisits,bool PushNotifications,bool ProductUpdates);
+public sealed record EmployeeRequestCreate(string Category,string Description);
+public sealed record AssignEmployeeWorkspaceRequest(Guid EmployeeId,string Category,string Title,string? Description,JsonElement? Payload);
+public sealed record PublishEmployeeNotificationRequest(Guid EmployeeId,string Title,string Message,string? Category);
+public sealed record CreateCustomerVerificationRequest(string CustomerReference,string Email);
+public sealed record VerifyCustomerCodeRequest(string Code);
+public sealed record DocumentAcknowledgementRequest(bool Acknowledge,string ConsentText);
+public sealed record EmployeePrivacyRequest(bool LocationForAttendance,bool LocationForVisits,bool PushNotifications,bool ProductUpdates);
 
 public static class EmployeeMobileEndpoints
 {
@@ -26,14 +35,24 @@ public static class EmployeeMobileEndpoints
         group.MapGet("/mobile/{category}",List);
         group.MapPost("/mobile/{category}",Create);
         group.MapPatch("/mobile/{category}/{id:guid}",Transition);
-        group.MapGet("/schedules/me",MySchedules);\n        group.MapGet("/attendance/exceptions/me",MyAttendanceExceptions);
+        group.MapGet("/schedules/me",MySchedules);
+        group.MapGet("/attendance/exceptions/me",MyAttendanceExceptions);
         group.MapGet("/reimbursements/me",MyReimbursements);
         group.MapGet("/payroll/me/{payrollId:guid}/pdf",DownloadPayslip);
         group.MapGet("/crm/leads/me",MyLeads);
-        group.MapPost("/crm/leads/{leadId:guid}/follow-ups/me",CreateMyLeadFollowUp);\n        group.MapPost("/visits/me/{visitId:guid}/evidence",UploadVisitEvidence).DisableAntiforgery();\n        group.MapGet("/visits/me/{visitId:guid}/evidence/{evidenceId:guid}",DownloadVisitEvidence);
-        group.MapGet("/mobile/admin/{category}",AdminList).RequireAuthorization("permission:request.manage");\n        group.MapPost("/mobile/admin",AdminCreate).RequireAuthorization("permission:request.manage");\n        group.MapPatch("/mobile/admin/{category}/{id:guid}",AdminTransition).RequireAuthorization("permission:request.manage");\n        group.MapPost("/notifications",PublishNotification).RequireAuthorization("permission:employee.manage");\n        group.MapGet("/requests/me",MyRequests);
+        group.MapPost("/crm/leads/{leadId:guid}/follow-ups/me",CreateMyLeadFollowUp);
+        group.MapPost("/visits/me/{visitId:guid}/evidence",UploadVisitEvidence).DisableAntiforgery();
+        group.MapGet("/visits/me/{visitId:guid}/evidence/{evidenceId:guid}",DownloadVisitEvidence);
+        group.MapGet("/mobile/admin/{category}",AdminList).RequireAuthorization("permission:request.manage");
+        group.MapPost("/mobile/admin",AdminCreate).RequireAuthorization("permission:request.manage");
+        group.MapPatch("/mobile/admin/{category}/{id:guid}",AdminTransition).RequireAuthorization("permission:request.manage");
+        group.MapPost("/notifications",PublishNotification).RequireAuthorization("permission:employee.manage");
+        group.MapGet("/requests/me",MyRequests);
         group.MapPost("/requests/me",CreateRequest);
-        group.MapPost("/customer-verifications/challenges",CreateCustomerVerification);\n        group.MapPost("/customer-verifications/{id:guid}/verify",VerifyCustomer);\n        group.MapPost("/documents/me/{documentId:guid}/acknowledge",AcknowledgeDocument);\n        group.MapGet("/privacy/me",GetPrivacy);
+        group.MapPost("/customer-verifications/challenges",CreateCustomerVerification);
+        group.MapPost("/customer-verifications/{id:guid}/verify",VerifyCustomer);
+        group.MapPost("/documents/me/{documentId:guid}/acknowledge",AcknowledgeDocument);
+        group.MapGet("/privacy/me",GetPrivacy);
         group.MapPut("/privacy/me",SetPrivacy);
         return app;
     }
@@ -101,7 +120,7 @@ public static class EmployeeMobileEndpoints
         if(document is null)return Results.NotFound();
         var stream=await storage.OpenReadAsync(document.StorageKey,ct);
         if(stream is null)return Results.NotFound();
-        string digest;await using(stream){var hash=await SHA256.HashDataAsync(stream,ct);digest=Convert.ToHexString(hash);}
+        await using var ownedStream=stream;\n        var hash=await SHA256.HashDataAsync(ownedStream,ct);\n        var digest=Convert.ToHexString(hash);
         var payload=JsonSerializer.Serialize(new{documentId=document.Id,documentName=document.Name,sha256=digest,
             acknowledgedAt=DateTimeOffset.UtcNow,employeeId,consentText=request.ConsentText.Trim()});
         var item=new EmployeeWorkspaceItem(tenantId,employeeId,null,"document-signatures","Document acknowledgement: "+document.Name,
@@ -274,7 +293,7 @@ public static class EmployeeMobileEndpoints
     private static async Task<IResult> AdminCreate(AssignEmployeeWorkspaceRequest request,AppDbContext db,ICurrentActor actor,CancellationToken ct)
     {
         if(actor.TenantId is not Guid tenantId)return Results.Forbid();
-        if(!Categories.Contains(request.Category)||request.Category.Equals("notifications",StringComparison.OrdinalIgnoreCase))
+        if(!Categories.Contains(request.Category)||new[]{"notifications","customer-verifications","visit-evidence","privacy-preferences"}.Contains(request.Category,StringComparer.OrdinalIgnoreCase))
             return Results.BadRequest(new{code="invalid_category",message="Unsupported assignment category."});
         var employee=await db.Employees.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==request.EmployeeId&&x.TenantId==tenantId&&x.Status==AurqythGuard.Domain.Employees.EmploymentStatus.Active,ct);
         if(employee is null)return Results.NotFound();
