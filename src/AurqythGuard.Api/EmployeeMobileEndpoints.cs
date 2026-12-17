@@ -12,7 +12,8 @@ namespace AurqythGuard.Api;
 
 public sealed record CreateEmployeeWorkspaceRequest(string Title,string? Description,JsonElement? Payload);
 public sealed record EmployeeWorkspaceTransitionRequest(string Status);
-public sealed record EmployeeRequestCreate(string Category,string Description);\npublic sealed record EmployeeRequestResolution(bool Approve,string? Note);
+public sealed record EmployeeRequestCreate(string Category,string Description);
+public sealed record EmployeeRequestResolution(bool Approve,string? Note);
 public sealed record AssignEmployeeWorkspaceRequest(Guid EmployeeId,string Category,string Title,string? Description,JsonElement? Payload);
 public sealed record PublishEmployeeNotificationRequest(Guid EmployeeId,string Title,string Message,string? Category);
 public sealed record CreateCustomerVerificationRequest(string CustomerReference,string Email);
@@ -48,7 +49,9 @@ public static class EmployeeMobileEndpoints
         group.MapPatch("/mobile/admin/{category}/{id:guid}",AdminTransition).RequireAuthorization("permission:request.manage");
         group.MapPost("/notifications",PublishNotification).RequireAuthorization("permission:employee.manage");
         group.MapGet("/requests/me",MyRequests);
-        group.MapPost("/requests/me",CreateRequest);\n        group.MapGet("/requests",ListTenantRequests).RequireAuthorization("permission:request.manage");\n        group.MapPost("/requests/{requestId:guid}/resolve",ResolveEmployeeRequest).RequireAuthorization("permission:request.manage");
+        group.MapPost("/requests/me",CreateRequest);
+        group.MapGet("/requests",ListTenantRequests).RequireAuthorization("permission:request.manage");
+        group.MapPost("/requests/{requestId:guid}/resolve",ResolveEmployeeRequest).RequireAuthorization("permission:request.manage");
         group.MapPost("/customer-verifications/challenges",CreateCustomerVerification).RequireRateLimiting("auth");
         group.MapPost("/customer-verifications/{id:guid}/verify",VerifyCustomer).RequireRateLimiting("auth");
         group.MapPost("/documents/me/{documentId:guid}/acknowledge",AcknowledgeDocument);
