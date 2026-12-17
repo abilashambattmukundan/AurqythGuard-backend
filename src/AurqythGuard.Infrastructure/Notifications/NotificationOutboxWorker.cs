@@ -36,8 +36,8 @@ public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, ILogge
                     WHERE ((state IN ('Pending','Failed') AND next_attempt_at <= {now})
                        OR (state = 'Processing' AND updated_at < {staleBefore}))
                     ORDER BY created_at
-                    FOR UPDATE SKIP LOCKED
-                    LIMIT 25")
+                    LIMIT 25
+                    FOR UPDATE SKIP LOCKED")
                 .ToListAsync(ct);
             foreach (var message in batch) message.MarkProcessing();
             await db.SaveChangesAsync(ct);
