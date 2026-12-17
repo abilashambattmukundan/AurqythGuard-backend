@@ -9,7 +9,7 @@ namespace AurqythGuard.Api;
 
 public sealed record CreateEmployeeWorkspaceRequest(string Title,string? Description,JsonElement? Payload);
 public sealed record EmployeeWorkspaceTransitionRequest(string Status);
-public sealed record EmployeeRequestCreate(string Category,string Description);\npublic sealed record AssignEmployeeWorkspaceRequest(Guid EmployeeId,string Category,string Title,string? Description,JsonElement? Payload);\npublic sealed record PublishEmployeeNotificationRequest(Guid EmployeeId,string Title,string Message,string? Category);\npublic sealed record CreateCustomerVerificationRequest(string CustomerReference,string Email);\npublic sealed record VerifyCustomerCodeRequest(string Code);\npublic sealed record EmployeePrivacyRequest(bool LocationForAttendance,bool LocationForVisits,bool PushNotifications,bool ProductUpdates);
+public sealed record EmployeeRequestCreate(string Category,string Description);\npublic sealed record AssignEmployeeWorkspaceRequest(Guid EmployeeId,string Category,string Title,string? Description,JsonElement? Payload);\npublic sealed record PublishEmployeeNotificationRequest(Guid EmployeeId,string Title,string Message,string? Category);\npublic sealed record CreateCustomerVerificationRequest(string CustomerReference,string Email);\npublic sealed record VerifyCustomerCodeRequest(string Code);\npublic sealed record DocumentAcknowledgementRequest(bool Acknowledge,string ConsentText);\npublic sealed record EmployeePrivacyRequest(bool LocationForAttendance,bool LocationForVisits,bool PushNotifications,bool ProductUpdates);
 
 public static class EmployeeMobileEndpoints
 {
@@ -33,7 +33,7 @@ public static class EmployeeMobileEndpoints
         group.MapPost("/crm/leads/{leadId:guid}/follow-ups/me",CreateMyLeadFollowUp);\n        group.MapPost("/visits/me/{visitId:guid}/evidence",UploadVisitEvidence).DisableAntiforgery();\n        group.MapGet("/visits/me/{visitId:guid}/evidence/{evidenceId:guid}",DownloadVisitEvidence);
         group.MapGet("/mobile/admin/{category}",AdminList).RequireAuthorization("permission:request.manage");\n        group.MapPost("/mobile/admin",AdminCreate).RequireAuthorization("permission:request.manage");\n        group.MapPatch("/mobile/admin/{category}/{id:guid}",AdminTransition).RequireAuthorization("permission:request.manage");\n        group.MapPost("/notifications",PublishNotification).RequireAuthorization("permission:employee.manage");\n        group.MapGet("/requests/me",MyRequests);
         group.MapPost("/requests/me",CreateRequest);
-        group.MapPost("/customer-verifications/challenges",CreateCustomerVerification);\n        group.MapPost("/customer-verifications/{id:guid}/verify",VerifyCustomer);\n        group.MapGet("/privacy/me",GetPrivacy);
+        group.MapPost("/customer-verifications/challenges",CreateCustomerVerification);\n        group.MapPost("/customer-verifications/{id:guid}/verify",VerifyCustomer);\n        group.MapPost("/documents/me/{documentId:guid}/acknowledge",AcknowledgeDocument);\n        group.MapGet("/privacy/me",GetPrivacy);
         group.MapPut("/privacy/me",SetPrivacy);
         return app;
     }
@@ -89,6 +89,26 @@ public static class EmployeeMobileEndpoints
     }
 
 
+
+
+    private static async Task<IResult> AcknowledgeDocument(Guid documentId,DocumentAcknowledgementRequest request,AppDbContext db,
+        ICurrentActor actor,AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        if(!request.Acknowledge||string.IsNullOrWhiteSpace(request.ConsentText)||request.ConsentText.Trim().Length>1000)
+            return Results.BadRequest(new{code="explicit_consent_required",message="Explicit acknowledgement and consent text are required."});
+        var document=await db.EmployeeDocuments.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==documentId&&x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.DeletedAt==null,ct);
+        if(document is null)return Results.NotFound();
+        var stream=await storage.OpenReadAsync(document.StorageKey,ct);
+        if(stream is null)return Results.NotFound();
+        string digest;await using(stream){var hash=await SHA256.HashDataAsync(stream,ct);digest=Convert.ToHexString(hash);}
+        var payload=JsonSerializer.Serialize(new{documentId=document.Id,documentName=document.Name,sha256=digest,
+            acknowledgedAt=DateTimeOffset.UtcNow,employeeId,consentText=request.ConsentText.Trim()});
+        var item=new EmployeeWorkspaceItem(tenantId,employeeId,null,"document-signatures","Document acknowledgement: "+document.Name,
+            "Employee acknowledged the current document version.",payload);
+        db.EmployeeWorkspaceItems.Add(item);await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/mobile/document-signatures/{item.Id}",new{id=item.Id,documentId,sha256=digest,status=item.Status,acknowledgedAt=item.CreatedAt});
+    }
 
     private static async Task<IResult> CreateCustomerVerification(CreateCustomerVerificationRequest request,AppDbContext db,ICurrentActor actor,CancellationToken ct)
     {
