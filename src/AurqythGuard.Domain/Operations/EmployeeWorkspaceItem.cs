@@ -25,10 +25,24 @@ public sealed class EmployeeWorkspaceItem : Entity
     public string PayloadJson { get; private set; }="{}";
     public string Status { get; private set; }="Submitted";
     public DateTimeOffset? CompletedAt { get; private set; }
-    public void Assign()\n    {\n        if (Status != "Submitted") throw new InvalidOperationException("Only new workflow records can be assigned.");\n        Status = "Assigned";\n        Touch();\n    }\n\n    public void UpdatePayload(string payloadJson)\n    {\n        if ((payloadJson ?? "").Length > 16000) throw new ArgumentException("Payload exceeds 16 KB.");\n        PayloadJson = payloadJson ?? "{}";\n        Touch();\n    }\n    public void Transition(string next)
+    public void Assign()
+    {
+        if (Status != "Submitted") throw new InvalidOperationException("Only new workflow records can be assigned.");
+        Status = "Assigned";
+        Touch();
+    }
+
+    public void UpdatePayload(string payloadJson)
+    {
+        if ((payloadJson ?? "").Length > 16000) throw new ArgumentException("Payload exceeds 16 KB.");
+        PayloadJson = payloadJson ?? "{}";
+        Touch();
+    }
+    public void Transition(string next)
     {
         var allowed=(Status,next) switch {
-            ("Submitted","InProgress")=>true,("Submitted","Acknowledged")=>true,\n            ("Assigned","Acknowledged")=>true,("Assigned","InProgress")=>true,("Assigned","Cancelled")=>true,
+            ("Submitted","InProgress")=>true,("Submitted","Acknowledged")=>true,
+            ("Assigned","Acknowledged")=>true,("Assigned","InProgress")=>true,("Assigned","Cancelled")=>true,
             ("InProgress","Completed")=>true,("Acknowledged","Completed")=>true,
             ("Submitted","Cancelled")=>true,("InProgress","Cancelled")=>true,_=>false
         };
