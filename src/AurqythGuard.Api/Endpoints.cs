@@ -46,14 +46,15 @@ public static class Endpoints
             !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(configuredKey), Encoding.UTF8.GetBytes(suppliedKey)))
             return Results.Unauthorized();
 
-        if (await db.Tenants.AnyAsync(ct))
-            return Results.Conflict(new ApiError("bootstrap_closed", "Tenant bootstrap is already closed.", null));
         if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 12)
             return Results.BadRequest(new ApiError("weak_password", "Owner password must contain at least 12 characters.", null));
         try { _ = TimeZoneInfo.FindSystemTimeZoneById(request.TimeZoneId); }
         catch (TimeZoneNotFoundException) { return Results.BadRequest(new ApiError("invalid_timezone", "Unknown time zone.", null)); }
 
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(7412381)", ct);
+        if (await db.Tenants.AnyAsync(ct))
+            return Results.Conflict(new ApiError("bootstrap_closed", "Tenant bootstrap is already closed.", null));
         var tenant = new Tenant(request.TenantName, request.TenantCode);
         db.Tenants.Add(tenant);
         var branch = new Branch(tenant.Id, request.BranchName, request.BranchCode, request.TimeZoneId);
@@ -120,7 +121,7 @@ public static class Endpoints
         var refreshExpiry = DateTimeOffset.UtcNow.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90));
         var issued = await sessions.CreateAsync(user.TenantId, user.Id, refreshExpiry,
             context.Request.Headers["X-Device-Id"].FirstOrDefault(),
-            context.Request.Headers.UserAgent.ToString(),
+            context.Request.Headers["User-Agent"].ToString(),
             context.Connection.RemoteIpAddress?.ToString(), ct);
         user.RecordLogin();
         await db.SaveChangesAsync(ct);
