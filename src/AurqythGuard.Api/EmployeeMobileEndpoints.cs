@@ -155,7 +155,7 @@ public static class EmployeeMobileEndpoints
         return Results.Ok(new{id=challenge.Id,status="Verified",verifiedAt=DateTimeOffset.UtcNow});
     }
 
-    private static async Task<IResult> UploadVisitEvidence(Guid visitId,IFormFile file,string? caption,AppDbContext db,
+    private static async Task<IResult> UploadVisitEvidence(Guid visitId,IFormFile file,AppDbContext db,
         ICurrentActor actor,AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,CancellationToken ct)
     {
         if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
@@ -175,7 +175,7 @@ public static class EmployeeMobileEndpoints
             var document=new EmployeeDocument(tenantId,employeeId,Path.GetFileName(file.FileName),file.ContentType,key,bytes.Length,actor.UserId??Guid.Empty);
             db.EmployeeDocuments.Add(document);
             var payload=JsonSerializer.Serialize(new{documentId=document.Id,visitId,fileName=document.Name,contentType=document.ContentType,sizeBytes=document.SizeBytes});
-            var item=new EmployeeWorkspaceItem(tenantId,employeeId,null,"visit-evidence",string.IsNullOrWhiteSpace(caption)?document.Name:caption!, "Evidence uploaded for visit "+visitId,payload);
+            var item=new EmployeeWorkspaceItem(tenantId,employeeId,null,"visit-evidence",document.Name, "Evidence uploaded for visit "+visitId,payload);
             db.EmployeeWorkspaceItems.Add(item);await db.SaveChangesAsync(ct);
             return Results.Created($"/api/v1/visits/me/{visitId}/evidence/{item.Id}",new{id=item.Id,visitId,fileName=document.Name,contentType=document.ContentType,sizeBytes=document.SizeBytes,createdAt=item.CreatedAt});
         }catch{await storage.DeleteAsync(key,ct);throw;}
