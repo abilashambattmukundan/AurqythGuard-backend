@@ -1,6 +1,5 @@
 using AurqythGuard.Domain.Attendance;
 using AurqythGuard.Domain.Crm;
-using AurqythGuard.Domain.Crm;
 using AurqythGuard.Domain.Identity;
 using AurqythGuard.Domain.Notifications;
 using AurqythGuard.Domain.Operations;
