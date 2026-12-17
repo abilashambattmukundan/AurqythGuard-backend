@@ -175,6 +175,8 @@ public static class Endpoints
     }
 
 
+    private static DayOfWeek NextDay(DayOfWeek day) => (DayOfWeek)(((int)day + 1) % 7);
+
     private static async Task<IResult> ListMyTasks(AppDbContext db, ICurrentActor actor, CancellationToken ct)
     {
         if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
@@ -373,6 +375,31 @@ public static class Endpoints
         var now = DateTimeOffset.UtcNow;
         if (request.OccurredAt > now.AddMinutes(5) || request.OccurredAt < now.AddDays(-7))
             return Results.BadRequest(new ApiError("timestamp_out_of_range", "Attendance timestamp must be within the last 7 days and no more than 5 minutes ahead.", null));
+
+        var scheduleRows = await db.WorkSchedules.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId)
+            .ToListAsync(ct);
+        if (scheduleRows.Count > 0)
+        {
+            var scheduled = scheduleRows.Any(schedule =>
+            {
+                TimeZoneInfo zone;
+                try { zone = TimeZoneInfo.FindSystemTimeZoneById(schedule.TimeZoneId); }
+                catch (TimeZoneNotFoundException) { return false; }
+                var local = TimeZoneInfo.ConvertTime(request.OccurredAt, zone);
+                var localDate = DateOnly.FromDateTime(local.DateTime);
+                var dayMatches = schedule.DayOfWeek == local.DayOfWeek;
+                var afterStart = TimeOnly.FromDateTime(local.DateTime) >= schedule.StartTime;
+                var beforeEnd = schedule.CrossesMidnight
+                    ? local.DayOfWeek == NextDay(schedule.DayOfWeek) && TimeOnly.FromDateTime(local.DateTime) <= schedule.EndTime
+                    : TimeOnly.FromDateTime(local.DateTime) <= schedule.EndTime;
+                if (schedule.CrossesMidnight)
+                    return (dayMatches && afterStart) || (local.DayOfWeek == NextDay(schedule.DayOfWeek) && TimeOnly.FromDateTime(local.DateTime) <= schedule.EndTime);
+                return dayMatches && afterStart && beforeEnd;
+            });
+            if (!scheduled)
+                return Results.Conflict(new ApiError("outside_work_schedule", "Attendance event is outside the employee's configured work schedule.", null));
+        }
 
         if (source == AttendanceSource.Gps)
         {
