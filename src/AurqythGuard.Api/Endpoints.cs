@@ -195,7 +195,7 @@ public static class Endpoints
         if(employee is null)return Results.Unauthorized();
         if(await db.Users.AnyAsync(x=>x.TenantId==invite.TenantId&&x.EmployeeId==employee.Id,ct))return Results.Conflict();
         invite.Accept(DateTimeOffset.UtcNow);
-        var user=new User(invite.TenantId,employee.Id,employee.Email,PasswordHashing.Hash(request.Password),request.DisplayName);
+        employee.Activate(DateOnly.FromDateTime(DateTime.UtcNow));\n        var user=new User(invite.TenantId,employee.Id,employee.Email,PasswordHashing.Hash(request.Password),request.DisplayName);
         db.Users.Add(user);
         var defaultRole=await db.Roles.FirstOrDefaultAsync(x=>x.TenantId==invite.TenantId&&x.NormalizedName=="EMPLOYEE",ct);
         if(defaultRole is null){defaultRole=new Role(invite.TenantId,"Employee","EMPLOYEE","Standard employee access.");db.Roles.Add(defaultRole);await db.SaveChangesAsync(ct);}
@@ -366,7 +366,7 @@ public static class Endpoints
     }
 
     private static async Task<IResult> Login(LoginRequest request, AppDbContext db, ITokenService tokens,
-        SessionService sessions, JwtOptions jwt, HttpContext context, CancellationToken ct)
+        SessionService sessions, JwtOptions jwt, IDataProtectionProvider protection, HttpContext context, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.TenantCode) || string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
             return Results.BadRequest(new ApiError("invalid_credentials", "Tenant code, email and password are required.", null));
@@ -378,6 +378,8 @@ public static class Endpoints
         var user = await db.Users.FirstOrDefaultAsync(
             x => x.TenantId == tenant.Id && x.NormalizedEmail == request.Email.Trim().ToUpperInvariant() && x.IsActive, ct);
         if (user is null || !PasswordHashing.Verify(request.Password, user.PasswordHash))
+            return Results.Unauthorized();
+        if (user.MfaEnabled && !await ValidateMfaCode(db, user, request.MfaCode, protection, ct))
             return Results.Unauthorized();
 
         var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
