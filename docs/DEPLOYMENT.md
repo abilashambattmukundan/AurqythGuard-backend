@@ -31,7 +31,7 @@ The webhook adapter is provider-neutral. Connect it to a controlled integration 
 3. Run docker compose up -d --build.
 4. Verify GET /health/ready through the private health route and GET /api/v1/health through the TLS proxy.
 5. Bootstrap the first tenant owner once using the server-side enrollment key; never put it in the client app.
-6. Rotate/remove the bootstrap secret after provisioning.
+6. Set Bootstrap__Enabled=false and remove the bootstrap secret after provisioning; restart the API. Bootstrap is rejected when disabled.
 7. Enable MFA for administrators, test password recovery/invitations and verify notification delivery before onboarding staff.
 8. Run restore drills, security scans, load tests and incident-response checks before general availability.
 
