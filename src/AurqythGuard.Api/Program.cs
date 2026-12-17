@@ -22,6 +22,7 @@ var jwt = new JwtOptions
     AccessTokenMinutes = int.TryParse(builder.Configuration["Jwt:AccessTokenMinutes"], out var minutes) ? Math.Clamp(minutes, 1, 60) : 15,
     RefreshTokenDays = int.TryParse(builder.Configuration["Jwt:RefreshTokenDays"], out var days) ? Math.Clamp(days, 1, 90) : 30
 };
+builder.Services.AddSingleton(jwt);
 if (Encoding.UTF8.GetByteCount(jwt.SigningKey) >= 32)
 {
     builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
