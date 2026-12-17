@@ -16,6 +16,15 @@ public sealed class User : Entity
     public string NormalizedEmail { get; private set; } = "";
     public string PasswordHash { get; private set; } = "";
     public string DisplayName { get; private set; } = "";
+    public string? EntraObjectId { get; private set; }
+    public string? EntraTenantId { get; private set; }
+    public void LinkEntraIdentity(string objectId, string entraTenantId)
+    {
+        if (string.IsNullOrWhiteSpace(objectId) || string.IsNullOrWhiteSpace(entraTenantId)) throw new ArgumentException("Entra object and tenant identifiers are required.");
+        if (EntraObjectId is not null && (!string.Equals(EntraObjectId, objectId, StringComparison.Ordinal) || !string.Equals(EntraTenantId, entraTenantId, StringComparison.Ordinal)))
+            throw new InvalidOperationException("An Entra identity is already linked to this user.");
+        EntraObjectId = objectId.Trim(); EntraTenantId = entraTenantId.Trim(); Touch();
+    }
     public bool IsActive { get; private set; }
     public bool MfaEnabled { get; private set; }
     public string? MfaSecretProtected { get; private set; }
