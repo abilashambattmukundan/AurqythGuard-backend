@@ -30,9 +30,7 @@ public static class Endpoints
         api.MapPost("/identity/mfa/confirm", ConfirmMfa).RequireAuthorization();
         api.MapPost("/identity/mfa/disable", DisableMfa).RequireAuthorization();
         api.MapPost("/identity/mfa/recovery-codes", RegenerateRecoveryCodes).RequireAuthorization();
-        api.MapGet("/identity/me", (ICurrentActor actor) => actor.IsAuthenticated
-            ? Results.Ok(new { userId = actor.UserId, tenantId = actor.TenantId, employeeId = actor.EmployeeId })
-            : Results.Unauthorized()).RequireAuthorization();
+        api.MapGet("/identity/me", GetCurrentIdentity).RequireAuthorization();
         api.MapPost("/tenants", CreateTenant).RequireAuthorization("permission:tenant.manage");
         api.MapPost("/branches", CreateBranch).RequireAuthorization("permission:branch.manage");
         api.MapPost("/employees", CreateEmployee).RequireAuthorization("permission:employee.manage");
@@ -514,14 +512,17 @@ public static class Endpoints
             context.Connection.RemoteIpAddress?.ToString(), ct);
         user.RecordLogin();
         await db.SaveChangesAsync(ct);
-        return Results.Ok(new LoginResponse(pair.AccessToken, pair.AccessTokenExpiresAt, issued.RawToken, refreshExpiry));
+        SetRefreshCookie(context, issued.RawToken, refreshExpiry);
+        return Results.Ok(new LoginResponse(pair.AccessToken, pair.AccessTokenExpiresAt));
     }
 
     private static async Task<IResult> Refresh(RefreshRequest request, AppDbContext db, ITokenService tokens,
         SessionService sessions, JwtOptions jwt, HttpContext context, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
-        var rotated = await sessions.RotateAsync(request.RefreshToken, now,
+        var presentedRefreshToken = request.RefreshToken ?? context.Request.Cookies[RefreshCookieName];
+        if (string.IsNullOrWhiteSpace(presentedRefreshToken)) return Results.Unauthorized();
+        var rotated = await sessions.RotateAsync(presentedRefreshToken, now,
             now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90)),
             context.Request.Headers["X-Device-Id"].FirstOrDefault(),
             context.Request.Headers["User-Agent"].ToString(),
@@ -534,15 +535,84 @@ public static class Endpoints
         if (user is null) return Results.Unauthorized();
         var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
         var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions);
-        return Results.Ok(new RefreshResponse(pair.AccessToken, pair.AccessTokenExpiresAt,
-            rotated.ReplacedBy, now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90))));
+        var refreshExpiry = now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90));
+        SetRefreshCookie(context, rotated.ReplacedBy, refreshExpiry);
+        return Results.Ok(new RefreshResponse(pair.AccessToken, pair.AccessTokenExpiresAt));
     }
 
-    private static async Task<IResult> Logout(RefreshRequest request, SessionService sessions, ICurrentActor actor, CancellationToken ct)
+    private const string RefreshCookieName = "aurqythguard.refresh";
+
+    private static void SetRefreshCookie(HttpContext context, string token, DateTimeOffset expiresAt)
     {
-        if (!actor.IsAuthenticated) return Results.Unauthorized();
-        if (actor.TenantId is null || actor.UserId is null) return Results.Unauthorized();
-        await sessions.RevokeAsync(request.RefreshToken, actor.TenantId.Value, actor.UserId.Value, DateTimeOffset.UtcNow, ct);
+        context.Response.Cookies.Append(RefreshCookieName, token, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = context.Request.IsHttps,
+            SameSite = context.Request.IsHttps ? SameSiteMode.None : SameSiteMode.Lax,
+            Path = "/api/v1/identity",
+            Expires = expiresAt,
+            IsEssential = true
+        });
+    }
+
+    private static void ClearRefreshCookie(HttpContext context)
+    {
+        context.Response.Cookies.Delete(RefreshCookieName, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = context.Request.IsHttps,
+            SameSite = context.Request.IsHttps ? SameSiteMode.None : SameSiteMode.Lax,
+            Path = "/api/v1/identity"
+        });
+    }
+
+    private static async Task<IResult> GetCurrentIdentity(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.UserId is null || actor.TenantId is null) return Results.Unauthorized();
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(
+            x => x.Id == actor.UserId && x.TenantId == actor.TenantId && x.IsActive, ct);
+        if (user is null) return Results.Unauthorized();
+        var employee = await db.Employees.AsNoTracking().FirstOrDefaultAsync(
+            x => x.Id == user.EmployeeId && x.TenantId == user.TenantId, ct);
+        if (employee is null) return Results.Unauthorized();
+        var branch = await db.Branches.AsNoTracking().FirstOrDefaultAsync(
+            x => x.Id == employee.BranchId && x.TenantId == user.TenantId, ct);
+        var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
+        var role = roles.FirstOrDefault() switch
+        {
+            "Owner" or "Company Owner" => "Company Owner",
+            "Company Admin" => "Company Admin",
+            "HR Admin" => "HR Admin",
+            "Field Manager" => "Field Manager",
+            "Regional Manager" => "Regional Manager",
+            "Finance Manager" => "Finance Manager",
+            "Auditor" => "Auditor",
+            "Super Admin" or "FieldGuard Super Admin" => "FieldGuard Super Admin",
+            "Customer" => "Customer",
+            _ => "Field Employee"
+        };
+        return Results.Ok(new
+        {
+            id = user.Id,
+            userId = user.Id,
+            displayName = user.DisplayName,
+            email = user.Email,
+            role,
+            tenantId = user.TenantId,
+            employeeId = user.EmployeeId,
+            branchId = branch?.Id,
+            branchName = branch?.Name,
+            permissions
+        });
+    }
+
+    private static async Task<IResult> Logout(RefreshRequest request, SessionService sessions, ICurrentActor actor, HttpContext context, CancellationToken ct)
+    {
+        if (!actor.IsAuthenticated || actor.TenantId is null || actor.UserId is null) return Results.Unauthorized();
+        var refreshToken = request.RefreshToken ?? context.Request.Cookies[RefreshCookieName];
+        if (!string.IsNullOrWhiteSpace(refreshToken))
+            await sessions.RevokeAsync(refreshToken, actor.TenantId.Value, actor.UserId.Value, DateTimeOffset.UtcNow, ct);
+        ClearRefreshCookie(context);
         return Results.NoContent();
     }
 
