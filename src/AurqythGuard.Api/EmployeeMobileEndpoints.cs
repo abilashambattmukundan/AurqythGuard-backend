@@ -9,7 +9,7 @@ namespace AurqythGuard.Api;
 
 public sealed record CreateEmployeeWorkspaceRequest(string Title,string? Description,JsonElement? Payload);
 public sealed record EmployeeWorkspaceTransitionRequest(string Status);
-public sealed record EmployeePrivacyRequest(bool LocationForAttendance,bool LocationForVisits,bool PushNotifications,bool ProductUpdates);
+public sealed record EmployeeRequestCreate(string Category,string Description);\npublic sealed record EmployeePrivacyRequest(bool LocationForAttendance,bool LocationForVisits,bool PushNotifications,bool ProductUpdates);
 
 public static class EmployeeMobileEndpoints
 {
@@ -31,6 +31,8 @@ public static class EmployeeMobileEndpoints
         group.MapGet("/payroll/me/{payrollId:guid}/pdf",DownloadPayslip);
         group.MapGet("/crm/leads/me",MyLeads);
         group.MapPost("/crm/leads/{leadId:guid}/follow-ups/me",CreateMyLeadFollowUp);
+        group.MapGet("/requests/me",MyRequests);
+        group.MapPost("/requests/me",CreateRequest);
         group.MapGet("/privacy/me",GetPrivacy);
         group.MapPut("/privacy/me",SetPrivacy);
         return app;
@@ -136,6 +138,29 @@ public static class EmployeeMobileEndpoints
         try{var followUp=new AurqythGuard.Domain.Crm.LeadFollowUp(tenantId,leadId,employeeId,scheduled,request.Description??request.Title);db.LeadFollowUps.Add(followUp);await db.SaveChangesAsync(ct);
             return Results.Created($"/api/v1/crm/leads/{leadId}/follow-ups/{followUp.Id}",new{id=followUp.Id,scheduledAt=followUp.ScheduledAt,notes=followUp.Notes});}
         catch(ArgumentException ex){return Results.BadRequest(new{code="validation",message=ex.Message});}
+    }
+
+
+    private static async Task<IResult> MyRequests(AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        var items=await db.EmployeeRequests.AsNoTracking().Where(x=>x.TenantId==tenantId&&x.EmployeeId==employeeId)
+            .OrderByDescending(x=>x.CreatedAt).Take(250)
+            .Select(x=>new{id=x.Id,category=x.Category,description=x.Description,status=x.State.ToString(),x.CreatedAt,x.ResolutionNote}).ToListAsync(ct);
+        return Results.Ok(new{items});
+    }
+
+    private static async Task<IResult> CreateRequest(EmployeeRequestCreate request,AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        if(string.IsNullOrWhiteSpace(request.Category)||request.Category.Trim().Length>80||
+           string.IsNullOrWhiteSpace(request.Description)||request.Description.Trim().Length>2000)
+            return Results.BadRequest(new{code="invalid_request",message="A category and description are required."});
+        var employee=await db.Employees.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==employeeId&&x.TenantId==tenantId&&x.Status==AurqythGuard.Domain.Employees.EmploymentStatus.Active,ct);
+        if(employee is null)return Results.Forbid();
+        var item=new EmployeeRequest(tenantId,employeeId,request.Category,request.Description);
+        db.EmployeeRequests.Add(item);await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/requests/me/{item.Id}",new{id=item.Id,category=item.Category,description=item.Description,status=item.State.ToString(),item.CreatedAt});
     }
 
     private static async Task<IResult> GetPrivacy(AppDbContext db,ICurrentActor actor,CancellationToken ct)
