@@ -176,6 +176,7 @@ app.MapHealthChecks("/health/ready");
 app.MapAurqythGuardEndpoints();
 app.MapScheduleExceptionEndpoints();
 app.MapWorkModePolicyEndpoints();
+app.MapCrmLeadEndpoints();
 app.MapAttendanceExceptionEndpoints();
 app.Run();
 
