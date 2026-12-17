@@ -43,6 +43,8 @@ public static class Endpoints
         api.MapGet("/tasks", ListTasks).RequireAuthorization("permission:task.manage");
         api.MapGet("/devices", ListDevices).RequireAuthorization("permission:employee.read");
         api.MapGet("/geofences", ListGeofences).RequireAuthorization("permission:branch.manage");
+        api.MapGet("/locations/live", ListLiveLocations).RequireAuthorization("permission:employee.read");
+        api.MapGet("/locations/heatmap", LocationHeatmap).RequireAuthorization("permission:employee.read");
         api.MapPost("/attendance/events", RecordAttendance).RequireAuthorization("permission:attendance.record");
         api.MapPost("/attendance/sync", SyncAttendance).RequireAuthorization("permission:attendance.record");
         api.MapGet("/attendance/me", MyAttendance).RequireAuthorization();
@@ -1336,6 +1338,45 @@ public static class Endpoints
                           where fence.TenantId == actor.TenantId
                           select new { id = fence.Id, branchId = branch.Id, branchName = branch.Name, latitude = fence.Latitude, longitude = fence.Longitude, radiusMeters = fence.RadiusMeters, maxAccuracyMeters = fence.MaxAccuracyMeters, status = fence.IsEnabled ? "Enabled" : "Disabled" }).ToListAsync(ct);
         return Results.Ok(new { items = rows });
+    }
+
+
+    private static async Task<IResult> ListLiveLocations(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var since = DateTimeOffset.UtcNow.AddHours(-12);
+        var records = await (from record in db.AttendanceRecords.AsNoTracking()
+                             join employee in db.Employees.AsNoTracking() on new { record.TenantId, record.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                             join branch in db.Branches.AsNoTracking() on new { record.TenantId, record.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
+                             where record.TenantId == actor.TenantId && record.OccurredAt >= since && record.Latitude != null && record.Longitude != null
+                             orderby record.OccurredAt descending
+                             select new { employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, branchName = branch.Name, latitude = record.Latitude, longitude = record.Longitude, status = record.Status.ToString(), lastUpdatedAt = record.OccurredAt, accuracyMeters = record.AccuracyMeters }).Take(2000).ToListAsync(ct);
+        var latest = records.GroupBy(x => x.employeeId).Select(group => group.First()).ToList();
+        return Results.Ok(new { items = latest });
+    }
+
+    private static async Task<IResult> LocationHeatmap(AppDbContext db, ICurrentActor actor, int? windowMinutes, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var window = Math.Clamp(windowMinutes ?? 60, 5, 1440);
+        var since = DateTimeOffset.UtcNow.AddMinutes(-window);
+        var records = await db.AttendanceRecords.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.OccurredAt >= since && x.Latitude != null && x.Longitude != null)
+            .Select(x => new { x.Latitude, x.Longitude, EventType = x.EventType.ToString(), Status = x.Status.ToString() })
+            .Take(10000).ToListAsync(ct);
+        var points = records.GroupBy(x => new
+        {
+            Latitude = Math.Round(x.Latitude!.Value, 2),
+            Longitude = Math.Round(x.Longitude!.Value, 2)
+        }).Select(group => new
+        {
+            latitude = group.Key.Latitude,
+            longitude = group.Key.Longitude,
+            checkInCount = group.Count(x => x.EventType == "CheckIn"),
+            breachCount = group.Count(x => x.Status == "Rejected"),
+            intensity = Math.Min(1d, group.Count() / 50d)
+        }).ToList();
+        return Results.Ok(new { windowMinutes = window, items = points });
     }
 
 }
