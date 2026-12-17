@@ -79,3 +79,58 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 - All self-service data routes filter by authenticated tenant and employee. PostgreSQL RLS is not yet enabled.
 
 This is a hand-maintained route list, not a generated OpenAPI document. Request/response schemas are defined in `src/AurqythGuard.Api/Api/Contracts.cs`.
+
+
+## Employee mobile self-service API additions
+
+All routes below require a valid application-managed employee session. Tenant and employee IDs are taken from the signed access token; clients cannot select another employee. Manager assignment routes additionally require the listed permission.
+
+| Method | Route | Purpose / access |
+|---|---|---|
+| GET/POST | /mobile/{category} | List/create own route plans, campaigns, visit evidence metadata, support tickets, notifications (read only), document acknowledgements, onboarding, privacy preference records, reimbursement notes, daily reports, activity, customer verification records and discovery records. Employee-scoped. |
+| PATCH | /mobile/{category}/{id} | Transition own workflow record through allowed states. Employee-scoped. |
+| GET | /mobile/admin/{category} | List tenant workflow records, optional employeeId filter. request.manage |
+| POST | /mobile/admin | Assign a supported workflow item to an active employee in the same tenant. request.manage |
+| POST | /notifications | Publish an employee notification and enqueue configured webhook delivery. employee.manage |
+| GET/POST | /requests/me | List and submit employee requests. Employee-scoped. |
+| GET | /schedules/me | List own weekly schedules and schedule exceptions. Employee-scoped. |
+| GET | /reimbursements/me | List approved expense claims eligible for reimbursement. Employee-scoped. |
+| GET | /payroll/me/{payrollId}/pdf | Generate a PDF for the employee's own published payroll record. Employee-scoped. |
+| GET | /crm/leads/me | List CRM leads assigned to the authenticated employee. Employee-scoped. |
+| POST | /crm/leads/{leadId}/follow-ups/me | Create follow-up for a lead assigned to the authenticated employee. Employee-scoped. |
+| POST | /customer-verifications/challenges | Create expiring email possession OTP challenge; queues delivery via notification outbox. Employee-scoped. |
+| POST | /customer-verifications/{id}/verify | Verify challenge with six-digit code; five-minute expiry, five attempts, single use. Employee-scoped. |
+| POST | /visits/me/{visitId}/evidence | Upload PDF/JPEG/PNG evidence (15 MB max) for an employee-owned visit. Employee-scoped. |
+| GET | /visits/me/{visitId}/evidence/{evidenceId} | Download evidence only when visit, employee and tenant ownership all match. Employee-scoped. |
+| GET/PUT | /privacy/me | Read/update employee app preferences. Employee-scoped. |
+
+### Workflow record categories
+
+Supported categories: route-plans, territory-assignments, campaigns, visit-evidence, support-tickets, notifications, document-signatures, onboarding, privacy-preferences, reimbursement-notes, daily-reports, activity, customer-verifications and customer-discovery.
+
+Generic records provide a tenant-scoped workflow register and are not a substitute for specialist systems such as statutory payroll, route optimization, certified digital signatures, or a CRM customer master. Customer OTP verifies possession of an email inbox only, not a person's legal identity. Email delivery depends on a configured trusted notification webhook. Push token registration and native FCM/APNs delivery are not included in this contract.
+
+
+Additional employee-scoped endpoints added in this branch:
+
+| Method | Route | Purpose / access |
+|---|---|---|
+| GET | /attendance/exceptions/me | Own pending-review/rejected attendance events |
+| GET | /requests | Tenant employee request queue; request.manage |
+| POST | /requests/{requestId}/resolve | Resolve own-tenant employee request; request.manage |
+| POST | /expenses/me/{expenseId}/evidence | Upload PDF/JPEG/PNG receipt for own expense claim, max 15 MB |
+| GET | /expenses/me/{expenseId}/evidence/{evidenceId} | Download receipt only when claim, document and employee ownership all match |
+
+Customer verification codes are rate-limited, stored as SHA-256 hashes, expire after five minutes, permit at most five attempts, and become unusable after successful verification. The delivery outbox clears message payload after successful delivery; failed delivery remains retryable and must be covered by the configured retention policy.
+
+
+| Method | Route | Purpose / access |
+|---|---|---|
+| POST | /devices/push-token | Register or rotate an FCM/APNs device token; token is encrypted with ASP.NET Data Protection and scoped to the authenticated employee. |
+| GET | /devices/push-token/me | List own active device registration metadata; never returns token material. |
+| DELETE | /devices/push-token/me/{deviceId} | Revoke own device token and clear encrypted token material. |
+
+
+| Method | Route | Purpose / access |
+|---|---|---|
+| POST | /visits/me/{visitId}/location | Record GPS coordinates only after the matching start/complete transition on an employee-owned visit; validates coordinate range, accuracy and timestamp. |

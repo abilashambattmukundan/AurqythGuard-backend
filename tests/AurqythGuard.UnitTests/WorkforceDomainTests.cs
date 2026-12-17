@@ -210,5 +210,62 @@ public sealed class WorkforceDomainTests
         Assert.Equal(LeadStatus.New, lead.Status);
     }
 
+    [Fact]
+    public void EmployeeWorkspaceItem_EnforcesWorkflowTransitions()
+    {
+        var item=new EmployeeWorkspaceItem(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),
+            "support-tickets","Cannot sign in","Login issue","{}");
+        Assert.Throws<InvalidOperationException>(()=>item.Transition("Completed"));
+        item.Transition("InProgress");
+        item.Transition("Completed");
+        Assert.Equal("Completed",item.Status);
+        Assert.NotNull(item.CompletedAt);
+    }
+
+    [Fact]
+    public void EmployeeWorkspaceItem_NormalizesCategoryAndBoundsPayload()
+    {
+        var item=new EmployeeWorkspaceItem(Guid.NewGuid(),Guid.NewGuid(),null,
+            "Daily-Reports","Report","Summary","{}");
+        Assert.Equal("daily-reports",item.Category);
+        Assert.Throws<ArgumentException>(()=>item.UpdatePayload(new string('x',16001)));
+    }
+
+
+    [Fact]
+    public void EmployeeWorkspaceItem_AssignmentRequiresEmployeeAcknowledgement()
+    {
+        var item=new EmployeeWorkspaceItem(Guid.NewGuid(),Guid.NewGuid(),null,
+            "campaigns","Customer outreach","Assigned campaign","{}");
+        item.Assign();
+        Assert.Equal("Assigned",item.Status);
+        item.Transition("Acknowledged");
+        item.Transition("InProgress");
+        item.Transition("Completed");
+        Assert.Equal("Completed",item.Status);
+    }
+
+
+    [Fact]
+    public void EmployeePushRegistration_RotatesAndRevokesToken()
+    {
+        var registration=new EmployeePushRegistration(Guid.NewGuid(),Guid.NewGuid(),"device-01","android","protected-token-1");
+        registration.Register("protected-token-2");
+        Assert.Null(registration.RevokedAt);
+        Assert.Equal("protected-token-2",registration.ProtectedToken);
+        registration.Revoke();
+        Assert.NotNull(registration.RevokedAt);
+        Assert.Equal("",registration.ProtectedToken);
+    }
+
+    [Fact]
+    public void NotificationOutbox_ClearsSensitivePayloadAfterDelivery()
+    {
+        var item=new NotificationOutbox(Guid.NewGuid(),null,"email","customer-verification-otp","{\"code\":\"123456\"}");
+        item.MarkProcessing();
+        item.MarkDelivered();
+        Assert.Equal(OutboxState.Delivered,item.State);
+        Assert.Equal("{}",item.Payload);
+    }
 
 }

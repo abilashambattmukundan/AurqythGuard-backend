@@ -11,6 +11,8 @@ ASP.NET Core API for AurqythGuard workforce operations. This repository is maint
 - PBKDF2-SHA256 password hashing, tenant-owner bootstrap, MFA and permission grants
 - Attendance, QR, GPS geofence, schedules, offline batch sync and correction workflows
 - Employee tasks, visits, leave, expenses, payroll records, employee documents and audit history
+- Employee-scoped CRM lead follow-ups, route/campaign/report work records, support tickets, onboarding, schedule views, privacy preferences, document acknowledgements and notification inbox
+- Expiring email possession verification, visit evidence upload/download, reimbursement views and employee payslip PDF output
 - Notification outbox and signed HTTPS webhook adapter
 
 ## Implemented API capabilities
@@ -21,7 +23,7 @@ The exact routes and access policies are documented in [docs/API_ENDPOINTS.md](d
 
 ## Known product and production gaps
 
-The backend does not yet provide complete customer verification/CRM, route and territory management, attendance/schedule exception management, full HR lifecycle and support workflows, statutory payroll calculations and payslip generation, document signing and retention, notification inbox/delivery receipts, reporting/export, fraud investigations, or platform-wide tenant/subscription administration.
+The mobile API now provides an employee-scoped foundation for assigned CRM leads/follow-ups, email possession OTP, route/territory/campaign records, daily reports, support requests, onboarding records, schedule and attendance exception views, privacy preferences, notification inbox, visit evidence, reimbursement views, payslip PDF output and document-version acknowledgements. These are not equivalent to a complete CRM customer master, geospatial route optimizer, SMS/WhatsApp/QR identity verification, native FCM/APNs delivery, certified electronic signatures, statutory payroll engine, document retention/legal hold, analytics warehouse, fraud investigation suite, or full HR lifecycle. Those remain product gaps and must not be represented as complete.
 
 Production release gates remain open:
 1. PostgreSQL row-level security and adversarial tenant-isolation tests.
@@ -50,7 +52,7 @@ dotnet test AurqythGuard.sln -c Release
 dotnet run --project src/AurqythGuard.Api
 ```
 
-The initial SQL script is not a versioned migration system. Existing databases require a backup and a deliberate schema-upgrade procedure.
+Fresh Docker volumes apply SQL scripts 001 through 005 in order. Existing PostgreSQL volumes do not rerun entrypoint scripts: take a verified backup, then apply the additive 002, 003, 004 and 005 scripts in order using the deployment runbook. This SQL-script approach is still not a fully automated versioned migration/rollback system.
 
 ## Notification delivery
 
@@ -58,4 +60,4 @@ The default sender is a logging adapter and does not deliver end-user push, emai
 
 ## Mobile application boundary
 
-No Flutter repository or native mobile client is changed by this backend work.
+The Flutter client is maintained in the separate AurqythGuard-Flutter repository. Keep its mobile API contract and release checks synchronized with this backend branch; do not merge either branch until both repositories' CI and integration checks pass.

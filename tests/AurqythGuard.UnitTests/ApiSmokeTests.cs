@@ -66,4 +66,35 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
         Assert.Equal("DENY", response.Headers.GetValues("X-Frame-Options").Single());
         Assert.Equal("no-referrer", response.Headers.GetValues("Referrer-Policy").Single());
     }
+    [Theory]
+    [InlineData("GET", "/api/v1/mobile/campaigns")]
+    [InlineData("GET", "/api/v1/mobile/route-plans")]
+    [InlineData("GET", "/api/v1/mobile/support-tickets")]
+    [InlineData("GET", "/api/v1/attendance/exceptions/me")]
+    [InlineData("GET", "/api/v1/reimbursements/me")]
+    [InlineData("GET", "/api/v1/devices/push-token/me")]
+    [InlineData("GET", "/api/v1/requests")]
+    public async Task EmployeeMobileAndManagerRoutes_RequireAuthentication(string method,string path)
+    {
+        using var request=new HttpRequestMessage(new HttpMethod(method),path);
+        var response=await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Unauthorized,response.StatusCode);
+    }
+
+    [Fact]
+    public async Task CustomerVerificationChallenge_RequiresAuthentication()
+    {
+        var response=await _client.PostAsJsonAsync("/api/v1/customer-verifications/challenges",
+            new { customerReference="TEST-001",email="customer@example.test" });
+        Assert.Equal(HttpStatusCode.Unauthorized,response.StatusCode);
+    }
+
+    [Fact]
+    public async Task VisitLocationEvidence_RequiresAuthentication()
+    {
+        var response=await _client.PostAsJsonAsync($"/api/v1/visits/me/{Guid.NewGuid()}/location",
+            new { latitude=11.25,longitude=75.78,accuracyMeters=10,capturedAt=DateTimeOffset.UtcNow,@event="start" });
+        Assert.Equal(HttpStatusCode.Unauthorized,response.StatusCode);
+    }
+
 }
