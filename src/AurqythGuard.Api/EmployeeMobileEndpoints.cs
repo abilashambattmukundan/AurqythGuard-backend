@@ -1,5 +1,5 @@
 using System.Text;
-using System.Text.Json;
+using System.Text.Json;\nusing System.Security.Cryptography;\nusing System.Net.Mail;
 using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Domain.Operations;\nusing AurqythGuard.Domain.Notifications;
 using AurqythGuard.Infrastructure.Persistence;
@@ -9,7 +9,7 @@ namespace AurqythGuard.Api;
 
 public sealed record CreateEmployeeWorkspaceRequest(string Title,string? Description,JsonElement? Payload);
 public sealed record EmployeeWorkspaceTransitionRequest(string Status);
-public sealed record EmployeeRequestCreate(string Category,string Description);\npublic sealed record AssignEmployeeWorkspaceRequest(Guid EmployeeId,string Category,string Title,string? Description,JsonElement? Payload);\npublic sealed record PublishEmployeeNotificationRequest(Guid EmployeeId,string Title,string Message,string? Category);\npublic sealed record EmployeePrivacyRequest(bool LocationForAttendance,bool LocationForVisits,bool PushNotifications,bool ProductUpdates);
+public sealed record EmployeeRequestCreate(string Category,string Description);\npublic sealed record AssignEmployeeWorkspaceRequest(Guid EmployeeId,string Category,string Title,string? Description,JsonElement? Payload);\npublic sealed record PublishEmployeeNotificationRequest(Guid EmployeeId,string Title,string Message,string? Category);\npublic sealed record CreateCustomerVerificationRequest(string CustomerReference,string Email);\npublic sealed record VerifyCustomerCodeRequest(string Code);\npublic sealed record EmployeePrivacyRequest(bool LocationForAttendance,bool LocationForVisits,bool PushNotifications,bool ProductUpdates);
 
 public static class EmployeeMobileEndpoints
 {
@@ -33,7 +33,7 @@ public static class EmployeeMobileEndpoints
         group.MapPost("/crm/leads/{leadId:guid}/follow-ups/me",CreateMyLeadFollowUp);\n        group.MapPost("/visits/me/{visitId:guid}/evidence",UploadVisitEvidence).DisableAntiforgery();\n        group.MapGet("/visits/me/{visitId:guid}/evidence/{evidenceId:guid}",DownloadVisitEvidence);
         group.MapGet("/mobile/admin/{category}",AdminList).RequireAuthorization("permission:request.manage");\n        group.MapPost("/mobile/admin",AdminCreate).RequireAuthorization("permission:request.manage");\n        group.MapPost("/notifications",PublishNotification).RequireAuthorization("permission:employee.manage");\n        group.MapGet("/requests/me",MyRequests);
         group.MapPost("/requests/me",CreateRequest);
-        group.MapGet("/privacy/me",GetPrivacy);
+        group.MapPost("/customer-verifications/challenges",CreateCustomerVerification);\n        group.MapPost("/customer-verifications/{id:guid}/verify",VerifyCustomer);\n        group.MapGet("/privacy/me",GetPrivacy);
         group.MapPut("/privacy/me",SetPrivacy);
         return app;
     }
@@ -88,6 +88,52 @@ public static class EmployeeMobileEndpoints
         return Results.Ok(new{id=item.Id,status=item.Status,updatedAt=item.UpdatedAt});
     }
 
+
+
+    private static async Task<IResult> CreateCustomerVerification(CreateCustomerVerificationRequest request,AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        if(string.IsNullOrWhiteSpace(request.CustomerReference)||request.CustomerReference.Trim().Length>120||
+           !MailAddress.TryCreate(request.Email,out var address))return Results.BadRequest(new{code="invalid_customer_contact",message="A customer reference and valid email address are required."});
+        var employee=await db.Employees.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==employeeId&&x.TenantId==tenantId&&x.Status==AurqythGuard.Domain.Employees.EmploymentStatus.Active,ct);
+        if(employee is null)return Results.Forbid();
+        var code=RandomNumberGenerator.GetInt32(0,1_000_000).ToString("D6");
+        var expires=DateTimeOffset.UtcNow.AddMinutes(5);
+        var hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code)));
+        var payload=JsonSerializer.Serialize(new{customerReference=request.CustomerReference.Trim(),email=address.Address,codeHash=hash,expiresAt=expires,attempts=0,verifiedAt=(DateTimeOffset?)null});
+        var challenge=new EmployeeWorkspaceItem(tenantId,employeeId,employee.BranchId,"customer-verifications","Customer contact verification",request.CustomerReference.Trim(),payload);
+        db.EmployeeWorkspaceItems.Add(challenge);
+        db.NotificationOutbox.Add(new NotificationOutbox(tenantId,null,"email","customer-verification-otp",
+            JsonSerializer.Serialize(new{to=address.Address,code,expiresAt=expires,customerReference=request.CustomerReference.Trim()})));
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/customer-verifications/{challenge.Id}",new{id=challenge.Id,expiresAt=expires,deliveryQueued=true});
+    }
+
+    private static async Task<IResult> VerifyCustomer(Guid id,VerifyCustomerCodeRequest request,AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        var challenge=await db.EmployeeWorkspaceItems.FirstOrDefaultAsync(x=>x.Id==id&&x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.Category=="customer-verifications",ct);
+        if(challenge is null)return Results.NotFound();
+        if(challenge.Status!="Submitted")return Results.Conflict(new{code="challenge_used",message="This verification challenge is no longer active."});
+        using var payload=JsonDocument.Parse(challenge.PayloadJson);
+        var root=payload.RootElement;
+        var expiry=root.GetProperty("expiresAt").GetDateTimeOffset();
+        var attempts=root.GetProperty("attempts").GetInt32();
+        if(DateTimeOffset.UtcNow>expiry)return Results.Conflict(new{code="challenge_expired",message="The verification code has expired."});
+        if(attempts>=5)return Results.Conflict(new{code="attempt_limit",message="The maximum verification attempts have been reached."});
+        var expected=Convert.FromHexString(root.GetProperty("codeHash").GetString()??"");
+        var supplied=SHA256.HashData(Encoding.UTF8.GetBytes(request.Code??""));
+        if(!CryptographicOperations.FixedTimeEquals(expected,supplied)){
+            var updated=JsonSerializer.Deserialize<Dictionary<string,JsonElement>>(challenge.PayloadJson)!;
+            updated["attempts"]=JsonSerializer.SerializeToElement(attempts+1);
+            challenge.UpdatePayload(JsonSerializer.Serialize(updated));await db.SaveChangesAsync(ct);
+            return Results.BadRequest(new{code="invalid_code",message="The verification code is incorrect."});
+        }
+        var verified=JsonSerializer.Deserialize<Dictionary<string,JsonElement>>(challenge.PayloadJson)!;
+        verified["verifiedAt"]=JsonSerializer.SerializeToElement(DateTimeOffset.UtcNow);
+        challenge.UpdatePayload(JsonSerializer.Serialize(verified));challenge.Transition("Acknowledged");await db.SaveChangesAsync(ct);
+        return Results.Ok(new{id=challenge.Id,status="Verified",verifiedAt=DateTimeOffset.UtcNow});
+    }
 
     private static async Task<IResult> UploadVisitEvidence(Guid visitId,IFormFile file,string? caption,AppDbContext db,
         ICurrentActor actor,AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,CancellationToken ct)
