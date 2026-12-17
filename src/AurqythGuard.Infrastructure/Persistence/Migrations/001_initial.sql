@@ -64,3 +64,37 @@ CREATE TABLE IF NOT EXISTS notification_outbox (
  delivered_at timestamptz,last_error varchar(2000)
 );
 CREATE INDEX IF NOT EXISTS ix_notification_outbox_state_next_attempt ON notification_outbox(state,next_attempt_at);
+
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+ id uuid PRIMARY KEY, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL, version bigint NOT NULL,
+ tenant_id uuid NOT NULL REFERENCES tenants(id), user_id uuid NOT NULL REFERENCES users(id),
+ token_hash varchar(64) NOT NULL UNIQUE, expires_at timestamptz NOT NULL, used_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS ix_password_reset_user_expiry ON password_reset_tokens(tenant_id,user_id,expires_at);
+CREATE TABLE IF NOT EXISTS employee_invitations (
+ id uuid PRIMARY KEY, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL, version bigint NOT NULL,
+ tenant_id uuid NOT NULL REFERENCES tenants(id), employee_id uuid NOT NULL REFERENCES employees(id),
+ email varchar(254) NOT NULL, token_hash varchar(64) NOT NULL UNIQUE, expires_at timestamptz NOT NULL,
+ invited_by uuid NOT NULL, accepted_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS ix_employee_invitation_scope ON employee_invitations(tenant_id,employee_id,expires_at);
+CREATE TABLE IF NOT EXISTS mfa_recovery_codes (
+ id uuid PRIMARY KEY, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL, version bigint NOT NULL,
+ tenant_id uuid NOT NULL REFERENCES tenants(id), user_id uuid NOT NULL REFERENCES users(id),
+ code_hash varchar(64) NOT NULL, used_at timestamptz, UNIQUE(tenant_id,user_id,code_hash)
+);
+CREATE TABLE IF NOT EXISTS payroll_records (
+ id uuid PRIMARY KEY, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL, version bigint NOT NULL,
+ tenant_id uuid NOT NULL REFERENCES tenants(id), employee_id uuid NOT NULL REFERENCES employees(id),
+ year integer NOT NULL, month integer NOT NULL, gross_amount numeric(18,2) NOT NULL,
+ deduction_amount numeric(18,2) NOT NULL, net_amount numeric(18,2) NOT NULL,
+ currency char(3) NOT NULL, reference varchar(120) NOT NULL, state varchar(24) NOT NULL, published_at timestamptz,
+ UNIQUE(tenant_id,employee_id,year,month)
+);
+CREATE TABLE IF NOT EXISTS employee_documents (
+ id uuid PRIMARY KEY, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL, version bigint NOT NULL,
+ tenant_id uuid NOT NULL REFERENCES tenants(id), employee_id uuid NOT NULL REFERENCES employees(id),
+ name varchar(240) NOT NULL, content_type varchar(120) NOT NULL, storage_key varchar(512) NOT NULL,
+ size_bytes bigint NOT NULL, uploaded_by uuid NOT NULL, deleted_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS ix_employee_documents_scope ON employee_documents(tenant_id,employee_id,deleted_at);
