@@ -12,4 +12,12 @@ public sealed record AttendanceResponse(Guid Id, string EventType, DateTimeOffse
 public sealed record CreateQrChallengeRequest(Guid BranchId, int LifetimeSeconds = 60);
 public sealed record RedeemQrRequest(Guid BranchId, string Token, string IdempotencyKey, DateTimeOffset OccurredAt);
 public sealed record QrChallengeResponse(string Token, DateTimeOffset ExpiresAt);
+public sealed record CreateLeaveRequest(DateOnly StartDate, DateOnly EndDate, string LeaveType, string Reason);
+public sealed record ReviewWorkflowRequest(bool Approve, string? Note);
+public sealed record CreateTaskRequest(Guid BranchId, Guid EmployeeId, string Title, string Description, DateTimeOffset? DueAt);
+public sealed record UpdateTaskStatusRequest(string Status);
+public sealed record CreateGeofenceRequest(Guid BranchId, double Latitude, double Longitude, double RadiusMeters, double MaxAccuracyMeters);
+public sealed record CreateAttendanceCorrectionRequest(Guid AttendanceRecordId, DateTimeOffset ProposedTime, string Reason);
+public sealed record RegisterDeviceRequest(string DeviceId, string Platform, string PublicKeyHash);
+public sealed record RedeemQrRequest(Guid BranchId, string Token, string IdempotencyKey, DateTimeOffset OccurredAt);
 public sealed record ApiError(string Code, string Message, string? TraceId);
