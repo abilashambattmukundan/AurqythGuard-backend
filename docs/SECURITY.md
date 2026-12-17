@@ -1,24 +1,28 @@
 # Security baseline and current controls
 
 ## Implemented controls
-- JWT bearer access tokens with issuer, audience, signing-key and lifetime validation when a 32-byte-or-longer signing key is configured.
-- Refresh tokens are stored as SHA-256 hashes. Rotation replaces the old token; replay detection revokes active sessions for that user.
-- Passwords use versioned PBKDF2-HMAC-SHA256 hashes with random salts and fixed-time verification.
-- First-tenant bootstrap requires a server-side enrollment secret, fixed-time comparison, a PostgreSQL transaction advisory lock, rate limiting and permanent closure after a tenant exists.
-- Permission claims are resolved from tenant role/permission joins. Tenant scope for employee operations is derived from validated claims.
-- Attendance idempotency is enforced by a tenant/employee unique key. QR challenge tokens are high entropy and only token hashes are stored.
+- JWT bearer access tokens with issuer, audience, signing-key and lifetime validation. Production startup fails if JWT, bootstrap, database, CORS or persistent key-path configuration is missing.
+- Refresh tokens are stored as SHA-256 hashes. Rotation replaces the old token; replay detection revokes active sessions for that user. Password reset revokes active sessions.
+- Passwords use versioned PBKDF2-HMAC-SHA256 hashes with random salts and fixed-time verification. Five failed password/MFA attempts lock the account for 15 minutes; login and recovery endpoints are rate-limited.
+- TOTP MFA enrollment uses a Data Protection-protected secret, RFC 6238 SHA-1 verification, one-time hashed recovery codes, MFA challenge at login and explicit disable/rotation workflows.
+- First-tenant bootstrap requires a server-side enrollment secret, fixed-time comparison, PostgreSQL transaction advisory lock, rate limiting and permanent closure after a tenant exists.
+- Invitations and password-reset tokens are high entropy, stored only as hashes, expire and can be consumed once. Reset revokes sessions. Account-existence responses are generic.
+- Permission claims are resolved from tenant role/permission joins. Workforce and document queries scope by the authenticated tenant; employee self-service endpoints scope by employee ID.
+- Attendance idempotency uses a tenant/employee unique key. QR challenge tokens are high entropy and only token hashes are stored.
 - GPS attendance requires coordinates and accuracy; configured branch geofences are checked. Location is requested only for explicit attendance actions.
-- Login/refresh, bootstrap and QR endpoints have per-IP fixed-window rate limits; baseline anti-sniffing, framing and referrer headers are set.
-- Refresh-token revocation is scoped to the authenticated tenant and user.
+- Sensitive visit, expense, payroll and document mutations write audit entries. Audit history is tenant-scoped and paginated.
+- Employee documents are size-limited to 25 MB, allowlisted to PDF/PNG/JPEG, checked against file signatures, stored under opaque keys and downloaded only after tenant/employee authorization.
+- Notification delivery uses HTTPS webhook, HMAC-SHA256 signatures and a stable idempotency key. Outbox claims use PostgreSQL SKIP LOCKED and recover stale processing leases.
+- CORS uses an explicit HTTPS origin allowlist in production; HSTS and HTTPS redirection are enabled outside development. Forwarded headers are accepted only from configured proxy IPs.
 
-## Remaining security work
-- MFA/TOTP, password recovery, invitations, account lockout and device-bound session enforcement are not yet implemented.
-- PostgreSQL row-level security and cross-tenant integration tests are still required; application query filters alone are not defense in depth.
-- `AuditWriter` exists, but not every sensitive mutation writes an audit entry yet.
-- The outbox worker retries messages, but its configured sender only logs metadata; real FCM/APNs/email/SMS adapters and secret-store credentials remain to be added.
-- Add HTTPS redirection/HSTS and an environment-specific CORS allowlist before public deployment.
-- Validate QR/session concurrency, offline sync races, schedules and geofences against PostgreSQL integration tests.
-- Define location/evidence retention and deletion policy. No background location tracking or OS-wide mobile application lockout is implemented.
-- Perform secret/dependency scanning, threat modeling, penetration testing, encrypted backup and restore drills before production.
+## Remaining security work before production
+- MFA TOTP secrets rely on a persisted Data Protection key ring; configure encryption at rest/KMS and shared key storage for multiple replicas.
+- The generic notification webhook requires a trusted receiver that verifies signatures and handles FCM/APNs/email/SMS provider credentials, delivery receipts and privacy-safe payload rendering.
+- Local document storage is single-node only. Multi-node production needs private object storage, malware scanning, retention/deletion policy and encrypted backups.
+- PostgreSQL row-level security is not enabled yet. Tenant boundaries currently rely on explicit tenant-scoped application queries and require broader adversarial cross-tenant integration tests.
+- Audit writes cover key workflows but must be expanded to every privileged mutation, identity/security event and administrative read where policy requires.
+- The SQL schema is still an initial idempotent script, not a versioned migration runner. Test upgrades against existing data before production.
+- Configure a real TLS reverse proxy, trusted proxy IPs, secret manager, encrypted backups, observability, restore drills, load testing and penetration testing.
+- Validate concurrency for QR redemption, invitation acceptance, password reset consumption and expense/payroll transitions with PostgreSQL race tests.
 
-Never store plaintext passwords, raw refresh tokens, signing keys, enrollment secrets or provider credentials in source control or application logs.
+Never store plaintext passwords, raw refresh tokens, raw reset/invitation tokens, MFA recovery codes, signing keys, enrollment secrets or provider credentials in source control or application logs.
