@@ -33,6 +33,10 @@ jobs:
           dotnet-version: 10.0.x
       - name: Apply PostgreSQL schema
         run: PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/001_initial.sql
+      - name: Apply additive PostgreSQL migrations
+        run: |
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/002_work_mode_policies.sql
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/003_crm_leads_followups.sql
       - name: Restore with NuGet security audit
         run: dotnet restore AurqythGuard.sln
       - name: Build
