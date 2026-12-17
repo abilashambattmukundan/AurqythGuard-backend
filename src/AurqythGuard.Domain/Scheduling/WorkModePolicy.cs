@@ -12,6 +12,7 @@ public sealed class WorkModePolicy : Entity
         int remoteDaysPerWeek, DateOnly effectiveFrom, DateOnly? effectiveTo, string reason, Guid createdBy)
     {
         if (tenantId == Guid.Empty || createdBy == Guid.Empty) throw new ArgumentException("Tenant and creator are required.");
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         if (branchId == Guid.Empty || employeeId == Guid.Empty) throw new ArgumentException("Optional scope identifiers cannot be empty.");
         if (effectiveTo is not null && effectiveTo < effectiveFrom) throw new ArgumentException("Effective end date must not precede start date.");
         if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 1000) throw new ArgumentException("A reason of at most 1000 characters is required.");
