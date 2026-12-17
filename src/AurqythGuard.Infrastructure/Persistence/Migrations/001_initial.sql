@@ -103,3 +103,6 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS mfa_secret_protected varchar(2048);
 ALTER TABLE expense_claims ADD COLUMN IF NOT EXISTS reviewed_by uuid;
 ALTER TABLE expense_claims ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
 ALTER TABLE expense_claims ADD COLUMN IF NOT EXISTS review_note varchar(1000);
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_login_attempts integer NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until timestamptz;
