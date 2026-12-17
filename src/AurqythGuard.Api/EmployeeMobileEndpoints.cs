@@ -375,6 +375,7 @@ public static class EmployeeMobileEndpoints
         try{using var _=JsonDocument.Parse(payload);}catch(JsonException){return Results.BadRequest(new{code="invalid_payload",message="Payload must be valid JSON."});}
         try{
             var item=new EmployeeWorkspaceItem(tenantId,employee.Id,employee.BranchId,request.Category,request.Title,request.Description??"",payload);
+            item.Assign();
             db.EmployeeWorkspaceItems.Add(item);await db.SaveChangesAsync(ct);
             return Results.Created($"/api/v1/mobile/admin/{item.Category}/{item.Id}",new{id=item.Id,employeeId=item.EmployeeId,category=item.Category,status=item.Status});
         }catch(ArgumentException ex){return Results.BadRequest(new{code="validation",message=ex.Message});}
