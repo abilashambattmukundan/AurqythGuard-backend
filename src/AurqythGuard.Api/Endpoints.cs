@@ -274,6 +274,8 @@ public static class Endpoints
         var defaultRole=await db.Roles.FirstOrDefaultAsync(x=>x.TenantId==invite.TenantId&&x.NormalizedName=="EMPLOYEE",ct);
         if(defaultRole is null){defaultRole=new Role(invite.TenantId,"Employee","EMPLOYEE","Standard employee access.");db.Roles.Add(defaultRole);await db.SaveChangesAsync(ct);}
         db.UserRoles.Add(new UserRole(invite.TenantId,user.Id,defaultRole.Id));
+        var employeePermissions=await db.Permissions.Where(x=>x.Code=="attendance.record").ToListAsync(ct);
+        db.RolePermissions.AddRange(employeePermissions.Select(x=>new RolePermission(defaultRole.Id,x.Id)));
         await db.SaveChangesAsync(ct);
         return Results.Ok(new{user.Id,message="Invitation accepted. Sign in to continue."});
     }
@@ -411,7 +413,7 @@ public static class Endpoints
         {
             "tenant.manage", "branch.manage", "employee.manage", "employee.read",
             "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review",
-            "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage"
+            "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage", "payroll.manage"
         };
         var permissions = permissionCodes.Select(code => new Permission(code, $"Permission: {code}")).ToList();
         db.Permissions.AddRange(permissions);
