@@ -233,6 +233,8 @@ public static class EmployeeMobileEndpoints
         if(request.Event is not ("start" or "complete"))return Results.BadRequest(new{code="invalid_event",message="Event must be start or complete."});
         var visit=await db.Visits.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==visitId&&x.TenantId==tenantId&&x.EmployeeId==employeeId,ct);
         if(visit is null)return Results.NotFound();
+        if(request.Event=="start"&&visit.State!=VisitState.Started||request.Event=="complete"&&visit.State!=VisitState.Completed)
+            return Results.Conflict(new{code="visit_state_mismatch",message="Visit location must be recorded after the matching visit transition."});
         var payload=JsonSerializer.Serialize(new{visitId,eventType=request.Event,latitude=request.Latitude,longitude=request.Longitude,
             accuracyMeters=request.AccuracyMeters,capturedAt=request.CapturedAt});
         var item=new EmployeeWorkspaceItem(tenantId,employeeId,null,"activity","Visit "+request.Event+" location",
