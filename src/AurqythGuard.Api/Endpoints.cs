@@ -305,8 +305,11 @@ public static class Endpoints
             var user=await db.Users.FirstOrDefaultAsync(x=>x.TenantId==tenant.Id&&x.NormalizedEmail==request.Email.Trim().ToUpper()&&x.IsActive,ct);
             if(user is not null)
             {
+                var now=DateTimeOffset.UtcNow;
+                var outstanding=await db.PasswordResetTokens.Where(x=>x.TenantId==tenant.Id&&x.UserId==user.Id&&x.UsedAt==null).ToListAsync(ct);
+                foreach(var old in outstanding)old.Invalidate(now);
                 var raw=Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)).TrimEnd('=').Replace('+','-').Replace('/','_');
-                var token=new PasswordResetToken(tenant.Id,user.Id,SessionService.Hash(raw),DateTimeOffset.UtcNow.AddMinutes(30));
+                var token=new PasswordResetToken(tenant.Id,user.Id,SessionService.Hash(raw),now.AddMinutes(30));
                 db.PasswordResetTokens.Add(token);
                 db.NotificationOutbox.Add(new AurqythGuard.Domain.Notifications.NotificationOutbox(tenant.Id,user.Id,"email","password-reset",System.Text.Json.JsonSerializer.Serialize(new{to=user.Email,token=raw,expiresAt=token.ExpiresAt})));
                 await db.SaveChangesAsync(ct);
@@ -318,82 +321,32 @@ public static class Endpoints
     private static async Task<IResult> CompletePasswordReset(ResetPasswordRequest request,AppDbContext db,CancellationToken ct)
     {
         if(string.IsNullOrWhiteSpace(request.NewPassword)||request.NewPassword.Length<12)return Results.BadRequest(new ApiError("weak_password","Password must be at least 12 characters.",null));
+        await using var transaction=await db.Database.BeginTransactionAsync(ct);
         var token=await db.PasswordResetTokens.FirstOrDefaultAsync(x=>x.TokenHash==SessionService.Hash(request.Token??""),ct);
-        if(token is null||!token.IsUsable(DateTimeOffset.UtcNow))return Results.Unauthorized();
+        var now=DateTimeOffset.UtcNow;
+        if(token is null||!token.IsUsable(now))return Results.Unauthorized();
         var user=await db.Users.FirstOrDefaultAsync(x=>x.Id==token.UserId&&x.TenantId==token.TenantId&&x.IsActive,ct);
         if(user is null)return Results.Unauthorized();
-        token.Consume(DateTimeOffset.UtcNow);user.ChangePasswordHash(PasswordHashing.Hash(request.NewPassword));
+        token.Consume(now);
+        var outstanding=await db.PasswordResetTokens.Where(x=>x.TenantId==token.TenantId&&x.UserId==token.UserId&&x.Id!=token.Id&&x.UsedAt==null).ToListAsync(ct);
+        foreach(var other in outstanding)other.Invalidate(now);
+        user.ChangePasswordHash(PasswordHashing.Hash(request.NewPassword));
         var sessions=await db.RefreshTokens.Where(x=>x.TenantId==token.TenantId&&x.UserId==token.UserId&&x.RevokedAt==null).ToListAsync(ct);
-        foreach(var session in sessions)session.Revoke(null,DateTimeOffset.UtcNow);
-        await db.SaveChangesAsync(ct);
-        return Results.NoContent();
-    }
-\n
-    private static async Task<IResult> EnrollMfa(AppDbContext db,ICurrentActor actor,IDataProtectionProvider protection,CancellationToken ct)
-    {
-        if(actor.TenantId is null||actor.UserId is null)return Results.Forbid();
-        var user=await db.Users.FirstOrDefaultAsync(x=>x.Id==actor.UserId&&x.TenantId==actor.TenantId,ct);
-        if(user is null)return Results.NotFound();
-        if(user.MfaEnabled)return Results.Conflict(new ApiError("mfa_enabled","MFA is already enabled.",null));
-        var secret=Totp.CreateSecret();
-        var protectedSecret=protection.CreateProtector("AurqythGuard.UserMfa.v1").Protect(secret);
-        user.SetMfaSecret(protectedSecret);
-        await db.SaveChangesAsync(ct);
-        var issuer=Uri.EscapeDataString("AurqythGuard");
-        var account=Uri.EscapeDataString(user.Email);
-        return Results.Ok(new MfaEnrollmentResponse(secret,$"otpauth://totp/{issuer}:{account}?secret={secret}&issuer={issuer}&algorithm=SHA1&digits=6&period=30"));
-    }
-
-    private static async Task<IResult> ConfirmMfa(MfaVerifyRequest request,AppDbContext db,ICurrentActor actor,IDataProtectionProvider protection,CancellationToken ct)
-    {
-        if(actor.TenantId is null||actor.UserId is null)return Results.Forbid();
-        var user=await db.Users.FirstOrDefaultAsync(x=>x.Id==actor.UserId&&x.TenantId==actor.TenantId,ct);
-        if(user?.MfaSecretProtected is null)return Results.NotFound();
-        string secret;try{secret=protection.CreateProtector("AurqythGuard.UserMfa.v1").Unprotect(user.MfaSecretProtected);}catch(CryptographicException){return Results.Problem("MFA enrollment secret could not be decrypted.");}
-        if(!Totp.Verify(secret,request.Code,DateTimeOffset.UtcNow))return Results.Unauthorized();
-        user.EnableMfa();
-        var recovery=Enumerable.Range(0,10).Select(_=>Convert.ToHexString(RandomNumberGenerator.GetBytes(6))).ToArray();
-        db.MfaRecoveryCodes.AddRange(recovery.Select(code=>new MfaRecoveryCode(user.TenantId,user.Id,SessionService.Hash(code))));
-        await db.SaveChangesAsync(ct);
-        return Results.Ok(new{enabled=true,recoveryCodes=recovery});
-    }
-
-    private static async Task<IResult> DisableMfa(MfaDisableRequest request,AppDbContext db,ICurrentActor actor,IDataProtectionProvider protection,CancellationToken ct)
-    {
-        if(actor.TenantId is null||actor.UserId is null)return Results.Forbid();
-        var user=await db.Users.FirstOrDefaultAsync(x=>x.Id==actor.UserId&&x.TenantId==actor.TenantId,ct);
-        if(user is null)return Results.NotFound();
-        if(!await ValidateMfaCode(db,user,request.Code,protection,ct))return Results.Unauthorized();
-        user.DisableMfa();
-        var codes=await db.MfaRecoveryCodes.Where(x=>x.TenantId==user.TenantId&&x.UserId==user.Id&&x.UsedAt==null).ToListAsync(ct);
-        foreach(var code in codes)code.Consume(DateTimeOffset.UtcNow);
-        await db.SaveChangesAsync(ct);
+        foreach(var session in sessions)session.Revoke(null,now);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch(DbUpdateException)
+        {
+            await transaction.RollbackAsync(ct);
+            return Results.Conflict(new ApiError("reset_already_used","Password reset token has already been consumed.",null));
+        }
         return Results.NoContent();
     }
 
-    private static async Task<IResult> RegenerateRecoveryCodes(MfaVerifyRequest request,AppDbContext db,ICurrentActor actor,IDataProtectionProvider protection,CancellationToken ct)
-    {
-        if(actor.TenantId is null||actor.UserId is null)return Results.Forbid();
-        var user=await db.Users.FirstOrDefaultAsync(x=>x.Id==actor.UserId&&x.TenantId==actor.TenantId&&x.MfaEnabled,ct);
-        if(user is null)return Results.NotFound();
-        if(!await ValidateMfaCode(db,user,request.Code,protection,ct))return Results.Unauthorized();
-        var old=await db.MfaRecoveryCodes.Where(x=>x.TenantId==user.TenantId&&x.UserId==user.Id&&x.UsedAt==null).ToListAsync(ct);
-        foreach(var item in old)item.Consume(DateTimeOffset.UtcNow);
-        var recovery=Enumerable.Range(0,10).Select(_=>Convert.ToHexString(RandomNumberGenerator.GetBytes(6))).ToArray();
-        db.MfaRecoveryCodes.AddRange(recovery.Select(code=>new MfaRecoveryCode(user.TenantId,user.Id,SessionService.Hash(code))));
-        await db.SaveChangesAsync(ct);
-        return Results.Ok(new{recoveryCodes=recovery});
-    }
-
-    private static async Task<bool> ValidateMfaCode(AppDbContext db,User user,string? code,IDataProtectionProvider protection,CancellationToken ct)
-    {
-        if(string.IsNullOrWhiteSpace(code)||!user.MfaEnabled||user.MfaSecretProtected is null)return false;
-        try{var secret=protection.CreateProtector("AurqythGuard.UserMfa.v1").Unprotect(user.MfaSecretProtected);if(Totp.Verify(secret,code,DateTimeOffset.UtcNow))return true;}catch(CryptographicException){return false;}
-        var hash=SessionService.Hash(code.Trim().ToUpperInvariant());
-        var recovery=await db.MfaRecoveryCodes.FirstOrDefaultAsync(x=>x.TenantId==user.TenantId&&x.UserId==user.Id&&x.CodeHash==hash&&x.UsedAt==null,ct);
-        return recovery is not null&&recovery.Consume(DateTimeOffset.UtcNow);
-    }
-\n    private static async Task<IResult> BootstrapTenantOwner(BootstrapTenantOwnerRequest request,
+    private static async Task<IResult> BootstrapTenantOwner(BootstrapTenantOwnerRequest request,
         AppDbContext db, IConfiguration configuration, HttpContext context, CancellationToken ct)
     {
         var configuredKey = configuration["Bootstrap:EnrollmentKey"];
