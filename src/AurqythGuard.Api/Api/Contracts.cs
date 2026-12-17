@@ -21,3 +21,7 @@ public sealed record CreateGeofenceRequest(Guid BranchId, double Latitude, doubl
 public sealed record CreateAttendanceCorrectionRequest(Guid AttendanceRecordId, DateTimeOffset ProposedTime, string Reason);
 public sealed record RegisterDeviceRequest(string DeviceId, string Platform, string PublicKeyHash);
 public sealed record ApiError(string Code, string Message, string? TraceId);
+
+public sealed record AttendanceSyncRequest(IReadOnlyList<AttendanceEventRequest> Events);
+public sealed record AttendanceSyncItemResult(string IdempotencyKey, string Outcome, Guid? AttendanceId, string? ErrorCode, string? Message);
+public sealed record AttendanceSyncResponse(int Accepted, int Duplicate, int Rejected, IReadOnlyList<AttendanceSyncItemResult> Results);
