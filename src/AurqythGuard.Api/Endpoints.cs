@@ -370,10 +370,46 @@ public static class Endpoints
             x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId && x.IdempotencyKey == request.IdempotencyKey, ct);
         if (existing is not null)
             return Results.Ok(new AttendanceResponse(existing.Id, existing.EventType.ToString(), existing.OccurredAt, existing.Status.ToString(), true));
+        var now = DateTimeOffset.UtcNow;
+        if (request.OccurredAt > now.AddMinutes(5) || request.OccurredAt < now.AddDays(-7))
+            return Results.BadRequest(new ApiError("timestamp_out_of_range", "Attendance timestamp must be within the last 7 days and no more than 5 minutes ahead.", null));
+
+        if (source == AttendanceSource.Gps)
+        {
+            if (request.Latitude is null || request.Longitude is null || request.AccuracyMeters is null)
+                return Results.BadRequest(new ApiError("gps_required", "GPS attendance requires coordinates and reported accuracy.", null));
+            var fence = await db.Geofences.AsNoTracking().FirstOrDefaultAsync(
+                x => x.TenantId == actor.TenantId && x.BranchId == employee.BranchId && x.IsEnabled, ct);
+            if (fence is not null && !fence.Contains(request.Latitude.Value, request.Longitude.Value, request.AccuracyMeters.Value))
+                return Results.Conflict(new ApiError("outside_geofence", "Attendance location is outside the configured branch geofence or its accuracy threshold.", null));
+        }
+
+        if (type is AttendanceEventType.CheckOut or AttendanceEventType.BreakStart or AttendanceEventType.BreakEnd)
+        {
+            var previous = await db.AttendanceRecords.AsNoTracking().Where(x =>
+                x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId && x.Status == AttendanceStatus.Accepted)
+                .OrderByDescending(x => x.OccurredAt).FirstOrDefaultAsync(ct);
+            var allowed = (type, previous?.EventType) switch
+            {
+                (AttendanceEventType.CheckOut, AttendanceEventType.CheckIn) => true,
+                (AttendanceEventType.BreakStart, AttendanceEventType.CheckIn) => true,
+                (AttendanceEventType.BreakStart, AttendanceEventType.BreakEnd) => true,
+                (AttendanceEventType.BreakEnd, AttendanceEventType.BreakStart) => true,
+                _ => false
+            };
+            if (!allowed) return Results.Conflict(new ApiError("invalid_attendance_transition", "Attendance event does not follow the current attendance state.", null));
+        }
+        else if (type == AttendanceEventType.CheckIn)
+        {
+            var last = await db.AttendanceRecords.AsNoTracking().Where(x =>
+                x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId && x.Status == AttendanceStatus.Accepted)
+                .OrderByDescending(x => x.OccurredAt).FirstOrDefaultAsync(ct);
+            if (last?.EventType is AttendanceEventType.CheckIn or AttendanceEventType.BreakStart)
+                return Results.Conflict(new ApiError("already_checked_in", "An active attendance session already exists.", null));
+        }
+
         var record = new AttendanceRecord(actor.TenantId.Value, employee.BranchId, actor.EmployeeId.Value, type,
             request.OccurredAt, source, request.IdempotencyKey, request.Latitude, request.Longitude, request.AccuracyMeters, request.EvidenceReference);
-        if (request.OccurredAt > DateTimeOffset.UtcNow.AddMinutes(5) || request.OccurredAt < DateTimeOffset.UtcNow.AddDays(-7))
-            record.FlagForReview("Timestamp outside allowed synchronization window.");
         db.AttendanceRecords.Add(record);
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateException)
