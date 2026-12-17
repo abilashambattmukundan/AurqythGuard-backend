@@ -1,0 +1,12 @@
+namespace AurqythGuard.Api.Api;
+public sealed record LoginRequest(string Email, string Password);
+public sealed record LoginResponse(string AccessToken, DateTimeOffset AccessTokenExpiresAt, string RefreshToken, DateTimeOffset RefreshTokenExpiresAt);
+public sealed record CreateTenantRequest(string Name, string Code);
+public sealed record CreateBranchRequest(string Name, string Code, string TimeZoneId);
+public sealed record CreateEmployeeRequest(string EmployeeCode, string FirstName, string LastName, string Email, string Phone);
+public sealed record AttendanceEventRequest(string EventType, DateTimeOffset OccurredAt, string Source, string IdempotencyKey, double? Latitude, double? Longitude, double? AccuracyMeters, string? EvidenceReference);
+public sealed record AttendanceResponse(Guid Id, string EventType, DateTimeOffset OccurredAt, string Status, bool Duplicate);
+public sealed record CreateQrChallengeRequest(Guid BranchId, int LifetimeSeconds = 60);
+public sealed record RedeemQrRequest(Guid BranchId, string Token, string IdempotencyKey, DateTimeOffset OccurredAt);
+public sealed record QrChallengeResponse(string Token, DateTimeOffset ExpiresAt);
+public sealed record ApiError(string Code, string Message, string? TraceId);
