@@ -1,4 +1,6 @@
 using AurqythGuard.Infrastructure.Persistence;
+using AurqythGuard.Domain.Organization;
+using AurqythGuard.Domain.Employees;
 using Microsoft.EntityFrameworkCore;
 
 namespace AurqythGuard.UnitTests;
