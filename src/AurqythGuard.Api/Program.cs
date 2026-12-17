@@ -33,7 +33,7 @@ if(builder.Environment.IsProduction())
         throw new InvalidOperationException("Configure the exact reverse-proxy IPs in ForwardedHeaders:KnownProxies.");
     var webhookUrl=builder.Configuration["Notifications:WebhookUrl"];
     var webhookSecret=builder.Configuration["Notifications:WebhookSecret"];
-    if(!Uri.TryCreate(webhookUrl,UriKind.Absolute,out var webhookUri)||webhookUri.Scheme!=Uri.UriSchemeHttps||((webhookSecret??"").Length<32||(webhookSecret??"").Contains("replace",StringComparison.OrdinalIgnoreCase))
+    if(!Uri.TryCreate(webhookUrl,UriKind.Absolute,out var webhookUri)||webhookUri.Scheme!=Uri.UriSchemeHttps||((webhookSecret??"").Length<32||(webhookSecret??"").Contains("replace",StringComparison.OrdinalIgnoreCase)))
         throw new InvalidOperationException("A production HTTPS notification webhook and 32+ character shared secret are required.");
 }
 
