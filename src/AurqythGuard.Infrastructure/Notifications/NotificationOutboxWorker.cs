@@ -4,7 +4,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+
 namespace AurqythGuard.Infrastructure.Notifications;
+
 public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, ILogger<NotificationOutboxWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -14,7 +16,8 @@ public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, ILogge
             try { await ProcessBatch(stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex) { logger.LogError(ex, "Notification outbox batch failed."); }
-            await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+            try { await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken); }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
         }
     }
 
@@ -23,16 +26,28 @@ public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, ILogge
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var sender = scope.ServiceProvider.GetRequiredService<INotificationSender>();
-        var now = DateTimeOffset.UtcNow;
-        var batch = await db.NotificationOutbox
-            .Where(x => (x.State == OutboxState.Pending || x.State == OutboxState.Failed) && x.NextAttemptAt <= now)
-            .OrderBy(x => x.CreatedAt).Take(25).ToListAsync(ct);
+        List<NotificationOutbox> batch;
+        await using (var transaction = await db.Database.BeginTransactionAsync(ct))
+        {
+            var now = DateTimeOffset.UtcNow;
+            var staleBefore = now.AddMinutes(-5);
+            batch = await db.NotificationOutbox
+                .FromSqlInterpolated($@"SELECT * FROM notification_outbox
+                    WHERE ((state IN ('Pending','Failed') AND next_attempt_at <= {now})
+                       OR (state = 'Processing' AND updated_at < {staleBefore}))
+                    ORDER BY created_at
+                    FOR UPDATE SKIP LOCKED
+                    LIMIT 25")
+                .ToListAsync(ct);
+            foreach (var message in batch) message.MarkProcessing();
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+
         foreach (var message in batch)
         {
             try
             {
-                message.MarkProcessing();
-                await db.SaveChangesAsync(ct);
                 await sender.SendAsync(message.Channel, message.Template, message.Payload, ct);
                 message.MarkDelivered();
             }
