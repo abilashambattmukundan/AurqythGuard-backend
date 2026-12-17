@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using AurqythGuard.Application.Abstractions;
-using AurqythGuard.Domain.Operations;
+using AurqythGuard.Domain.Operations;\nusing AurqythGuard.Domain.Notifications;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,7 +9,7 @@ namespace AurqythGuard.Api;
 
 public sealed record CreateEmployeeWorkspaceRequest(string Title,string? Description,JsonElement? Payload);
 public sealed record EmployeeWorkspaceTransitionRequest(string Status);
-public sealed record EmployeeRequestCreate(string Category,string Description);\npublic sealed record EmployeePrivacyRequest(bool LocationForAttendance,bool LocationForVisits,bool PushNotifications,bool ProductUpdates);
+public sealed record EmployeeRequestCreate(string Category,string Description);\npublic sealed record AssignEmployeeWorkspaceRequest(Guid EmployeeId,string Category,string Title,string? Description,JsonElement? Payload);\npublic sealed record PublishEmployeeNotificationRequest(Guid EmployeeId,string Title,string Message,string? Category);\npublic sealed record EmployeePrivacyRequest(bool LocationForAttendance,bool LocationForVisits,bool PushNotifications,bool ProductUpdates);
 
 public static class EmployeeMobileEndpoints
 {
@@ -31,7 +31,7 @@ public static class EmployeeMobileEndpoints
         group.MapGet("/payroll/me/{payrollId:guid}/pdf",DownloadPayslip);
         group.MapGet("/crm/leads/me",MyLeads);
         group.MapPost("/crm/leads/{leadId:guid}/follow-ups/me",CreateMyLeadFollowUp);\n        group.MapPost("/visits/me/{visitId:guid}/evidence",UploadVisitEvidence).DisableAntiforgery();\n        group.MapGet("/visits/me/{visitId:guid}/evidence/{evidenceId:guid}",DownloadVisitEvidence);
-        group.MapGet("/requests/me",MyRequests);
+        group.MapGet("/mobile/admin/{category}",AdminList).RequireAuthorization("permission:request.manage");\n        group.MapPost("/mobile/admin",AdminCreate).RequireAuthorization("permission:request.manage");\n        group.MapPost("/notifications",PublishNotification).RequireAuthorization("permission:employee.manage");\n        group.MapGet("/requests/me",MyRequests);
         group.MapPost("/requests/me",CreateRequest);
         group.MapGet("/privacy/me",GetPrivacy);
         group.MapPut("/privacy/me",SetPrivacy);
@@ -182,6 +182,50 @@ public static class EmployeeMobileEndpoints
         catch(ArgumentException ex){return Results.BadRequest(new{code="validation",message=ex.Message});}
     }
 
+
+
+    private static async Task<IResult> AdminList(string category,Guid? employeeId,AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(actor.TenantId is not Guid tenantId)return Results.Forbid();
+        if(!Categories.Contains(category))return Results.NotFound();
+        var query=db.EmployeeWorkspaceItems.AsNoTracking().Where(x=>x.TenantId==tenantId&&x.Category==category.ToLowerInvariant());
+        if(employeeId is not null)query=query.Where(x=>x.EmployeeId==employeeId.Value);
+        var rows=await query.OrderByDescending(x=>x.CreatedAt).Take(500).ToListAsync(ct);
+        return Results.Ok(new{items=rows.Select(x=>new{id=x.Id,x.EmployeeId,x.BranchId,x.Category,x.Title,x.Description,payload=ParsePayload(x.PayloadJson),x.Status,x.CreatedAt})});
+    }
+
+    private static async Task<IResult> AdminCreate(AssignEmployeeWorkspaceRequest request,AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(actor.TenantId is not Guid tenantId)return Results.Forbid();
+        if(!Categories.Contains(request.Category)||request.Category.Equals("notifications",StringComparison.OrdinalIgnoreCase))
+            return Results.BadRequest(new{code="invalid_category",message="Unsupported assignment category."});
+        var employee=await db.Employees.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==request.EmployeeId&&x.TenantId==tenantId&&x.Status==AurqythGuard.Domain.Employees.EmploymentStatus.Active,ct);
+        if(employee is null)return Results.NotFound();
+        var payload=request.Payload?.GetRawText()??"{}";
+        if(payload.Length>16000)return Results.BadRequest(new{code="payload_too_large",message="Payload exceeds 16 KB."});
+        try{using var _=JsonDocument.Parse(payload);}catch(JsonException){return Results.BadRequest(new{code="invalid_payload",message="Payload must be valid JSON."});}
+        try{
+            var item=new EmployeeWorkspaceItem(tenantId,employee.Id,employee.BranchId,request.Category,request.Title,request.Description??"",payload);
+            db.EmployeeWorkspaceItems.Add(item);await db.SaveChangesAsync(ct);
+            return Results.Created($"/api/v1/mobile/admin/{item.Category}/{item.Id}",new{id=item.Id,employeeId=item.EmployeeId,category=item.Category,status=item.Status});
+        }catch(ArgumentException ex){return Results.BadRequest(new{code="validation",message=ex.Message});}
+    }
+
+    private static async Task<IResult> PublishNotification(PublishEmployeeNotificationRequest request,AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(actor.TenantId is not Guid tenantId)return Results.Forbid();
+        if(string.IsNullOrWhiteSpace(request.Title)||string.IsNullOrWhiteSpace(request.Message)||request.Message.Length>4000)
+            return Results.BadRequest(new{code="invalid_notification",message="Title and message are required; message limit is 4000 characters."});
+        var employee=await db.Employees.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==request.EmployeeId&&x.TenantId==tenantId&&x.Status==AurqythGuard.Domain.Employees.EmploymentStatus.Active,ct);
+        if(employee is null)return Results.NotFound();
+        var payload=JsonSerializer.Serialize(new{message=request.Message,category=request.Category??"general"});
+        var item=new EmployeeWorkspaceItem(tenantId,employee.Id,employee.BranchId,"notifications",request.Title,request.Message,payload);
+        db.EmployeeWorkspaceItems.Add(item);
+        var user=await db.Users.AsNoTracking().FirstOrDefaultAsync(x=>x.TenantId==tenantId&&x.EmployeeId==employee.Id&&x.IsActive,ct);
+        if(user is not null)db.NotificationOutbox.Add(new NotificationOutbox(tenantId,user.Id,"webhook","employee-notification",JsonSerializer.Serialize(new{userId=user.Id,employeeId=employee.Id,title=request.Title,message=request.Message,category=request.Category??"general",notificationId=item.Id})));
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/mobile/notifications/{item.Id}",new{id=item.Id,employeeId=employee.Id,title=item.Title,status=item.Status});
+    }
 
     private static async Task<IResult> MyRequests(AppDbContext db,ICurrentActor actor,CancellationToken ct)
     {
