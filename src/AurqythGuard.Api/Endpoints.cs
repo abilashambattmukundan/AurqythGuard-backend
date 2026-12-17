@@ -35,6 +35,14 @@ public static class Endpoints
         api.MapPost("/branches", CreateBranch).RequireAuthorization("permission:branch.manage");
         api.MapPost("/employees", CreateEmployee).RequireAuthorization("permission:employee.manage");
         api.MapGet("/employees", ListEmployees).RequireAuthorization("permission:employee.read");
+        api.MapGet("/branches", ListBranches).RequireAuthorization("permission:branch.manage");
+        api.MapGet("/visits", ListVisits).RequireAuthorization("permission:visit.manage");
+        api.MapGet("/expenses", ListExpenses).RequireAuthorization("permission:expense.manage");
+        api.MapGet("/leave", ListLeaveRequests).RequireAuthorization("permission:leave.review");
+        api.MapGet("/payroll", ListPayroll).RequireAuthorization("permission:payroll.manage");
+        api.MapGet("/tasks", ListTasks).RequireAuthorization("permission:task.manage");
+        api.MapGet("/devices", ListDevices).RequireAuthorization("permission:employee.read");
+        api.MapGet("/geofences", ListGeofences).RequireAuthorization("permission:branch.manage");
         api.MapPost("/attendance/events", RecordAttendance).RequireAuthorization("permission:attendance.record");
         api.MapPost("/attendance/sync", SyncAttendance).RequireAuthorization("permission:attendance.record");
         api.MapGet("/attendance/me", MyAttendance).RequireAuthorization();
@@ -1243,6 +1251,91 @@ public static class Endpoints
                 items = Array.Empty<object>()
             }
         });
+    }
+
+
+    private static async Task<IResult> ListBranches(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await db.Branches.AsNoTracking().Where(x => x.TenantId == actor.TenantId)
+            .OrderBy(x => x.Name).Select(x => new { id = x.Id, name = x.Name, code = x.Code, timeZoneId = x.TimeZoneId, status = x.IsActive ? "Active" : "Inactive" }).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListVisits(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from visit in db.Visits.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { visit.TenantId, visit.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          where visit.TenantId == actor.TenantId
+                          orderby visit.PlannedAt descending
+                          select new { id = visit.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, title = visit.Title, plannedAt = visit.PlannedAt, status = visit.State.ToString() }).Take(500).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListExpenses(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from claim in db.ExpenseClaims.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { claim.TenantId, claim.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          where claim.TenantId == actor.TenantId
+                          orderby claim.CreatedAt descending
+                          select new { id = claim.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, amount = claim.Amount, currency = claim.Currency, description = claim.Description, status = claim.State.ToString(), createdAt = claim.CreatedAt, reviewedAt = claim.ReviewedAt, reviewNote = claim.ReviewNote }).Take(500).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListLeaveRequests(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from leave in db.LeaveRequests.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { leave.TenantId, leave.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          where leave.TenantId == actor.TenantId
+                          orderby leave.CreatedAt descending
+                          select new { id = leave.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, startDate = leave.StartDate, endDate = leave.EndDate, leaveType = leave.LeaveType, reason = leave.Reason, status = leave.State.ToString(), createdAt = leave.CreatedAt, reviewedAt = leave.ReviewedAt }).Take(500).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListPayroll(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from payroll in db.PayrollRecords.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { payroll.TenantId, payroll.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          where payroll.TenantId == actor.TenantId
+                          orderby payroll.Year descending, payroll.Month descending
+                          select new { id = payroll.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, year = payroll.Year, month = payroll.Month, grossAmount = payroll.GrossAmount, deductionAmount = payroll.DeductionAmount, netAmount = payroll.NetAmount, currency = payroll.Currency, reference = payroll.Reference, state = payroll.State, publishedAt = payroll.PublishedAt }).Take(500).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListTasks(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from task in db.TaskAssignments.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { task.TenantId, task.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          where task.TenantId == actor.TenantId
+                          orderby task.DueAt
+                          select new { id = task.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, title = task.Title, description = task.Description, dueAt = task.DueAt, status = task.Status.ToString() }).Take(500).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListDevices(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from device in db.DeviceRegistrations.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { device.TenantId, device.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          where device.TenantId == actor.TenantId
+                          orderby device.CreatedAt descending
+                          select new { id = device.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, deviceId = device.DeviceId, platform = device.Platform.ToString(), status = device.Status.ToString(), createdAt = device.CreatedAt }).Take(500).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListGeofences(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from fence in db.Geofences.AsNoTracking()
+                          join branch in db.Branches.AsNoTracking() on new { fence.TenantId, fence.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
+                          where fence.TenantId == actor.TenantId
+                          select new { id = fence.Id, branchId = branch.Id, branchName = branch.Name, latitude = fence.Latitude, longitude = fence.Longitude, radiusMeters = fence.RadiusMeters, maxAccuracyMeters = fence.MaxAccuracyMeters, status = fence.IsEnabled ? "Enabled" : "Disabled" }).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
     }
 
 }
