@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS employee_workspace_items (
  payload_json jsonb NOT NULL DEFAULT '{}'::jsonb,
  status varchar(24) NOT NULL DEFAULT 'Submitted',
  completed_at timestamptz NULL,
- CONSTRAINT ck_employee_workspace_status CHECK (status IN ('Submitted','InProgress','Acknowledged','Completed','Cancelled'))
+ CONSTRAINT ck_employee_workspace_status CHECK (status IN ('Submitted','Assigned','InProgress','Acknowledged','Completed','Cancelled'))
 );
 CREATE INDEX IF NOT EXISTS ix_employee_workspace_employee_category_created
  ON employee_workspace_items(tenant_id,employee_id,category,created_at DESC);
