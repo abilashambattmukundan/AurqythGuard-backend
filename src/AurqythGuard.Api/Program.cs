@@ -25,6 +25,13 @@ if(builder.Environment.IsProduction())
     var allowedOrigins=builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
     if(allowedOrigins.Length==0||allowedOrigins.Any(x=>!Uri.TryCreate(x,UriKind.Absolute,out var origin)||origin.Scheme!=Uri.UriSchemeHttps))
         throw new InvalidOperationException("Production CORS must contain at least one HTTPS origin.");
+    var trustedProxies=builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? Array.Empty<string>();
+    if(trustedProxies.Length==0||trustedProxies.Any(x=>!IPAddress.TryParse(x,out _)))
+        throw new InvalidOperationException("Configure the exact reverse-proxy IPs in ForwardedHeaders:KnownProxies.");
+    var webhookUrl=builder.Configuration["Notifications:WebhookUrl"];
+    var webhookSecret=builder.Configuration["Notifications:WebhookSecret"];
+    if(!Uri.TryCreate(webhookUrl,UriKind.Absolute,out var webhookUri)||webhookUri.Scheme!=Uri.UriSchemeHttps||(webhookSecret??"").Length<32)
+        throw new InvalidOperationException("A production HTTPS notification webhook and 32+ character shared secret are required.");
 }
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
