@@ -6,7 +6,6 @@ using AurqythGuard.Domain.Attendance;
 using AurqythGuard.Domain.Employees;
 using AurqythGuard.Domain.Organization;
 using AurqythGuard.Infrastructure.Persistence;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace AurqythGuard.Api;
@@ -38,7 +37,7 @@ public static class Endpoints
             return Results.BadRequest(new ApiError("invalid_credentials", "Email and password are required.", null));
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(
             x => x.NormalizedEmail == request.Email.Trim().ToUpperInvariant() && x.IsActive, ct);
-        if (user is null || new PasswordHasher<object>().VerifyHashedPassword(new object(), user.PasswordHash, request.Password) == PasswordVerificationResult.Failed)
+        if (user is null || !PasswordHashing.Verify(request.Password, user.PasswordHash))
             return Results.Unauthorized();
         var token = tokens.Create(user.Id, user.TenantId, user.EmployeeId, [], []);
         return Results.Ok(new LoginResponse(token.AccessToken, token.AccessTokenExpiresAt, token.RefreshToken, token.RefreshTokenExpiresAt));
