@@ -18,6 +18,10 @@ public sealed class User : Entity
     public string DisplayName { get; private set; } = "";
     public bool IsActive { get; private set; }
     public bool MfaEnabled { get; private set; }
+    public string? MfaSecretProtected { get; private set; }
+    public void SetMfaSecret(string protectedSecret) { MfaSecretProtected = protectedSecret; Touch(); }
+    public void EnableMfa() { if (string.IsNullOrWhiteSpace(MfaSecretProtected)) throw new InvalidOperationException("MFA secret must be enrolled first."); MfaEnabled = true; Touch(); }
+    public void DisableMfa() { MfaEnabled = false; MfaSecretProtected = null; Touch(); }
     public DateTimeOffset? LastLoginAt { get; private set; }
     public void ChangePasswordHash(string hash) { PasswordHash = hash; Touch(); }
     public void SetMfa(bool enabled) { MfaEnabled = enabled; Touch(); }
