@@ -19,7 +19,11 @@ Open work includes MFA/TOTP, password recovery/invitations, payroll/documents, f
 
 The default notification sender is a safe logging adapter. It does not deliver push, email or SMS. Implement provider-specific adapters and configure credentials via a secret manager before enabling end-user notifications.
 
-## Identity and workforce workflows\n\nThe API includes TOTP MFA enrollment/verification, single-use recovery codes, login lockout, invitation acceptance, generic password-reset requests and session revocation. It also exposes visits, expense approval, payroll publication, audit history and employee document upload/download. Documents are restricted to PDF/PNG/JPEG, size-limited and stored behind an abstraction; the default local provider is single-node only. Notifications are dispatched through a signed HTTPS webhook adapter with an idempotency key.\n\n## Local development
+## Identity and workforce workflows
+
+The API includes TOTP MFA enrollment/verification, single-use recovery codes, login lockout, invitation acceptance, generic password-reset requests and session revocation. It also exposes visits, expense approval, payroll publication, audit history and employee document upload/download. Documents are restricted to PDF/PNG/JPEG, size-limited and stored behind an abstraction; the default local provider is single-node only. Notifications are dispatched through a signed HTTPS webhook adapter with an idempotency key.
+
+## Local development
 1. Install the .NET 10 SDK and Docker.
 2. Copy `.env.example` to `.env` and replace each placeholder with a unique secret. Never commit `.env`.
 3. Start PostgreSQL with `docker compose up -d`.
