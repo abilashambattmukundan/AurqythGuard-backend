@@ -21,7 +21,6 @@ services:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
-    env_file: .env
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_HTTP_PORTS: 8080
@@ -29,6 +28,16 @@ services:
       ConnectionStrings__Default: Host=postgres;Port=5432;Database=aurqythguard;Username=aurqythguard;Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       DataProtection__KeysPath: /var/lib/aurqythguard/keyring
       Documents__Root: /var/lib/aurqythguard/documents
+      Jwt__Issuer: ${Jwt__Issuer:?Set Jwt__Issuer in .env}
+      Jwt__Audience: ${Jwt__Audience:?Set Jwt__Audience in .env}
+      Jwt__SigningKey: ${Jwt__SigningKey:?Set Jwt__SigningKey in .env}
+      Jwt__AccessTokenMinutes: ${Jwt__AccessTokenMinutes:-15}
+      Jwt__RefreshTokenDays: ${Jwt__RefreshTokenDays:-30}
+      Bootstrap__EnrollmentKey: ${Bootstrap__EnrollmentKey:?Set Bootstrap__EnrollmentKey in .env}
+      Cors__AllowedOrigins__0: ${Cors__AllowedOrigins__0:?Set Cors__AllowedOrigins__0 in .env}
+      ForwardedHeaders__KnownProxies__0: ${ForwardedHeaders__KnownProxies__0:-127.0.0.1}
+      Notifications__WebhookUrl: ${Notifications__WebhookUrl:-}
+      Notifications__WebhookSecret: ${Notifications__WebhookSecret:-}
     depends_on:
       postgres:
         condition: service_healthy
