@@ -129,3 +129,8 @@ Customer verification codes are rate-limited, stored as SHA-256 hashes, expire a
 | POST | /devices/push-token | Register or rotate an FCM/APNs device token; token is encrypted with ASP.NET Data Protection and scoped to the authenticated employee. |
 | GET | /devices/push-token/me | List own active device registration metadata; never returns token material. |
 | DELETE | /devices/push-token/me/{deviceId} | Revoke own device token and clear encrypted token material. |
+
+
+| Method | Route | Purpose / access |
+|---|---|---|
+| POST | /visits/me/{visitId}/location | Record GPS coordinates only after the matching start/complete transition on an employee-owned visit; validates coordinate range, accuracy and timestamp. |
