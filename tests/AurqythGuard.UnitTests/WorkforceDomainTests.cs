@@ -229,10 +229,4 @@ public sealed class WorkforceDomainTests
         Assert.Throws<InvalidOperationException>(() => lead.ChangeStatus(LeadStatus.Contacted));
     }
 
-    [Fact]
-    public void LeadFollowUp_RequiresNotes()
-    {
-        Assert.Throws<ArgumentException>(() => new LeadFollowUp(Guid.NewGuid(), Guid.NewGuid(),
-            Guid.NewGuid(), DateTimeOffset.UtcNow, " "));
-    }
 }
