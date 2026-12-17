@@ -1,0 +1,184 @@
+using System.Text;
+using System.Text.Json;
+using AurqythGuard.Application.Abstractions;
+using AurqythGuard.Domain.Operations;
+using AurqythGuard.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace AurqythGuard.Api;
+
+public sealed record CreateEmployeeWorkspaceRequest(string Title,string? Description,JsonElement? Payload);
+public sealed record EmployeeWorkspaceTransitionRequest(string Status);
+public sealed record EmployeePrivacyRequest(bool LocationForAttendance,bool LocationForVisits,bool PushNotifications,bool ProductUpdates);
+
+public static class EmployeeMobileEndpoints
+{
+    private static readonly HashSet<string> Categories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "route-plans","campaigns","visit-evidence","support-tickets","notifications",
+        "document-signatures","onboarding","privacy-preferences","reimbursement-notes"
+    };
+
+    public static IEndpointRouteBuilder MapEmployeeMobileEndpoints(this IEndpointRouteBuilder app)
+    {
+        var group=app.MapGroup("/api/v1").RequireAuthorization();
+        group.MapGet("/mobile/{category}",List);
+        group.MapPost("/mobile/{category}",Create);
+        group.MapPatch("/mobile/{category}/{id:guid}",Transition);
+        group.MapGet("/schedules/me",MySchedules);
+        group.MapGet("/reimbursements/me",MyReimbursements);
+        group.MapGet("/payroll/me/{payrollId:guid}/pdf",DownloadPayslip);
+        group.MapGet("/crm/leads/me",MyLeads);
+        group.MapPost("/crm/leads/{leadId:guid}/follow-ups/me",CreateMyLeadFollowUp);
+        group.MapGet("/privacy/me",GetPrivacy);
+        group.MapPut("/privacy/me",SetPrivacy);
+        return app;
+    }
+
+    private static bool Scope(ICurrentActor actor,out Guid tenantId,out Guid employeeId)
+    {
+        tenantId=actor.TenantId??Guid.Empty; employeeId=actor.EmployeeId??Guid.Empty;
+        return tenantId!=Guid.Empty&&employeeId!=Guid.Empty;
+    }
+
+    private static async Task<IResult> List(string category,AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        if(!Categories.Contains(category))return Results.NotFound();
+        var key=category.ToLowerInvariant();
+        var items=await db.EmployeeWorkspaceItems.AsNoTracking()
+            .Where(x=>x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.Category==key)
+            .OrderByDescending(x=>x.CreatedAt).Take(300)
+            .Select(x=>new{x.Id,x.Category,x.Title,x.Description,x.PayloadJson,x.Status,x.CreatedAt,x.UpdatedAt,x.CompletedAt})
+            .ToListAsync(ct);
+        return Results.Ok(new{items=items.Select(x=>new{id=x.Id,category=x.Category,title=x.Title,description=x.Description,
+            payload=ParsePayload(x.PayloadJson),status=x.Status,createdAt=x.CreatedAt,updatedAt=x.UpdatedAt,completedAt=x.CompletedAt})});
+    }
+
+    private static async Task<IResult> Create(string category,CreateEmployeeWorkspaceRequest request,AppDbContext db,
+        ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        if(!Categories.Contains(category))return Results.NotFound();
+        if(string.IsNullOrWhiteSpace(request.Title))return Results.BadRequest(new{code="title_required",message="A title is required."});
+        var employee=await db.Employees.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==employeeId&&x.TenantId==tenantId&&x.Status==AurqythGuard.Domain.Employees.EmploymentStatus.Active,ct);
+        if(employee is null)return Results.Forbid();
+        var payload=request.Payload is null? "{}":request.Payload.Value.GetRawText();
+        if(payload.Length>16000)return Results.BadRequest(new{code="payload_too_large",message="Payload exceeds 16 KB."});
+        try{using var _=JsonDocument.Parse(payload);}catch(JsonException){return Results.BadRequest(new{code="invalid_payload",message="Payload must be valid JSON."});}
+        if(category.Equals("notifications",StringComparison.OrdinalIgnoreCase))
+            return Results.BadRequest(new{code="read_only",message="Notifications are created by trusted server workflows."});
+        var item=new EmployeeWorkspaceItem(tenantId,employeeId,employee.BranchId,category,request.Title,request.Description??"",payload);
+        db.EmployeeWorkspaceItems.Add(item);await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/mobile/{category}/{item.Id}",new{id=item.Id,category=item.Category,title=item.Title,status=item.Status,createdAt=item.CreatedAt});
+    }
+
+    private static async Task<IResult> Transition(string category,Guid id,EmployeeWorkspaceTransitionRequest request,
+        AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        if(!Categories.Contains(category))return Results.NotFound();
+        var item=await db.EmployeeWorkspaceItems.FirstOrDefaultAsync(x=>x.Id==id&&x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.Category==category.ToLowerInvariant(),ct);
+        if(item is null)return Results.NotFound();
+        try{item.Transition(request.Status);await db.SaveChangesAsync(ct);}
+        catch(InvalidOperationException){return Results.Conflict(new{code="invalid_transition",message="The requested status transition is not allowed."});}
+        return Results.Ok(new{id=item.Id,status=item.Status,updatedAt=item.UpdatedAt});
+    }
+
+    private static async Task<IResult> MySchedules(AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        var schedules=await db.WorkSchedules.AsNoTracking().Where(x=>x.TenantId==tenantId&&x.EmployeeId==employeeId)
+            .OrderBy(x=>x.DayOfWeek).Select(x=>new{dayOfWeek=x.DayOfWeek,startTime=x.StartTime,endTime=x.EndTime,
+                timeZoneId=x.TimeZoneId,crossesMidnight=x.CrossesMidnight}).ToListAsync(ct);
+        var exceptions=await db.ScheduleExceptions.AsNoTracking().Where(x=>x.TenantId==tenantId&&x.EmployeeId==employeeId)
+            .OrderByDescending(x=>x.Date).Take(180).Select(x=>new{x.Id,x.Date,type=x.Type.ToString(),x.Reason,x.StartTime,x.EndTime}).ToListAsync(ct);
+        return Results.Ok(new{schedules,exceptions});
+    }
+
+    private static async Task<IResult> MyReimbursements(AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        var items=await db.ExpenseClaims.AsNoTracking().Where(x=>x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.State==WorkflowState.Approved)
+            .OrderByDescending(x=>x.ReviewedAt).Select(x=>new{id=x.Id,x.Amount,x.Currency,x.Description,status=x.State.ToString(),approvedAt=x.ReviewedAt,note=x.ReviewNote}).ToListAsync(ct);
+        return Results.Ok(new{items});
+    }
+
+    private static async Task<IResult> DownloadPayslip(Guid payrollId,AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        var p=await db.PayrollRecords.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==payrollId&&x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.State=="Published",ct);
+        if(p is null)return Results.NotFound();
+        var lines=new[]{ "AURQYTH GUARD - PAYSLIP",$"Period: {p.Month:D2}/{p.Year}",$"Reference: {p.Reference}",
+            $"Gross: {p.GrossAmount:0.00} {p.Currency}",$"Deductions: {p.DeductionAmount:0.00} {p.Currency}",
+            $"Net pay: {p.NetAmount:0.00} {p.Currency}",$"Published: {p.PublishedAt:O}" };
+        var bytes=CreatePdf(lines);
+        return Results.File(bytes,"application/pdf",$"payslip-{p.Year}-{p.Month:D2}.pdf");
+    }
+
+    private static async Task<IResult> MyLeads(AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        var items=await db.Leads.AsNoTracking().Where(x=>x.TenantId==tenantId&&x.AssignedEmployeeId==employeeId)
+            .OrderByDescending(x=>x.CreatedAt).Take(300).Select(x=>new{id=x.Id,x.CompanyName,x.ContactName,x.Email,x.Phone,x.Source,x.Notes,status=x.Status.ToString(),x.BranchId,x.CreatedAt}).ToListAsync(ct);
+        return Results.Ok(new{items});
+    }
+
+    private static async Task<IResult> CreateMyLeadFollowUp(Guid leadId,CreateEmployeeWorkspaceRequest request,
+        AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        var lead=await db.Leads.FirstOrDefaultAsync(x=>x.Id==leadId&&x.TenantId==tenantId&&x.AssignedEmployeeId==employeeId,ct);
+        if(lead is null)return Results.NotFound();
+        var scheduled=DateTimeOffset.UtcNow.AddDays(1);
+        if(request.Payload is { } payload&&payload.Value.TryGetProperty("scheduledAt",out var date)&&date.TryGetDateTimeOffset(out var parsed))scheduled=parsed;
+        try{var followUp=new AurqythGuard.Domain.Crm.LeadFollowUp(tenantId,leadId,employeeId,scheduled,request.Description??request.Title);db.LeadFollowUps.Add(followUp);await db.SaveChangesAsync(ct);
+            return Results.Created($"/api/v1/crm/leads/{leadId}/follow-ups/{followUp.Id}",new{id=followUp.Id,scheduledAt=followUp.ScheduledAt,notes=followUp.Notes});}
+        catch(ArgumentException ex){return Results.BadRequest(new{code="validation",message=ex.Message});}
+    }
+
+    private static async Task<IResult> GetPrivacy(AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        var item=await db.EmployeeWorkspaceItems.AsNoTracking().Where(x=>x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.Category=="privacy-preferences")
+            .OrderByDescending(x=>x.CreatedAt).FirstOrDefaultAsync(ct);
+        return Results.Ok(item is null?new{locationForAttendance=true,locationForVisits=true,pushNotifications=true,productUpdates=false}:
+            ParsePayload(item.PayloadJson));
+    }
+
+    private static async Task<IResult> SetPrivacy(EmployeePrivacyRequest request,AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        var employee=await db.Employees.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==employeeId&&x.TenantId==tenantId,ct);
+        if(employee is null)return Results.Forbid();
+        var json=JsonSerializer.Serialize(new{locationForAttendance=request.LocationForAttendance,locationForVisits=request.LocationForVisits,
+            pushNotifications=request.PushNotifications,productUpdates=request.ProductUpdates});
+        var item=new EmployeeWorkspaceItem(tenantId,employeeId,employee.BranchId,"privacy-preferences","Employee privacy preferences","Updated by employee",json);
+        db.EmployeeWorkspaceItems.Add(item);await db.SaveChangesAsync(ct);
+        return Results.Ok(new{locationForAttendance=request.LocationForAttendance,locationForVisits=request.LocationForVisits,
+            pushNotifications=request.PushNotifications,productUpdates=request.ProductUpdates,updatedAt=item.CreatedAt});
+    }
+
+    private static object ParsePayload(string json)
+    {try{return JsonSerializer.Deserialize<JsonElement>(json);}catch{return new{ };}}
+
+    // Minimal valid PDF 1.4 output; all values are server-derived from the authenticated employee's published payroll.
+    private static byte[] CreatePdf(IReadOnlyList<string> lines)
+    {
+        static string Escape(string s)=>s.Replace("\\","\\\\").Replace("(","\\(").Replace(")","\\)");
+        var stream=new StringBuilder("BT /F1 12 Tf 50 790 Td 16 TL ");
+        foreach(var line in lines)stream.Append('(').Append(Escape(line)).Append(") Tj T* ");
+        stream.Append("ET");
+        var objects=new[]{ "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            $"<< /Length {Encoding.ASCII.GetByteCount(stream.ToString())} >>\nstream\n{stream}\nendstream" };
+        var output=new StringBuilder("%PDF-1.4\n");var offsets=new List<int>{0};
+        for(var i=0;i<objects.Length;i++){offsets.Add(Encoding.ASCII.GetByteCount(output.ToString()));output.Append($"{i+1} 0 obj\n{objects[i]}\nendobj\n");}
+        var xref=Encoding.ASCII.GetByteCount(output.ToString());output.Append($"xref\n0 {objects.Length+1}\n0000000000 65535 f \n");
+        foreach(var offset in offsets.Skip(1))output.Append($"{offset:D10} 00000 n \n");
+        output.Append($"trailer\n<< /Size {objects.Length+1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF");
+        return Encoding.ASCII.GetBytes(output.ToString());
+    }
+}
