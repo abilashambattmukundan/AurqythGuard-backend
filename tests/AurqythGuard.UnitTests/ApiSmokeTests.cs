@@ -93,7 +93,7 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
     public async Task VisitLocationEvidence_RequiresAuthentication()
     {
         var response=await _client.PostAsJsonAsync($"/api/v1/visits/me/{Guid.NewGuid()}/location",
-            new { latitude=11.25,longitude=75.78,accuracyMeters=10,capturedAt=DateTimeOffset.UtcNow,event="start" });
+            new { latitude=11.25,longitude=75.78,accuracyMeters=10,capturedAt=DateTimeOffset.UtcNow,@event="start" });
         Assert.Equal(HttpStatusCode.Unauthorized,response.StatusCode);
     }
 
