@@ -18,9 +18,9 @@ public static class Endpoints
     {
         var api = app.MapGroup("/api/v1");
         api.MapGet("/health", () => Results.Ok(new { status = "ok", service = "aurqythguard-api", utc = DateTimeOffset.UtcNow })).AllowAnonymous();
-        api.MapPost("/identity/bootstrap-owner", BootstrapTenantOwner).AllowAnonymous();
-        api.MapPost("/identity/login", Login).AllowAnonymous();
-        api.MapPost("/identity/refresh", Refresh).AllowAnonymous();
+        api.MapPost("/identity/bootstrap-owner", BootstrapTenantOwner).AllowAnonymous().RequireRateLimiting("bootstrap");
+        api.MapPost("/identity/login", Login).AllowAnonymous().RequireRateLimiting("auth");
+        api.MapPost("/identity/refresh", Refresh).AllowAnonymous().RequireRateLimiting("auth");
         api.MapPost("/identity/logout", Logout).RequireAuthorization();
         api.MapGet("/identity/me", (ICurrentActor actor) => actor.IsAuthenticated
             ? Results.Ok(new { userId = actor.UserId, tenantId = actor.TenantId, employeeId = actor.EmployeeId })
@@ -31,8 +31,8 @@ public static class Endpoints
         api.MapGet("/employees", ListEmployees).RequireAuthorization("permission:employee.read");
         api.MapPost("/attendance/events", RecordAttendance).RequireAuthorization("permission:attendance.record");
         api.MapGet("/attendance/me", MyAttendance).RequireAuthorization();
-        api.MapPost("/attendance/qr-challenges", CreateQrChallenge).RequireAuthorization("permission:attendance.qr.issue");
-        api.MapPost("/attendance/qr-redeem", RedeemQr).RequireAuthorization("permission:attendance.record");
+        api.MapPost("/attendance/qr-challenges", CreateQrChallenge).RequireAuthorization("permission:attendance.qr.issue").RequireRateLimiting("qr");
+        api.MapPost("/attendance/qr-redeem", RedeemQr).RequireAuthorization("permission:attendance.record").RequireRateLimiting("qr");
         return app;
     }
 
