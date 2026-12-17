@@ -1,0 +1,68 @@
+# API endpoint reference
+
+Base path: /api/v1. Authentication uses JWT bearer tokens unless a route is explicitly marked public. Permission policies are tenant-scoped.
+
+| Area | Method | Route | Access |
+|---|---|---|---|
+| Health | GET | /health | Public |
+| Bootstrap | POST | /identity/bootstrap-owner | Public + bootstrap key/rate limit |
+| Authentication | POST | /identity/login | Public + rate limit; MFA code required when enabled |
+| Authentication | POST | /identity/refresh | Public + rate limit |
+| Authentication | POST | /identity/logout | Authenticated |
+| Identity | GET | /identity/me | Authenticated |
+| MFA | POST | /identity/mfa/enroll | Authenticated |
+| MFA | POST | /identity/mfa/confirm | Authenticated |
+| MFA | POST | /identity/mfa/disable | Authenticated + current TOTP/recovery code |
+| MFA | POST | /identity/mfa/recovery-codes | Authenticated + current TOTP/recovery code |
+| Recovery | POST | /identity/password-reset/request | Public + rate limit; generic response |
+| Recovery | POST | /identity/password-reset/complete | Public + rate limit + one-time token |
+| Invitations | POST | /employees/{employeeId}/invitations | employee.manage |
+| Invitations | POST | /identity/invitations/accept | Public + rate limit + one-time token |
+| Organization | POST | /branches | branch.manage |
+| Organization | POST | /employees | employee.manage |
+| Organization | GET | /employees | employee.read |
+| Attendance | POST | /attendance/events | attendance.record |
+| Attendance | POST | /attendance/sync | attendance.record |
+| Attendance | GET | /attendance/me | Authenticated self |
+| Attendance | POST | /attendance/qr-challenges | attendance.qr.issue |
+| Attendance | POST | /attendance/qr-redeem | attendance.record |
+| Attendance | POST | /attendance/corrections | Authenticated self |
+| Attendance | GET | /attendance/corrections/me | Authenticated self |
+| Attendance | POST | /attendance/corrections/{correctionId}/review | attendance.review |
+| Schedules | POST | /schedules | schedule.manage |
+| Schedules | GET | /employees/{employeeId}/schedules | employee.read |
+| Geofence | POST | /branches/geofences | branch.manage |
+| Geofence | GET | /branches/{branchId}/geofence | branch.manage |
+| Tasks | POST | /tasks | task.manage |
+| Tasks | GET | /tasks/me | Authenticated self |
+| Tasks | PATCH | /tasks/{taskId}/status | Authenticated owner |
+| Leave | POST | /leave | Authenticated self |
+| Leave | GET | /leave/me | Authenticated self |
+| Leave | POST | /leave/{leaveId}/review | leave.review |
+| Visits | POST | /visits | visit.manage |
+| Visits | GET | /visits/me | Authenticated self |
+| Visits | PATCH | /visits/{visitId} | Authenticated owner |
+| Expenses | POST | /expenses | Authenticated self |
+| Expenses | GET | /expenses/me | Authenticated self |
+| Expenses | POST | /expenses/{expenseId}/review | expense.manage |
+| Payroll | POST | /payroll | payroll.manage |
+| Payroll | POST | /payroll/{payrollId}/publish | payroll.manage |
+| Payroll | GET | /payroll/me | Authenticated self |
+| Documents | POST | /employees/{employeeId}/documents | employee.manage |
+| Documents | GET | /employees/{employeeId}/documents | employee.read |
+| Documents | GET | /documents/me | Authenticated self |
+| Documents | GET | /documents/{documentId} | Authenticated owner/employee.read |
+| Documents | DELETE | /documents/{documentId} | employee.manage |
+| Devices | POST | /devices | Authenticated self |
+| Devices | DELETE | /devices/{deviceId} | Authenticated self |
+| Audit | GET | /audit | audit.read |
+
+## Important behavior
+- Public recovery responses do not reveal whether an account exists. Password-reset and invitation tokens are stored as hashes, expire and are consumed atomically; password reset revokes refresh sessions.
+- TOTP MFA secrets are protected with ASP.NET Core Data Protection. Recovery codes are returned once and stored as hashes.
+- Offline attendance sync accepts 1–50 events and returns per-event accepted/duplicate/rejected results.
+- Employee document uploads accept PDF, PNG and JPEG only, verify file signatures and enforce a 25 MB maximum. The default filesystem provider is single-node only.
+- Notification delivery posts signed JSON to the configured HTTPS webhook. The receiver must verify HMAC-SHA256 and deduplicate the Idempotency-Key header.
+- All self-service data routes filter by authenticated tenant and employee. This branch does not yet enforce PostgreSQL RLS.
+
+Request/response schemas are defined in src/AurqythGuard.Api/Api/Contracts.cs. This hand-maintained route list is not a generated OpenAPI document.
