@@ -413,6 +413,8 @@ public static class Endpoints
     private static async Task<IResult> BootstrapTenantOwner(BootstrapTenantOwnerRequest request,
         AppDbContext db, IConfiguration configuration, HttpContext context, CancellationToken ct)
     {
+        if(configuration["Bootstrap:Enabled"] is { } bootstrapFlag && bool.TryParse(bootstrapFlag,out var enabled) && !enabled)
+            return Results.Unauthorized();
         var configuredKey = configuration["Bootstrap:EnrollmentKey"];
         var suppliedKey = context.Request.Headers["X-Bootstrap-Key"].ToString();
         if (string.IsNullOrWhiteSpace(configuredKey) || configuredKey.Length < 32 ||
