@@ -18,6 +18,8 @@ public static class Endpoints
         var api = app.MapGroup("/api/v1");
         api.MapGet("/health", () => Results.Ok(new { status = "ok", service = "aurqythguard-api", utc = DateTimeOffset.UtcNow })).AllowAnonymous();
         api.MapPost("/identity/login", Login).AllowAnonymous();
+        api.MapPost("/identity/refresh", Refresh).AllowAnonymous();
+        api.MapPost("/identity/logout", Logout).RequireAuthorization();
         api.MapGet("/identity/me", (ICurrentActor actor) => actor.IsAuthenticated
             ? Results.Ok(new { userId = actor.UserId, tenantId = actor.TenantId, employeeId = actor.EmployeeId })
             : Results.Unauthorized()).RequireAuthorization();
@@ -32,16 +34,69 @@ public static class Endpoints
         return app;
     }
 
-    private static async Task<IResult> Login(LoginRequest request, AppDbContext db, ITokenService tokens, CancellationToken ct)
+    private static async Task<IResult> Login(LoginRequest request, AppDbContext db, ITokenService tokens,
+        SessionService sessions, JwtOptions jwt, HttpContext context, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
             return Results.BadRequest(new ApiError("invalid_credentials", "Email and password are required.", null));
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(
             x => x.NormalizedEmail == request.Email.Trim().ToUpperInvariant() && x.IsActive, ct);
+        if (user is null || !PasswordHashing.Verify(request.Password, user.PasswordHash))
+            return Results.Unauthorized();
+
+        var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
+        var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions);
+        var refreshExpiry = DateTimeOffset.UtcNow.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90));
+        var issued = await sessions.CreateAsync(user.TenantId, user.Id, refreshExpiry,
+            context.Request.Headers["X-Device-Id"].FirstOrDefault(),
+            context.Request.Headers.UserAgent.ToString(),
+            context.Connection.RemoteIpAddress?.ToString(), ct);
+        user.RecordLogin();
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new LoginResponse(pair.AccessToken, pair.AccessTokenExpiresAt, issued.RawToken, refreshExpiry));
+    }
+
+    private static async Task<IResult> Refresh(RefreshRequest request, AppDbContext db, ITokenService tokens,
+        SessionService sessions, JwtOptions jwt, HttpContext context, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var rotated = await sessions.RotateAsync(request.RefreshToken, now,
+            now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90)),
+            context.Request.Headers["X-Device-Id"].FirstOrDefault(),
+            context.Request.Headers.UserAgent.ToString(),
+            context.Connection.RemoteIpAddress?.ToString(), ct);
+        if (!rotated.Success || string.IsNullOrWhiteSpace(rotated.ReplacedBy))
+            return Results.Unauthorized();
+
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(
+            x => x.Id == rotated.UserId && x.TenantId == rotated.TenantId && x.IsActive, ct);
         if (user is null) return Results.Unauthorized();
-        if (!PasswordHashing.Verify(request.Password, user.PasswordHash)) return Results.Unauthorized();
-        var token = tokens.Create(user.Id, user.TenantId, user.EmployeeId, [], []);
-        return Results.Ok(new LoginResponse(token.AccessToken, token.AccessTokenExpiresAt, token.RefreshToken, token.RefreshTokenExpiresAt));
+        var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
+        var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions);
+        return Results.Ok(new RefreshResponse(pair.AccessToken, pair.AccessTokenExpiresAt,
+            rotated.ReplacedBy, now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90))));
+    }
+
+    private static async Task<IResult> Logout(RefreshRequest request, SessionService sessions, ICurrentActor actor, CancellationToken ct)
+    {
+        if (!actor.IsAuthenticated) return Results.Unauthorized();
+        await sessions.RevokeAsync(request.RefreshToken, DateTimeOffset.UtcNow, ct);
+        return Results.NoContent();
+    }
+
+    private static async Task<(List<string> Roles, List<string> Permissions)> LoadAuthorizationAsync(
+        AppDbContext db, Guid tenantId, Guid userId, CancellationToken ct)
+    {
+        var roles = await (from userRole in db.UserRoles
+                           join role in db.Roles on userRole.RoleId equals role.Id
+                           where userRole.TenantId == tenantId && userRole.UserId == userId && role.TenantId == tenantId
+                           select role.Name).Distinct().ToListAsync(ct);
+        var permissions = await (from userRole in db.UserRoles
+                                 join rolePermission in db.RolePermissions on userRole.RoleId equals rolePermission.RoleId
+                                 join permission in db.Permissions on rolePermission.PermissionId equals permission.Id
+                                 where userRole.TenantId == tenantId && userRole.UserId == userId
+                                 select permission.Code).Distinct().ToListAsync(ct);
+        return (roles, permissions);
     }
 
     private static async Task<IResult> CreateTenant(CreateTenantRequest request, AppDbContext db, CancellationToken ct)
