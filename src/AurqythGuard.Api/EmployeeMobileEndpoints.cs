@@ -87,7 +87,7 @@ public static class EmployeeMobileEndpoints
             .Select(x=>new{x.Id,x.Category,x.Title,x.Description,x.PayloadJson,x.Status,x.CreatedAt,x.UpdatedAt,x.CompletedAt})
             .ToListAsync(ct);
         return Results.Ok(new{items=items.Select(x=>new{id=x.Id,category=x.Category,title=x.Title,description=x.Description,
-            payload=ParsePayload(x.PayloadJson),status=x.Status,createdAt=x.CreatedAt,updatedAt=x.UpdatedAt,completedAt=x.CompletedAt})});
+            payload=SafePayload(x.Category,x.PayloadJson),status=x.Status,createdAt=x.CreatedAt,updatedAt=x.UpdatedAt,completedAt=x.CompletedAt})});
     }
 
     private static async Task<IResult> Create(string category,CreateEmployeeWorkspaceRequest request,AppDbContext db,
@@ -407,7 +407,7 @@ public static class EmployeeMobileEndpoints
         var query=db.EmployeeWorkspaceItems.AsNoTracking().Where(x=>x.TenantId==tenantId&&x.Category==category.ToLowerInvariant());
         if(employeeId is not null)query=query.Where(x=>x.EmployeeId==employeeId.Value);
         var rows=await query.OrderByDescending(x=>x.CreatedAt).Take(500).ToListAsync(ct);
-        return Results.Ok(new{items=rows.Select(x=>new{id=x.Id,x.EmployeeId,x.BranchId,x.Category,x.Title,x.Description,payload=ParsePayload(x.PayloadJson),x.Status,x.CreatedAt})});
+        return Results.Ok(new{items=rows.Select(x=>new{id=x.Id,x.EmployeeId,x.BranchId,x.Category,x.Title,x.Description,payload=SafePayload(x.Category,x.PayloadJson),x.Status,x.CreatedAt})});
     }
 
     private static async Task<IResult> AdminCreate(AssignEmployeeWorkspaceRequest request,AppDbContext db,ICurrentActor actor,CancellationToken ct)
@@ -530,6 +530,24 @@ public static class EmployeeMobileEndpoints
         db.EmployeeWorkspaceItems.Add(item);await db.SaveChangesAsync(ct);
         return Results.Ok(new{locationForAttendance=request.LocationForAttendance,locationForVisits=request.LocationForVisits,
             pushNotifications=request.PushNotifications,productUpdates=request.ProductUpdates,updatedAt=item.CreatedAt});
+    }
+
+    private static object SafePayload(string category,string json)
+    {
+        try{
+            using var document=JsonDocument.Parse(json);
+            if(category=="customer-verifications"){
+                var root=document.RootElement;
+                return new{
+                    customerReference=root.TryGetProperty("customerReference",out var reference)?reference.GetString():null,
+                    email=root.TryGetProperty("email",out var email)?email.GetString():null,
+                    expiresAt=root.TryGetProperty("expiresAt",out var expiry)?expiry.GetDateTimeOffset():DateTimeOffset.MinValue,
+                    attempts=root.TryGetProperty("attempts",out var count)?count.GetInt32():0,
+                    verifiedAt=root.TryGetProperty("verifiedAt",out var verified)&&verified.ValueKind!=JsonValueKind.Null?verified.GetDateTimeOffset():(DateTimeOffset?)null
+                };
+            }
+            return document.RootElement.Clone();
+        }catch{return new{ };}
     }
 
     private static object ParsePayload(string json)
