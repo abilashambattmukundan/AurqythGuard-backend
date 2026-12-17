@@ -177,4 +177,10 @@ public sealed class WorkforceDomainTests
         Assert.Throws<ArgumentException>(() => new WorkModePolicy(Guid.NewGuid(), null, null,
             WorkMode.Remote, 5, new DateOnly(2026, 12, 1), null, "Remote policy", Guid.NewGuid()));
     }
+    [Fact]
+    public void WorkModePolicy_RejectsUndefinedMode()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new WorkModePolicy(Guid.NewGuid(), null, null,
+            (WorkMode)99, 0, new DateOnly(2026, 12, 1), null, "Invalid mode", Guid.NewGuid()));
+    }
 }
