@@ -42,7 +42,7 @@ public sealed class EmployeeWorkspaceItem : Entity
     {
         var allowed=(Status,next) switch {
             ("Submitted","InProgress")=>true,("Submitted","Acknowledged")=>true,
-            ("Assigned","Acknowledged")=>true,("Assigned","InProgress")=>true,("Assigned","Cancelled")=>true,
+            ("Assigned","Acknowledged")=>true,("Assigned","InProgress")=>true,("Assigned","Cancelled")=>true,("Acknowledged","InProgress")=>true,
             ("InProgress","Completed")=>true,("Acknowledged","Completed")=>true,
             ("Submitted","Cancelled")=>true,("InProgress","Cancelled")=>true,_=>false
         };
