@@ -1,22 +1,25 @@
 # Backend completion and release gates
 
 ## Implemented in the current development branch
-- Tenant, branch, employee and user domain models; one-time owner bootstrap; tenant-scoped login.
-- JWT access tokens, persisted hashed refresh sessions, rotation, replay revocation and logout.
-- Persisted tenant roles/permissions and policy-based authorization.
-- PBKDF2 password hashing, API rate limits and baseline security headers.
-- Attendance events and idempotent offline batch sync; QR issue/redeem; branch geofence checks; schedule timezone and overnight-shift rules; attendance correction review.
-- Employee task state transitions, leave submission/review, device registration/revocation, audit writer and notification outbox worker.
-- PostgreSQL initial schema script, Docker Compose PostgreSQL and GitHub Actions restore/build/test.
+- Tenant, branch, employee and user models; one-time owner bootstrap; tenant-scoped login; role/permission policies.
+- JWT access tokens, hashed rotating refresh sessions, replay revocation, logout and password-reset session revocation.
+- PBKDF2 password hashing, 15-minute account lockout after repeated failed logins, TOTP MFA and one-time recovery codes.
+- Employee invitations and acceptance, generic password-reset request/completion, rate limiting and baseline security headers.
+- Attendance events and idempotent offline batch sync; QR issue/redeem; branch geofence checks; timezone/overnight schedules; correction review.
+- Employee tasks, leave, visits, employee requests/expense approval, payroll draft/publication and audit-history APIs.
+- Employee document upload/list/download/soft-delete with strict content types, size limit and local storage provider abstraction.
+- Signed HTTPS notification webhook adapter, idempotent outbox delivery, PostgreSQL row claiming and stale-lease recovery.
+- PostgreSQL schema initialization, EF model query tests, API smoke tests, Docker image and Compose deployment configuration.
+- GitHub Actions restore, NuGet audit, PostgreSQL schema apply, Release build, tests and Docker build; GHCR publish workflow on main/tags.
 
 ## Remaining before production release
-1. Finish all CRUD and lifecycle APIs for branches, employees, visits, routes, requests, expenses, payroll, documents and reporting.
-2. Implement TOTP MFA, invitations, password recovery, lockout, step-up verification, device-trust enforcement and admin session management.
-3. Apply the audit writer to all privileged mutations and provide audit-history APIs.
-4. Implement real notification adapters for FCM/APNs/email/SMS with external secret configuration, delivery receipts and provider-specific retry handling.
-5. Make SQL migrations versioned and automated for existing databases; test EF model/schema parity and migration upgrades against PostgreSQL.
-6. Add PostgreSQL integration tests for session rotation/replay, QR single-use redemption, offline idempotency/concurrency, schedules/DST, geofence, permissions and tenant isolation.
-7. Complete PostgreSQL RLS, HTTPS/HSTS, CORS allowlist, deployment, observability, backup/restore, load tests and security review.
-8. Publish an API contract, then integrate the Flutter client in a separate phase.
+1. Enable PostgreSQL RLS with a non-owner application database role and dedicated worker role; add adversarial tenant isolation tests.
+2. Replace local document storage with private object storage for multi-node deployment; add malware scanning, retention and deletion workflows.
+3. Configure the signed webhook receiver and real FCM/APNs/email/SMS providers using secrets stored outside the repository.
+4. Extend audit coverage to every privileged mutation, authentication event and administrative access required by policy.
+5. Convert the initial SQL script to versioned automated migrations and test forward/rollback upgrades against existing data.
+6. Add PostgreSQL concurrency/race tests for MFA recovery consumption, invitation acceptance, password reset, QR single-use redemption, attendance sync and payroll/expense approvals.
+7. Provision production host/platform, TLS reverse proxy, encrypted Data Protection key storage, secrets, backups, monitoring, restore drills, load testing and penetration testing.
+8. Publish and version the OpenAPI contract; integrate the Flutter client only in a separate phase after backend review.
 
-No Flutter project is modified in this phase. The backend is not production-ready until these release gates pass.
+The repository is not declared production-ready until these gates are completed and a real deployment environment is validated.
