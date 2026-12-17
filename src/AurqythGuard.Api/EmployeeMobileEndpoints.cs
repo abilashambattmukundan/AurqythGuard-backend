@@ -43,6 +43,8 @@ public static class EmployeeMobileEndpoints
         group.MapGet("/crm/leads/me",MyLeads);
         group.MapPost("/crm/leads/{leadId:guid}/follow-ups/me",CreateMyLeadFollowUp);
         group.MapPost("/visits/me/{visitId:guid}/evidence",UploadVisitEvidence).DisableAntiforgery();
+        group.MapPost("/expenses/me/{expenseId:guid}/evidence",UploadExpenseEvidence).DisableAntiforgery();
+        group.MapGet("/expenses/me/{expenseId:guid}/evidence/{evidenceId:guid}",DownloadExpenseEvidence);
         group.MapGet("/visits/me/{visitId:guid}/evidence/{evidenceId:guid}",DownloadVisitEvidence);
         group.MapGet("/mobile/admin/{category}",AdminList).RequireAuthorization("permission:request.manage");
         group.MapPost("/mobile/admin",AdminCreate).RequireAuthorization("permission:request.manage");
@@ -207,6 +209,46 @@ public static class EmployeeMobileEndpoints
             db.EmployeeWorkspaceItems.Add(item);await db.SaveChangesAsync(ct);
             return Results.Created($"/api/v1/visits/me/{visitId}/evidence/{item.Id}",new{id=item.Id,visitId,fileName=document.Name,contentType=document.ContentType,sizeBytes=document.SizeBytes,createdAt=item.CreatedAt});
         }catch{await storage.DeleteAsync(key,ct);throw;}
+    }
+
+
+    private static async Task<IResult> UploadExpenseEvidence(Guid expenseId,IFormFile file,AppDbContext db,ICurrentActor actor,
+        AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId)||actor.UserId is not Guid userId)return Results.Forbid();
+        if(file is null||file.Length<=0||file.Length>15*1024*1024)return Results.BadRequest(new{code="invalid_file",message="Receipt must be between 1 byte and 15 MB."});
+        var claim=await db.ExpenseClaims.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==expenseId&&x.TenantId==tenantId&&x.EmployeeId==employeeId,ct);
+        if(claim is null)return Results.NotFound();
+        var signatures=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase){
+            ["application/pdf"]=new byte[]{0x25,0x50,0x44,0x46},["image/png"]=new byte[]{0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a},["image/jpeg"]=new byte[]{0xff,0xd8,0xff}
+        };
+        if(!signatures.TryGetValue(file.ContentType,out var signature))return Results.BadRequest(new{code="unsupported_file",message="Only PDF, PNG and JPEG receipts are accepted."});
+        await using var buffer=new MemoryStream();await file.CopyToAsync(buffer,ct);var bytes=buffer.ToArray();
+        if(bytes.Length<signature.Length||!bytes.AsSpan(0,signature.Length).SequenceEqual(signature))return Results.BadRequest(new{code="invalid_signature",message="Receipt content does not match its declared type."});
+        buffer.Position=0;var key=await storage.SaveAsync(buffer,bytes.Length,ct);
+        try{
+            var document=new EmployeeDocument(tenantId,employeeId,Path.GetFileName(file.FileName),file.ContentType,key,bytes.Length,userId);
+            db.EmployeeDocuments.Add(document);
+            var payload=JsonSerializer.Serialize(new{documentId=document.Id,expenseId,fileName=document.Name,contentType=document.ContentType,sizeBytes=document.SizeBytes});
+            var item=new EmployeeWorkspaceItem(tenantId,employeeId,null,"reimbursement-notes",document.Name,"Receipt for expense claim "+expenseId,payload);
+            db.EmployeeWorkspaceItems.Add(item);await db.SaveChangesAsync(ct);
+            return Results.Created($"/api/v1/expenses/me/{expenseId}/evidence/{item.Id}",new{id=item.Id,expenseId,fileName=document.Name,sizeBytes=document.SizeBytes});
+        }catch{await storage.DeleteAsync(key,ct);throw;}
+    }
+
+    private static async Task<IResult> DownloadExpenseEvidence(Guid expenseId,Guid evidenceId,AppDbContext db,ICurrentActor actor,
+        AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        if(!await db.ExpenseClaims.AnyAsync(x=>x.Id==expenseId&&x.TenantId==tenantId&&x.EmployeeId==employeeId,ct))return Results.NotFound();
+        var item=await db.EmployeeWorkspaceItems.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==evidenceId&&x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.Category=="reimbursement-notes",ct);
+        if(item is null)return Results.NotFound();
+        using var payload=JsonDocument.Parse(item.PayloadJson);
+        if(!payload.RootElement.TryGetProperty("expenseId",out var linked)||linked.GetGuid()!=expenseId||!payload.RootElement.TryGetProperty("documentId",out var docId))return Results.NotFound();
+        var document=await db.EmployeeDocuments.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==docId.GetGuid()&&x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.DeletedAt==null,ct);
+        if(document is null)return Results.NotFound();
+        var stream=await storage.OpenReadAsync(document.StorageKey,ct);
+        return stream is null?Results.NotFound():Results.File(stream,document.ContentType,document.Name);
     }
 
     private static async Task<IResult> DownloadVisitEvidence(Guid visitId,Guid evidenceId,AppDbContext db,
