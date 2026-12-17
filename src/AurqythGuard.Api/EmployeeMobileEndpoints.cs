@@ -88,8 +88,8 @@ public static class EmployeeMobileEndpoints
         var payload=request.Payload is null? "{}":request.Payload.Value.GetRawText();
         if(payload.Length>16000)return Results.BadRequest(new{code="payload_too_large",message="Payload exceeds 16 KB."});
         try{using var _=JsonDocument.Parse(payload);}catch(JsonException){return Results.BadRequest(new{code="invalid_payload",message="Payload must be valid JSON."});}
-        if(category.Equals("notifications",StringComparison.OrdinalIgnoreCase))
-            return Results.BadRequest(new{code="read_only",message="Notifications are created by trusted server workflows."});
+        if(new[]{"notifications","customer-verifications","visit-evidence","privacy-preferences"}.Contains(category,StringComparer.OrdinalIgnoreCase))
+            return Results.BadRequest(new{code="dedicated_workflow_required",message="This category must use its dedicated secure API workflow."});
         var item=new EmployeeWorkspaceItem(tenantId,employeeId,employee.BranchId,category,request.Title,request.Description??"",payload);
         db.EmployeeWorkspaceItems.Add(item);await db.SaveChangesAsync(ct);
         return Results.Created($"/api/v1/mobile/{category}/{item.Id}",new{id=item.Id,category=item.Category,title=item.Title,status=item.Status,createdAt=item.CreatedAt});
@@ -120,7 +120,9 @@ public static class EmployeeMobileEndpoints
         if(document is null)return Results.NotFound();
         var stream=await storage.OpenReadAsync(document.StorageKey,ct);
         if(stream is null)return Results.NotFound();
-        await using var ownedStream=stream;\n        var hash=await SHA256.HashDataAsync(ownedStream,ct);\n        var digest=Convert.ToHexString(hash);
+        await using var ownedStream=stream;
+        var hash=await SHA256.HashDataAsync(ownedStream,ct);
+        var digest=Convert.ToHexString(hash);
         var payload=JsonSerializer.Serialize(new{documentId=document.Id,documentName=document.Name,sha256=digest,
             acknowledgedAt=DateTimeOffset.UtcNow,employeeId,consentText=request.ConsentText.Trim()});
         var item=new EmployeeWorkspaceItem(tenantId,employeeId,null,"document-signatures","Document acknowledgement: "+document.Name,
