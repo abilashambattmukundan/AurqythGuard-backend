@@ -30,7 +30,7 @@ public static class EmployeeMobileEndpoints
         group.MapGet("/reimbursements/me",MyReimbursements);
         group.MapGet("/payroll/me/{payrollId:guid}/pdf",DownloadPayslip);
         group.MapGet("/crm/leads/me",MyLeads);
-        group.MapPost("/crm/leads/{leadId:guid}/follow-ups/me",CreateMyLeadFollowUp);
+        group.MapPost("/crm/leads/{leadId:guid}/follow-ups/me",CreateMyLeadFollowUp);\n        group.MapPost("/visits/me/{visitId:guid}/evidence",UploadVisitEvidence).DisableAntiforgery();\n        group.MapGet("/visits/me/{visitId:guid}/evidence/{evidenceId:guid}",DownloadVisitEvidence);
         group.MapGet("/requests/me",MyRequests);
         group.MapPost("/requests/me",CreateRequest);
         group.MapGet("/privacy/me",GetPrivacy);
@@ -86,6 +86,48 @@ public static class EmployeeMobileEndpoints
         try{item.Transition(request.Status);await db.SaveChangesAsync(ct);}
         catch(InvalidOperationException){return Results.Conflict(new{code="invalid_transition",message="The requested status transition is not allowed."});}
         return Results.Ok(new{id=item.Id,status=item.Status,updatedAt=item.UpdatedAt});
+    }
+
+
+    private static async Task<IResult> UploadVisitEvidence(Guid visitId,IFormFile file,string? caption,AppDbContext db,
+        ICurrentActor actor,AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        if(file is null||file.Length<=0||file.Length>15*1024*1024)return Results.BadRequest(new{code="invalid_file",message="Evidence must be between 1 byte and 15 MB."});
+        var visit=await db.Visits.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==visitId&&x.TenantId==tenantId&&x.EmployeeId==employeeId,ct);
+        if(visit is null)return Results.NotFound();
+        var signatures=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase){
+            ["application/pdf"]=new byte[]{0x25,0x50,0x44,0x46},
+            ["image/png"]=new byte[]{0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a},
+            ["image/jpeg"]=new byte[]{0xff,0xd8,0xff}
+        };
+        if(!signatures.TryGetValue(file.ContentType,out var signature))return Results.BadRequest(new{code="unsupported_file",message="Only PDF, PNG and JPEG evidence is accepted."});
+        await using var buffer=new MemoryStream();await file.CopyToAsync(buffer,ct);var bytes=buffer.ToArray();
+        if(bytes.Length<signature.Length||!bytes.AsSpan(0,signature.Length).SequenceEqual(signature))return Results.BadRequest(new{code="invalid_signature",message="File content does not match its declared type."});
+        buffer.Position=0;var key=await storage.SaveAsync(buffer,bytes.Length,ct);
+        try{
+            var document=new EmployeeDocument(tenantId,employeeId,Path.GetFileName(file.FileName),file.ContentType,key,bytes.Length,actor.UserId??Guid.Empty);
+            db.EmployeeDocuments.Add(document);
+            var payload=JsonSerializer.Serialize(new{documentId=document.Id,visitId,fileName=document.Name,contentType=document.ContentType,sizeBytes=document.SizeBytes});
+            var item=new EmployeeWorkspaceItem(tenantId,employeeId,null,"visit-evidence",string.IsNullOrWhiteSpace(caption)?document.Name:caption!, "Evidence uploaded for visit "+visitId,payload);
+            db.EmployeeWorkspaceItems.Add(item);await db.SaveChangesAsync(ct);
+            return Results.Created($"/api/v1/visits/me/{visitId}/evidence/{item.Id}",new{id=item.Id,visitId,fileName=document.Name,contentType=document.ContentType,sizeBytes=document.SizeBytes,createdAt=item.CreatedAt});
+        }catch{await storage.DeleteAsync(key,ct);throw;}
+    }
+
+    private static async Task<IResult> DownloadVisitEvidence(Guid visitId,Guid evidenceId,AppDbContext db,
+        ICurrentActor actor,AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        var item=await db.EmployeeWorkspaceItems.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==evidenceId&&x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.Category=="visit-evidence",ct);
+        if(item is null)return Results.NotFound();
+        using var payload=JsonDocument.Parse(item.PayloadJson);
+        if(!payload.RootElement.TryGetProperty("visitId",out var linkedVisit)||linkedVisit.GetGuid()!=visitId||
+           !payload.RootElement.TryGetProperty("documentId",out var docId))return Results.NotFound();
+        var document=await db.EmployeeDocuments.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==docId.GetGuid()&&x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.DeletedAt==null,ct);
+        if(document is null)return Results.NotFound();
+        var stream=await storage.OpenReadAsync(document.StorageKey,ct);
+        return stream is null?Results.NotFound():Results.File(stream,document.ContentType,document.Name);
     }
 
     private static async Task<IResult> MySchedules(AppDbContext db,ICurrentActor actor,CancellationToken ct)
