@@ -7,7 +7,7 @@ using System.Net.Http;
 
 namespace AurqythGuard.Infrastructure.Notifications;
 
-public sealed class WebhookNotificationSender(IHttpClientFactory clients,IConfiguration configuration,ILogger<WebhookNotificationSender> logger) : INotificationSender
+public sealed class WebhookNotificationSender(HttpClient client,IConfiguration configuration,ILogger<WebhookNotificationSender> logger) : INotificationSender
 {
     public async Task SendAsync(Guid idempotencyKey,string channel,string template,string payload,CancellationToken cancellationToken)
     {
@@ -27,7 +27,7 @@ public sealed class WebhookNotificationSender(IHttpClientFactory clients,IConfig
             Content=new StringContent(body,Encoding.UTF8,"application/json")
         };
         request.Headers.Add("X-Aurqyth-Signature",signature);\n        request.Headers.Add("Idempotency-Key",idempotencyKey.ToString("N"));
-        using var response=await clients.CreateClient(nameof(WebhookNotificationSender)).SendAsync(request,cancellationToken);
+        using var response=await client.SendAsync(request,cancellationToken);
         response.EnsureSuccessStatusCode();
     }
 }
