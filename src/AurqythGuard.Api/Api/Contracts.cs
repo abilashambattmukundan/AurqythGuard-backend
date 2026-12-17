@@ -5,8 +5,6 @@ public sealed record RefreshRequest(string RefreshToken);
 public sealed record BootstrapTenantOwnerRequest(string TenantName, string TenantCode, string BranchName, string BranchCode, string TimeZoneId, string EmployeeCode, string FirstName, string LastName, string Email, string Phone, string Password);
 public sealed record RefreshResponse(string AccessToken, DateTimeOffset AccessTokenExpiresAt, string RefreshToken, DateTimeOffset RefreshTokenExpiresAt);
 public sealed record CreateTenantRequest(string Name, string Code);
-public sealed record CreateBranchRequest(string Name, string Code, string TimeZoneId);
-public sealed record CreateEmployeeRequest(string EmployeeCode, string FirstName, string LastName, string Email, string Phone);
 public sealed record AttendanceEventRequest(string EventType, DateTimeOffset OccurredAt, string Source, string IdempotencyKey, double? Latitude, double? Longitude, double? AccuracyMeters, string? EvidenceReference);
 public sealed record AttendanceResponse(Guid Id, string EventType, DateTimeOffset OccurredAt, string Status, bool Duplicate);
 public sealed record CreateQrChallengeRequest(Guid BranchId, int LifetimeSeconds = 60);
@@ -16,6 +14,9 @@ public sealed record CreateLeaveRequest(DateOnly StartDate, DateOnly EndDate, st
 public sealed record ReviewWorkflowRequest(bool Approve, string? Note);
 public sealed record CreateTaskRequest(Guid BranchId, Guid EmployeeId, string Title, string Description, DateTimeOffset? DueAt);
 public sealed record UpdateTaskStatusRequest(string Status);
+public sealed record CreateScheduleRequest(Guid BranchId, Guid EmployeeId, int DayOfWeek, TimeOnly StartTime, TimeOnly EndTime, string TimeZoneId, bool CrossesMidnight);
+public sealed record CreateBranchRequest(string Name, string Code, string TimeZoneId);
+public sealed record CreateEmployeeRequest(Guid BranchId, string EmployeeCode, string FirstName, string LastName, string Email, string Phone);
 public sealed record CreateGeofenceRequest(Guid BranchId, double Latitude, double Longitude, double RadiusMeters, double MaxAccuracyMeters);
 public sealed record CreateAttendanceCorrectionRequest(Guid AttendanceRecordId, DateTimeOffset ProposedTime, string Reason);
 public sealed record RegisterDeviceRequest(string DeviceId, string Platform, string PublicKeyHash);
