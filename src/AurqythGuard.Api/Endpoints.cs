@@ -7,6 +7,7 @@ using AurqythGuard.Domain.Employees;
 using AurqythGuard.Domain.Organization;
 using AurqythGuard.Domain.Operations;
 using AurqythGuard.Domain.Identity;
+using AurqythGuard.Domain.Scheduling;
 using AurqythGuard.Infrastructure.Persistence;
 using AurqythGuard.Infrastructure.Security;
 using AurqythGuard.Api.Security;
