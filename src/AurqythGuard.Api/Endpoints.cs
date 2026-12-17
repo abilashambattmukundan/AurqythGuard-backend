@@ -1199,15 +1199,18 @@ public static class Endpoints
         var tenantId = actor.TenantId.Value;
         var canReadTeam = http.User.HasClaim("permission", "employee.read");
         var employeeScope = canReadTeam ? (Guid?)null : actor.EmployeeId;
+        if (!canReadTeam && employeeScope is null) return Results.Forbid();
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var startToday = new DateTimeOffset(today.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
         var startWeek = startToday.AddDays(-6);
         var employeesQuery = db.Employees.AsNoTracking().Where(x => x.TenantId == tenantId && x.Status == EmploymentStatus.Active);
         if (employeeScope is not null) employeesQuery = employeesQuery.Where(x => x.Id == employeeScope.Value);
         var totalEmployees = await employeesQuery.CountAsync(ct);
-        var attendanceQuery = db.AttendanceRecords.AsNoTracking().Where(x => x.TenantId == tenantId && x.OccurredAt >= startToday && x.EventType == AttendanceEventType.CheckIn);
+        var attendanceQuery = db.AttendanceRecords.AsNoTracking().Where(x => x.TenantId == tenantId && x.OccurredAt >= startToday);
         if (employeeScope is not null) attendanceQuery = attendanceQuery.Where(x => x.EmployeeId == employeeScope.Value);
-        var onDuty = await attendanceQuery.Select(x => x.EmployeeId).Distinct().CountAsync(ct);
+        var todayEvents = await attendanceQuery.Select(x => new { x.EmployeeId, x.EventType, x.OccurredAt }).ToListAsync(ct);
+        var onDuty = todayEvents.GroupBy(x => x.EmployeeId)
+            .Count(group => group.OrderByDescending(x => x.OccurredAt).First().EventType == AttendanceEventType.CheckIn);
         var visitsQuery = db.Visits.AsNoTracking().Where(x => x.TenantId == tenantId && x.PlannedAt >= startWeek);
         if (employeeScope is not null) visitsQuery = visitsQuery.Where(x => x.EmployeeId == employeeScope.Value);
         var visits = await visitsQuery.Select(x => new { x.PlannedAt, State = x.State.ToString() }).ToListAsync(ct);
