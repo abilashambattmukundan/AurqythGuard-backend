@@ -151,7 +151,8 @@ public static class Endpoints
     private static async Task<IResult> Logout(RefreshRequest request, SessionService sessions, ICurrentActor actor, CancellationToken ct)
     {
         if (!actor.IsAuthenticated) return Results.Unauthorized();
-        await sessions.RevokeAsync(request.RefreshToken, DateTimeOffset.UtcNow, ct);
+        if (actor.TenantId is null || actor.UserId is null) return Results.Unauthorized();
+        await sessions.RevokeAsync(request.RefreshToken, actor.TenantId.Value, actor.UserId.Value, DateTimeOffset.UtcNow, ct);
         return Results.NoContent();
     }
 
