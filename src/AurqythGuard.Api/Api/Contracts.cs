@@ -1,5 +1,5 @@
 namespace AurqythGuard.Api.Api;
-public sealed record LoginRequest(string TenantCode, string Email, string Password);
+public sealed record LoginRequest(string TenantCode, string Email, string Password, string? MfaCode = null);
 public sealed record LoginResponse(string AccessToken, DateTimeOffset AccessTokenExpiresAt, string RefreshToken, DateTimeOffset RefreshTokenExpiresAt);
 public sealed record RefreshRequest(string RefreshToken);
 public sealed record BootstrapTenantOwnerRequest(string TenantName, string TenantCode, string BranchName, string BranchCode, string TimeZoneId, string EmployeeCode, string FirstName, string LastName, string Email, string Phone, string Password);
@@ -36,3 +36,5 @@ public sealed record ResetPasswordRequest(string Token, string NewPassword);
 public sealed record MfaVerifyRequest(string Code);
 public sealed record CreatePayrollRequest(Guid EmployeeId, int Year, int Month, decimal GrossAmount, decimal DeductionAmount, string Currency, string Reference);
 public sealed record CreateDocumentMetadataRequest(Guid EmployeeId, string Name, string ContentType, string StorageKey, long SizeBytes);
+
+public sealed record MfaEnrollmentResponse(string Secret,string ProvisioningUri);
