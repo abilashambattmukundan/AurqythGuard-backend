@@ -1,0 +1,122 @@
+using AurqythGuard.Domain.Attendance;
+using AurqythGuard.Domain.Identity;
+using AurqythGuard.Domain.Notifications;
+using AurqythGuard.Domain.Operations;
+using AurqythGuard.Infrastructure.Security;
+
+namespace AurqythGuard.UnitTests;
+
+public sealed class WorkforceDomainTests
+{
+
+    [Fact]
+    public void Totp_VerifiesRfc6238Sha1TestVector()
+    {
+        var secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        var timestamp = DateTimeOffset.FromUnixTimeSeconds(59);
+        Assert.True(Totp.Verify(secret, "287082", timestamp, 0));
+        Assert.False(Totp.Verify(secret, "287083", timestamp, 0));
+    }
+
+    [Fact]
+    public void Payroll_RejectsDeductionsGreaterThanGross()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new PayrollRecord(
+            Guid.NewGuid(), Guid.NewGuid(), 2026, 12, 100m, 101m, "INR", "PAY-001"));
+    }
+
+    [Fact]
+    public void Payroll_PublishesOnlyOnce()
+    {
+        var payroll = new PayrollRecord(Guid.NewGuid(), Guid.NewGuid(), 2026, 12, 1000m, 100m, "INR", "PAY-002");
+        payroll.Publish();
+        Assert.Equal("Published", payroll.State);
+        Assert.Throws<InvalidOperationException>(() => payroll.Publish());
+    }
+
+
+    [Fact]
+    public void PasswordResetToken_IsSingleUseAndExpires()
+    {
+        var now=DateTimeOffset.UtcNow;
+        var token=new PasswordResetToken(Guid.NewGuid(),Guid.NewGuid(),"hash",now.AddMinutes(30));
+        Assert.True(token.Consume(now));
+        Assert.False(token.Consume(now));
+        Assert.False(token.IsUsable(now));
+    }
+
+    [Fact]
+    public void Invitation_IsSingleUse()
+    {
+        var invitation=new EmployeeInvitation(Guid.NewGuid(),Guid.NewGuid(),"invite@example.test","hash",DateTimeOffset.UtcNow.AddHours(1),Guid.NewGuid());
+        Assert.True(invitation.Accept(DateTimeOffset.UtcNow));
+        Assert.False(invitation.Accept(DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
+    public void MfaRecoveryCode_CannotBeConsumedTwice()
+    {
+        var code=new MfaRecoveryCode(Guid.NewGuid(),Guid.NewGuid(),"hash");
+        Assert.True(code.Consume(DateTimeOffset.UtcNow));
+        Assert.False(code.Consume(DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
+    public void Geofence_AcceptsLocationWithinRadius()
+    {
+        var fence = new Geofence(Guid.NewGuid(), Guid.NewGuid(), 11.0, 76.0, 300, 50);
+        Assert.True(fence.Contains(11.0005, 76.0005, 8));
+    }
+
+    [Fact]
+    public void Geofence_RejectsPoorAccuracy()
+    {
+        var fence = new Geofence(Guid.NewGuid(), Guid.NewGuid(), 11.0, 76.0, 300, 25);
+        Assert.False(fence.Contains(11.0, 76.0, 80));
+    }
+
+    [Fact]
+    public void Correction_CannotBeReviewedTwice()
+    {
+        var request = new AttendanceCorrectionRequest(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            DateTimeOffset.UtcNow, "Forgot to clock out");
+        request.Review(Guid.NewGuid(), true, "Approved");
+        Assert.Throws<InvalidOperationException>(() => request.Review(Guid.NewGuid(), false, "No"));
+    }
+
+    [Fact]
+    public void Task_EnforcesOrderedTransitions()
+    {
+        var task = new TaskAssignment(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Inspect site", "", null);
+        Assert.Throws<InvalidOperationException>(() => task.Transition(WorkItemStatus.Completed));
+        task.Transition(WorkItemStatus.Accepted);
+        task.Transition(WorkItemStatus.InProgress);
+        task.Transition(WorkItemStatus.Completed);
+        Assert.Equal(WorkItemStatus.Completed, task.Status);
+    }
+
+    [Fact]
+    public void Leave_RejectsInvalidDateRange()
+    {
+        Assert.Throws<ArgumentException>(() => new LeaveRequest(Guid.NewGuid(), Guid.NewGuid(),
+            new DateOnly(2026, 12, 20), new DateOnly(2026, 12, 19), "Annual", "Family"));
+    }
+
+    [Fact]
+    public void Device_CannotBeUsedAfterRevocation()
+    {
+        var device = new DeviceRegistration(Guid.NewGuid(), Guid.NewGuid(), "device-1", DevicePlatform.Android, "keyhash");
+        device.Revoke();
+        Assert.Throws<InvalidOperationException>(() => device.RecordActivity());
+    }
+
+    [Fact]
+    public void NotificationOutbox_UsesRetryAfterFailure()
+    {
+        var item = new NotificationOutbox(Guid.NewGuid(), null, "push", "attendance-alert", "{}");
+        item.MarkProcessing();
+        item.MarkFailed("provider timeout");
+        Assert.Equal(OutboxState.Failed, item.State);
+        Assert.True(item.NextAttemptAt > DateTimeOffset.UtcNow);
+    }
+}

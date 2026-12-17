@@ -1,0 +1,40 @@
+using AurqythGuard.Application.Abstractions;
+using AurqythGuard.Infrastructure.Persistence;
+using AurqythGuard.Infrastructure.Security;
+using AurqythGuard.Infrastructure.Notifications;
+using AurqythGuard.Infrastructure.Storage;
+using Microsoft.Extensions.Hosting;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace AurqythGuard.Infrastructure;
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
+    {
+        var connection = configuration.GetConnectionString("Default");
+        if (!string.IsNullOrWhiteSpace(connection))
+            services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connection));
+
+        var section = configuration.GetSection(JwtOptions.SectionName);
+        var jwt = new JwtOptions
+        {
+            Issuer = section["Issuer"] ?? "",
+            Audience = section["Audience"] ?? "",
+            SigningKey = section["SigningKey"] ?? "",
+            AccessTokenMinutes = int.TryParse(section["AccessTokenMinutes"], out var minutes) ? Math.Clamp(minutes, 1, 60) : 15,
+            RefreshTokenDays = int.TryParse(section["RefreshTokenDays"], out var days) ? Math.Clamp(days, 1, 90) : 30
+        };
+        services.AddSingleton(jwt);
+        services.AddScoped<ITokenService, TokenService>();
+        services.AddScoped<SessionService>();
+        services.AddScoped<AuditWriter>();
+        services.AddSingleton<IEmployeeDocumentStorage, LocalEmployeeDocumentStorage>();
+        services.AddSingleton<HttpClient>();
+        services.AddSingleton<INotificationSender, WebhookNotificationSender>();
+        services.AddHostedService<NotificationOutboxWorker>();
+        return services;
+    }
+}

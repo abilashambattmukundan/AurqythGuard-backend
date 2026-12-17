@@ -1,0 +1,41 @@
+namespace AurqythGuard.Api.Api;
+public sealed record LoginRequest(string TenantCode, string Email, string Password, string? MfaCode = null);
+public sealed record LoginResponse(string AccessToken, DateTimeOffset AccessTokenExpiresAt, string RefreshToken, DateTimeOffset RefreshTokenExpiresAt);
+public sealed record RefreshRequest(string RefreshToken);
+public sealed record BootstrapTenantOwnerRequest(string TenantName, string TenantCode, string BranchName, string BranchCode, string TimeZoneId, string EmployeeCode, string FirstName, string LastName, string Email, string Phone, string Password);
+public sealed record RefreshResponse(string AccessToken, DateTimeOffset AccessTokenExpiresAt, string RefreshToken, DateTimeOffset RefreshTokenExpiresAt);
+public sealed record CreateTenantRequest(string Name, string Code);
+public sealed record AttendanceEventRequest(string EventType, DateTimeOffset OccurredAt, string Source, string IdempotencyKey, double? Latitude, double? Longitude, double? AccuracyMeters, string? EvidenceReference);
+public sealed record AttendanceResponse(Guid Id, string EventType, DateTimeOffset OccurredAt, string Status, bool Duplicate);
+public sealed record CreateQrChallengeRequest(Guid BranchId, int LifetimeSeconds = 60);
+public sealed record RedeemQrRequest(Guid BranchId, string Token, string IdempotencyKey, DateTimeOffset OccurredAt);
+public sealed record QrChallengeResponse(string Token, DateTimeOffset ExpiresAt);
+public sealed record CreateLeaveRequest(DateOnly StartDate, DateOnly EndDate, string LeaveType, string Reason);
+public sealed record ReviewWorkflowRequest(bool Approve, string? Note);
+public sealed record CreateTaskRequest(Guid BranchId, Guid EmployeeId, string Title, string Description, DateTimeOffset? DueAt);
+public sealed record UpdateTaskStatusRequest(string Status);
+public sealed record CreateScheduleRequest(Guid BranchId, Guid EmployeeId, int DayOfWeek, TimeOnly StartTime, TimeOnly EndTime, string TimeZoneId, bool CrossesMidnight);
+public sealed record CreateBranchRequest(string Name, string Code, string TimeZoneId);
+public sealed record CreateEmployeeRequest(Guid BranchId, string EmployeeCode, string FirstName, string LastName, string Email, string Phone);
+public sealed record CreateGeofenceRequest(Guid BranchId, double Latitude, double Longitude, double RadiusMeters, double MaxAccuracyMeters);
+public sealed record CreateAttendanceCorrectionRequest(Guid AttendanceRecordId, DateTimeOffset ProposedTime, string Reason);
+public sealed record RegisterDeviceRequest(string DeviceId, string Platform, string PublicKeyHash);
+public sealed record ApiError(string Code, string Message, string? TraceId);
+
+public sealed record AttendanceSyncRequest(IReadOnlyList<AttendanceEventRequest> Events);
+public sealed record AttendanceSyncItemResult(string IdempotencyKey, string Outcome, Guid? AttendanceId, string? ErrorCode, string? Message);
+public sealed record AttendanceSyncResponse(int Accepted, int Duplicate, int Rejected, IReadOnlyList<AttendanceSyncItemResult> Results);
+
+public sealed record CreateVisitRequest(Guid EmployeeId, string Title, DateTimeOffset PlannedAt);
+public sealed record VisitTransitionRequest(string Action);
+public sealed record CreateExpenseRequest(decimal Amount, string Currency, string Description);
+public sealed record CreateEmployeeRequestInvite(Guid EmployeeId, string Email);
+public sealed record AcceptInvitationRequest(string Token, string Password, string DisplayName);
+public sealed record RequestPasswordResetRequest(string TenantCode, string Email);
+public sealed record ResetPasswordRequest(string Token, string NewPassword);
+public sealed record MfaVerifyRequest(string Code);
+public sealed record CreatePayrollRequest(Guid EmployeeId, int Year, int Month, decimal GrossAmount, decimal DeductionAmount, string Currency, string Reference);
+public sealed record CreateDocumentMetadataRequest(Guid EmployeeId, string Name, string ContentType, string StorageKey, long SizeBytes);
+
+public sealed record MfaEnrollmentResponse(string Secret,string ProvisioningUri);
+public sealed record MfaDisableRequest(string Code);

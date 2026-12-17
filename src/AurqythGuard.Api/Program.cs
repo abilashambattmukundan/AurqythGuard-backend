@@ -1,0 +1,162 @@
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
+using System.Net;
+using System.Security.Claims;
+using System.Text;
+using System.Threading.RateLimiting;
+using AurqythGuard.Api;
+using AurqythGuard.Api.Api;
+using AurqythGuard.Application.Abstractions;
+using AurqythGuard.Infrastructure;
+using AurqythGuard.Infrastructure.Persistence;
+using AurqythGuard.Infrastructure.Security;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+
+var builder = WebApplication.CreateBuilder(args);
+if(builder.Environment.IsProduction())
+{
+    var connectionString=builder.Configuration.GetConnectionString("Default") ?? "";
+    if(string.IsNullOrWhiteSpace(connectionString)||connectionString.Contains("replace",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("A real ConnectionStrings:Default value is required in production.");
+    var configuredSigningKey=builder.Configuration["Jwt:SigningKey"] ?? "";
+    if(Encoding.UTF8.GetByteCount(configuredSigningKey)<32||configuredSigningKey.Contains("replace",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("A non-placeholder production JWT signing key of at least 32 bytes is required.");
+    if(string.IsNullOrWhiteSpace(builder.Configuration["Jwt:Issuer"])||string.IsNullOrWhiteSpace(builder.Configuration["Jwt:Audience"])) throw new InvalidOperationException("JWT issuer and audience are required in production.");
+    var bootstrapEnabled=builder.Configuration.GetValue<bool>("Bootstrap:Enabled");
+    var bootstrapKey=builder.Configuration["Bootstrap:EnrollmentKey"] ?? "";
+    if(bootstrapEnabled&&(bootstrapKey.Length<32||bootstrapKey.Contains("replace",StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException("A non-placeholder production bootstrap enrollment key of at least 32 characters is required while bootstrap is enabled.");
+    if(string.IsNullOrWhiteSpace(builder.Configuration["DataProtection:KeysPath"])) throw new InvalidOperationException("A persistent DataProtection:KeysPath is required in production.");
+    var allowedOrigins=builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
+    if(allowedOrigins.Length==0||allowedOrigins.Any(x=>x.Contains("example",StringComparison.OrdinalIgnoreCase)||!Uri.TryCreate(x,UriKind.Absolute,out var origin)||origin.Scheme!=Uri.UriSchemeHttps))
+        throw new InvalidOperationException("Production CORS must contain at least one HTTPS origin.");
+    var trustedProxies=builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? Array.Empty<string>();
+    if(trustedProxies.Length==0||trustedProxies.Any(x=>!IPAddress.TryParse(x,out _)))
+        throw new InvalidOperationException("Configure the exact reverse-proxy IPs in ForwardedHeaders:KnownProxies.");
+    var webhookUrl=builder.Configuration["Notifications:WebhookUrl"];
+    var webhookSecret=builder.Configuration["Notifications:WebhookSecret"];
+    if(!Uri.TryCreate(webhookUrl,UriKind.Absolute,out var webhookUri)||webhookUri.Scheme!=Uri.UriSchemeHttps||((webhookSecret??"").Length<32||(webhookSecret??"").Contains("replace",StringComparison.OrdinalIgnoreCase)))
+        throw new InvalidOperationException("A production HTTPS notification webhook and 32+ character shared secret are required.");
+}
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor |
+                               Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto;
+    options.KnownProxies.Clear();
+    foreach(var proxy in builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? Array.Empty<string>())
+        if(IPAddress.TryParse(proxy,out var address)) options.KnownProxies.Add(address);
+});
+builder.Services.AddHttpContextAccessor();
+var keyPath=builder.Configuration["DataProtection:KeysPath"];
+var dataProtection=builder.Services.AddDataProtection().SetApplicationName("AurqythGuard");
+if(!string.IsNullOrWhiteSpace(keyPath))
+{
+    Directory.CreateDirectory(keyPath);
+    dataProtection.PersistKeysToFileSystem(new DirectoryInfo(keyPath));
+}
+builder.Services.AddScoped<ICurrentActor, CurrentActor>();
+var jwt = new JwtOptions
+{
+    Issuer = builder.Configuration["Jwt:Issuer"] ?? "",
+    Audience = builder.Configuration["Jwt:Audience"] ?? "",
+    SigningKey = builder.Configuration["Jwt:SigningKey"] ?? "",
+    AccessTokenMinutes = int.TryParse(builder.Configuration["Jwt:AccessTokenMinutes"], out var minutes) ? Math.Clamp(minutes, 1, 60) : 15,
+    RefreshTokenDays = int.TryParse(builder.Configuration["Jwt:RefreshTokenDays"], out var days) ? Math.Clamp(days, 1, 90) : 30
+};
+builder.Services.AddSingleton(jwt);
+builder.Services.AddInfrastructure(builder.Configuration);
+if (Encoding.UTF8.GetByteCount(jwt.SigningKey) >= 32)
+{
+    builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true, ValidIssuer = jwt.Issuer,
+            ValidateAudience = true, ValidAudience = jwt.Audience,
+            ValidateIssuerSigningKey = true, IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.SigningKey)),
+            ValidateLifetime = true, ClockSkew = TimeSpan.FromSeconds(30),
+            NameClaimType = ClaimTypes.NameIdentifier, RoleClaimType = ClaimTypes.Role
+        });
+}
+else
+{
+    // The service will start for health diagnostics but cannot validate bearer tokens until configured.
+    builder.Services.AddAuthentication();
+}
+builder.Services.AddCors(options =>
+{
+    var origins=builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
+    options.AddPolicy("ApiCors", policy =>
+    {
+        if(origins.Length>0) policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod();
+    });
+});
+builder.Services.AddAuthorization(options =>
+{
+    foreach (var permission in new[] { "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage" })
+    {
+        var code = permission;
+        options.AddPolicy("permission:" + code, policy => policy.RequireAuthenticatedUser().RequireClaim("permission", code));
+    }
+});
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("auth", httpContext => RateLimitPartition.GetFixedWindowLimiter(
+        httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 10,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0,
+            AutoReplenishment = true
+        }));
+    options.AddPolicy("bootstrap", httpContext => RateLimitPartition.GetFixedWindowLimiter(
+        httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 2,
+            Window = TimeSpan.FromMinutes(10),
+            QueueLimit = 0,
+            AutoReplenishment = true
+        }));
+    options.AddPolicy("qr", httpContext => RateLimitPartition.GetFixedWindowLimiter(
+        httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 12,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0,
+            AutoReplenishment = true
+        }));
+});
+builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>("database");
+var app = builder.Build();
+app.UseForwardedHeaders();
+app.UseExceptionHandler(handler => handler.Run(async context =>
+{
+    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+    context.Response.ContentType = "application/problem+json";
+    await context.Response.WriteAsJsonAsync(new { title = "An unexpected error occurred.", status = 500, traceId = context.TraceIdentifier });
+}));
+if(!app.Environment.IsDevelopment())
+{
+    app.UseHsts();
+    app.UseHttpsRedirection();
+}
+app.Use(async (context, next) =>
+{
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers["X-Frame-Options"] = "DENY";
+    context.Response.Headers["Referrer-Policy"] = "no-referrer";
+    await next();
+});
+app.UseRouting();
+app.UseCors("ApiCors");
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapHealthChecks("/health/ready");
+app.MapAurqythGuardEndpoints();
+app.Run();
+
+public partial class Program;

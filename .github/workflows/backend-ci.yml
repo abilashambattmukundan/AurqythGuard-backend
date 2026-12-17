@@ -1,0 +1,64 @@
+name: Backend CI
+on:
+  push:
+    branches: [main, development/backend-foundation]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: aurqythguard
+          POSTGRES_USER: aurqythguard
+          POSTGRES_PASSWORD: ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aurqythguard -d aurqythguard"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      ConnectionStrings__Default: Host=localhost;Port=5432;Database=aurqythguard;Username=aurqythguard;Password=ci-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Apply PostgreSQL schema
+        run: PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/001_initial.sql
+      - name: Restore with NuGet security audit
+        run: dotnet restore AurqythGuard.sln
+      - name: Build
+        run: dotnet build AurqythGuard.sln --configuration Release --no-restore
+      - name: Test
+        run: dotnet test AurqythGuard.sln --configuration Release --no-build --logger "trx;LogFileName=test-results.trx"
+      - name: Build production container
+        run: docker build --pull -t aurqythguard-api:ci .
+      - name: Validate production Compose configuration
+        env:
+          POSTGRES_PASSWORD: ci-password
+          Jwt__Issuer: AurqythGuard
+          Jwt__Audience: AurqythGuardClients
+          Jwt__SigningKey: ci-only-signing-key-with-more-than-32-bytes
+          Bootstrap__Enabled: "true"
+          Bootstrap__EnrollmentKey: ci-only-bootstrap-key-with-more-than-32-bytes
+          Cors__AllowedOrigins__0: https://app.example.test
+          ForwardedHeaders__KnownProxies__0: 127.0.0.1
+          Notifications__WebhookUrl: https://notify.example.test
+          Notifications__WebhookSecret: ci-only-webhook-secret-with-more-than-32-bytes
+        run: docker compose config --quiet
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-results
+          path: '**/TestResults/*.trx'
+          if-no-files-found: ignore
+          retention-days: 14
