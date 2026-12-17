@@ -47,7 +47,7 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
             new { tenantCode = "UNKNOWN", email = "unknown@example.test" });
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync();
-        Assert.DoesNotContain("not found", body, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("If the account exists", body);
     }
 
     [Fact]
