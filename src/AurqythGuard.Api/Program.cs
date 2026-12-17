@@ -14,7 +14,6 @@ using Microsoft.IdentityModel.Tokens;
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentActor, CurrentActor>();
-builder.Services.AddInfrastructure(builder.Configuration);
 var jwt = new JwtOptions
 {
     Issuer = builder.Configuration["Jwt:Issuer"] ?? "",
@@ -24,6 +23,7 @@ var jwt = new JwtOptions
     RefreshTokenDays = int.TryParse(builder.Configuration["Jwt:RefreshTokenDays"], out var days) ? Math.Clamp(days, 1, 90) : 30
 };
 builder.Services.AddSingleton(jwt);
+builder.Services.AddInfrastructure(builder.Configuration);
 if (Encoding.UTF8.GetByteCount(jwt.SigningKey) >= 32)
 {
     builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
