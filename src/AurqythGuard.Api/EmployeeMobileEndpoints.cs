@@ -15,8 +15,9 @@ public static class EmployeeMobileEndpoints
 {
     private static readonly HashSet<string> Categories = new(StringComparer.OrdinalIgnoreCase)
     {
-        "route-plans","campaigns","visit-evidence","support-tickets","notifications",
-        "document-signatures","onboarding","privacy-preferences","reimbursement-notes"
+        "route-plans","territory-assignments","campaigns","visit-evidence","support-tickets","notifications",
+        "document-signatures","onboarding","privacy-preferences","reimbursement-notes","daily-reports",
+        "activity","customer-verifications","customer-discovery"
     };
 
     public static IEndpointRouteBuilder MapEmployeeMobileEndpoints(this IEndpointRouteBuilder app)
