@@ -88,7 +88,16 @@ app.UseExceptionHandler(handler => handler.Run(async context =>
     context.Response.ContentType = "application/problem+json";
     await context.Response.WriteAsJsonAsync(new { title = "An unexpected error occurred.", status = 500, traceId = context.TraceIdentifier });
 }));
-app.Use(async (context, next) =>\n{\n    context.Response.Headers["X-Content-Type-Options"] = "nosniff";\n    context.Response.Headers["X-Frame-Options"] = "DENY";\n    context.Response.Headers["Referrer-Policy"] = "no-referrer";\n    await next();\n});\napp.UseRouting();\napp.UseRateLimiter();\napp.UseAuthentication();
+app.Use(async (context, next) =>
+{
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers["X-Frame-Options"] = "DENY";
+    context.Response.Headers["Referrer-Policy"] = "no-referrer";
+    await next();
+});
+app.UseRouting();
+app.UseRateLimiter();
+app.UseAuthentication();
 app.UseAuthorization();
 app.MapHealthChecks("/health/ready");
 app.MapAurqythGuardEndpoints();
