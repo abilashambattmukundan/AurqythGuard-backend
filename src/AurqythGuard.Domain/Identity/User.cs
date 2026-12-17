@@ -23,8 +23,13 @@ public sealed class User : Entity
     public void EnableMfa() { if (string.IsNullOrWhiteSpace(MfaSecretProtected)) throw new InvalidOperationException("MFA secret must be enrolled first."); MfaEnabled = true; Touch(); }
     public void DisableMfa() { MfaEnabled = false; MfaSecretProtected = null; Touch(); }
     public DateTimeOffset? LastLoginAt { get; private set; }
-    public void ChangePasswordHash(string hash) { PasswordHash = hash; Touch(); }
+    public int FailedLoginAttempts { get; private set; }
+    public DateTimeOffset? LockedUntil { get; private set; }
+    public bool IsLocked(DateTimeOffset now) => LockedUntil is not null && LockedUntil > now;
+    public void RecordFailedLogin(DateTimeOffset now) { FailedLoginAttempts=Math.Min(FailedLoginAttempts+1,5); if(FailedLoginAttempts>=5) LockedUntil=now.AddMinutes(15); Touch(); }
+    public void ClearLoginFailures() { FailedLoginAttempts=0; LockedUntil=null; Touch(); }
+    public void ChangePasswordHash(string hash) { PasswordHash = hash; FailedLoginAttempts=0; LockedUntil=null; Touch(); }
     public void SetMfa(bool enabled) { MfaEnabled = enabled; Touch(); }
-    public void RecordLogin() { LastLoginAt = DateTimeOffset.UtcNow; Touch(); }
+    public void RecordLogin() { LastLoginAt = DateTimeOffset.UtcNow; FailedLoginAttempts=0; LockedUntil=null; Touch(); }
     public void Deactivate() { IsActive = false; Touch(); }
 }
