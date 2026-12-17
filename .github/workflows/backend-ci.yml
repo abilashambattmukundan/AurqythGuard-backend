@@ -39,7 +39,7 @@ jobs:
         run: dotnet build AurqythGuard.sln --configuration Release --no-restore
       - name: Test
         run: dotnet test AurqythGuard.sln --configuration Release --no-build --logger "trx;LogFileName=test-results.trx"
-      - name: Upload test results
+      - name: Build production container\n        run: docker build --pull -t aurqythguard-api:ci .\n      - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
