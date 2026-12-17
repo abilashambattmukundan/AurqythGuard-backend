@@ -453,10 +453,21 @@ public static class Endpoints
 
         var user = await db.Users.FirstOrDefaultAsync(
             x => x.TenantId == tenant.Id && x.NormalizedEmail == request.Email.Trim().ToUpperInvariant() && x.IsActive, ct);
-        if (user is null || !PasswordHashing.Verify(request.Password, user.PasswordHash))
+        if (user is null) return Results.Unauthorized();
+        var loginNow=DateTimeOffset.UtcNow;
+        if(user.IsLocked(loginNow)) return Results.Unauthorized();
+        if(!PasswordHashing.Verify(request.Password,user.PasswordHash))
+        {
+            user.RecordFailedLogin(loginNow);
+            await db.SaveChangesAsync(ct);
             return Results.Unauthorized();
-        if (user.MfaEnabled && !await ValidateMfaCode(db, user, request.MfaCode, protection, ct))
+        }
+        if(user.MfaEnabled && !await ValidateMfaCode(db,user,request.MfaCode,protection,ct))
+        {
+            user.RecordFailedLogin(loginNow);
+            await db.SaveChangesAsync(ct);
             return Results.Unauthorized();
+        }
 
         var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
         var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions);
