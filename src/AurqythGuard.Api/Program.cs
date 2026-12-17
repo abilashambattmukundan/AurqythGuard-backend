@@ -174,6 +174,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.MapHealthChecks("/health/ready");
 app.MapAurqythGuardEndpoints();
+app.MapScheduleExceptionEndpoints();
 app.MapAttendanceExceptionEndpoints();
 app.Run();
 

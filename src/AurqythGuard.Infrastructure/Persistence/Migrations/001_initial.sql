@@ -109,3 +109,14 @@ ALTER TABLE expense_claims ADD COLUMN IF NOT EXISTS review_note varchar(1000);
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_login_attempts integer NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until timestamptz;
+
+CREATE TABLE IF NOT EXISTS schedule_exceptions (
+ id uuid PRIMARY KEY, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL, version bigint NOT NULL,
+ tenant_id uuid NOT NULL REFERENCES tenants(id), branch_id uuid NOT NULL REFERENCES branches(id),
+ employee_id uuid NOT NULL REFERENCES employees(id), date date NOT NULL, type varchar(32) NOT NULL,
+ reason varchar(1000) NOT NULL, start_time time, end_time time, created_by uuid NOT NULL REFERENCES users(id),
+ CHECK ((type = 'ShiftOverride' AND start_time IS NOT NULL AND end_time IS NOT NULL AND end_time > start_time)
+     OR (type <> 'ShiftOverride' AND start_time IS NULL AND end_time IS NULL))
+);
+CREATE INDEX IF NOT EXISTS ix_schedule_exceptions_tenant_employee_date
+ ON schedule_exceptions(tenant_id, employee_id, date);

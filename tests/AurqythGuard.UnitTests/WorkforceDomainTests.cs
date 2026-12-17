@@ -2,6 +2,7 @@ using AurqythGuard.Domain.Attendance;
 using AurqythGuard.Domain.Identity;
 using AurqythGuard.Domain.Notifications;
 using AurqythGuard.Domain.Operations;
+using AurqythGuard.Domain.Scheduling;
 using AurqythGuard.Infrastructure.Security;
 
 namespace AurqythGuard.UnitTests;
@@ -118,5 +119,31 @@ public sealed class WorkforceDomainTests
         item.MarkFailed("provider timeout");
         Assert.Equal(OutboxState.Failed, item.State);
         Assert.True(item.NextAttemptAt > DateTimeOffset.UtcNow);
+    }
+
+    [Fact]
+    public void ScheduleException_DayOffDoesNotAcceptShiftTimes()
+    {
+        Assert.Throws<ArgumentException>(() => new ScheduleException(Guid.NewGuid(), Guid.NewGuid(),
+            Guid.NewGuid(), new DateOnly(2026, 12, 25), ScheduleExceptionType.DayOff,
+            "Public holiday", new TimeOnly(9, 0), new TimeOnly(17, 0)));
+    }
+
+    [Fact]
+    public void ScheduleException_ShiftOverrideRequiresOrderedTimes()
+    {
+        Assert.Throws<ArgumentException>(() => new ScheduleException(Guid.NewGuid(), Guid.NewGuid(),
+            Guid.NewGuid(), new DateOnly(2026, 12, 25), ScheduleExceptionType.ShiftOverride,
+            "Early close", new TimeOnly(17, 0), new TimeOnly(9, 0)));
+    }
+
+    [Fact]
+    public void ScheduleException_ValidShiftOverridePersistsTimes()
+    {
+        var item = new ScheduleException(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            new DateOnly(2026, 12, 25), ScheduleExceptionType.ShiftOverride,
+            "Holiday hours", new TimeOnly(10, 0), new TimeOnly(14, 0));
+        Assert.Equal(new TimeOnly(10, 0), item.StartTime);
+        Assert.Equal(new TimeOnly(14, 0), item.EndTime);
     }
 }
