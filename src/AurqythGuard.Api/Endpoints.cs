@@ -30,16 +30,28 @@ public static class Endpoints
         api.MapPost("/identity/mfa/confirm", ConfirmMfa).RequireAuthorization();
         api.MapPost("/identity/mfa/disable", DisableMfa).RequireAuthorization();
         api.MapPost("/identity/mfa/recovery-codes", RegenerateRecoveryCodes).RequireAuthorization();
-        api.MapGet("/identity/me", (ICurrentActor actor) => actor.IsAuthenticated
-            ? Results.Ok(new { userId = actor.UserId, tenantId = actor.TenantId, employeeId = actor.EmployeeId })
-            : Results.Unauthorized()).RequireAuthorization();
+        api.MapGet("/identity/me", GetCurrentIdentity).RequireAuthorization();
         api.MapPost("/tenants", CreateTenant).RequireAuthorization("permission:tenant.manage");
         api.MapPost("/branches", CreateBranch).RequireAuthorization("permission:branch.manage");
         api.MapPost("/employees", CreateEmployee).RequireAuthorization("permission:employee.manage");
         api.MapGet("/employees", ListEmployees).RequireAuthorization("permission:employee.read");
+        api.MapGet("/branches", ListBranches).RequireAuthorization("permission:branch.manage");
+        api.MapGet("/visits", ListVisits).RequireAuthorization("permission:visit.manage");
+        api.MapGet("/expenses", ListExpenses).RequireAuthorization("permission:expense.manage");
+        api.MapGet("/leave", ListLeaveRequests).RequireAuthorization("permission:leave.review");
+        api.MapGet("/payroll", ListPayroll).RequireAuthorization("permission:payroll.manage");
+        api.MapGet("/tasks", ListTasks).RequireAuthorization("permission:task.manage");
+        api.MapGet("/devices", ListDevices).RequireAuthorization("permission:employee.read");
+        api.MapGet("/geofences", ListGeofences).RequireAuthorization("permission:branch.manage");
+        api.MapGet("/locations/live", ListLiveLocations).RequireAuthorization("permission:employee.read");
+        api.MapGet("/locations/heatmap", LocationHeatmap).RequireAuthorization("permission:employee.read");
         api.MapPost("/attendance/events", RecordAttendance).RequireAuthorization("permission:attendance.record");
         api.MapPost("/attendance/sync", SyncAttendance).RequireAuthorization("permission:attendance.record");
         api.MapGet("/attendance/me", MyAttendance).RequireAuthorization();
+        api.MapGet("/attendance", ListAttendance).RequireAuthorization("permission:attendance.review");
+        api.MapGet("/attendance/corrections", ListAttendanceCorrections).RequireAuthorization("permission:attendance.review");
+        api.MapGet("/schedules", ListSchedules).RequireAuthorization("permission:schedule.manage");
+        api.MapGet("/dashboard/overview", DashboardOverview).RequireAuthorization();
         api.MapPost("/attendance/qr-challenges", CreateQrChallenge).RequireAuthorization("permission:attendance.qr.issue").RequireRateLimiting("qr");
         api.MapPost("/attendance/qr-redeem", RedeemQr).RequireAuthorization("permission:attendance.record").RequireRateLimiting("qr");
         api.MapGet("/tasks/me", ListMyTasks).RequireAuthorization();
@@ -514,14 +526,19 @@ public static class Endpoints
             context.Connection.RemoteIpAddress?.ToString(), ct);
         user.RecordLogin();
         await db.SaveChangesAsync(ct);
-        return Results.Ok(new LoginResponse(pair.AccessToken, pair.AccessTokenExpiresAt, issued.RawToken, refreshExpiry));
+        var webClient = IsWebClient(context);
+        if (webClient) SetRefreshCookie(context, issued.RawToken, refreshExpiry);
+        return Results.Ok(new LoginResponse(pair.AccessToken, pair.AccessTokenExpiresAt,
+            webClient ? null : issued.RawToken, webClient ? null : refreshExpiry));
     }
 
     private static async Task<IResult> Refresh(RefreshRequest request, AppDbContext db, ITokenService tokens,
         SessionService sessions, JwtOptions jwt, HttpContext context, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
-        var rotated = await sessions.RotateAsync(request.RefreshToken, now,
+        var presentedRefreshToken = request.RefreshToken ?? context.Request.Cookies[RefreshCookieName];
+        if (string.IsNullOrWhiteSpace(presentedRefreshToken)) return Results.Unauthorized();
+        var rotated = await sessions.RotateAsync(presentedRefreshToken, now,
             now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90)),
             context.Request.Headers["X-Device-Id"].FirstOrDefault(),
             context.Request.Headers["User-Agent"].ToString(),
@@ -534,15 +551,89 @@ public static class Endpoints
         if (user is null) return Results.Unauthorized();
         var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
         var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions);
+        var refreshExpiry = now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90));
+        var webClient = IsWebClient(context);
+        if (webClient) SetRefreshCookie(context, rotated.ReplacedBy, refreshExpiry);
         return Results.Ok(new RefreshResponse(pair.AccessToken, pair.AccessTokenExpiresAt,
-            rotated.ReplacedBy, now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90))));
+            webClient ? null : rotated.ReplacedBy, webClient ? null : refreshExpiry));
     }
 
-    private static async Task<IResult> Logout(RefreshRequest request, SessionService sessions, ICurrentActor actor, CancellationToken ct)
+    private static bool IsWebClient(HttpContext context) =>
+        string.Equals(context.Request.Headers["X-Client-Type"].FirstOrDefault(), "web", StringComparison.OrdinalIgnoreCase);
+
+    private const string RefreshCookieName = "aurqythguard.refresh";
+
+    private static void SetRefreshCookie(HttpContext context, string token, DateTimeOffset expiresAt)
     {
-        if (!actor.IsAuthenticated) return Results.Unauthorized();
-        if (actor.TenantId is null || actor.UserId is null) return Results.Unauthorized();
-        await sessions.RevokeAsync(request.RefreshToken, actor.TenantId.Value, actor.UserId.Value, DateTimeOffset.UtcNow, ct);
+        context.Response.Cookies.Append(RefreshCookieName, token, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = context.Request.IsHttps,
+            SameSite = context.Request.IsHttps ? SameSiteMode.None : SameSiteMode.Lax,
+            Path = "/api/v1/identity",
+            Expires = expiresAt,
+            IsEssential = true
+        });
+    }
+
+    private static void ClearRefreshCookie(HttpContext context)
+    {
+        context.Response.Cookies.Delete(RefreshCookieName, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = context.Request.IsHttps,
+            SameSite = context.Request.IsHttps ? SameSiteMode.None : SameSiteMode.Lax,
+            Path = "/api/v1/identity"
+        });
+    }
+
+    private static async Task<IResult> GetCurrentIdentity(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.UserId is null || actor.TenantId is null) return Results.Unauthorized();
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(
+            x => x.Id == actor.UserId && x.TenantId == actor.TenantId && x.IsActive, ct);
+        if (user is null) return Results.Unauthorized();
+        var employee = await db.Employees.AsNoTracking().FirstOrDefaultAsync(
+            x => x.Id == user.EmployeeId && x.TenantId == user.TenantId, ct);
+        if (employee is null) return Results.Unauthorized();
+        var branch = await db.Branches.AsNoTracking().FirstOrDefaultAsync(
+            x => x.Id == employee.BranchId && x.TenantId == user.TenantId, ct);
+        var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
+        var role = roles.FirstOrDefault() switch
+        {
+            "Owner" or "Company Owner" => "Company Owner",
+            "Company Admin" => "Company Admin",
+            "HR Admin" => "HR Admin",
+            "Field Manager" => "Field Manager",
+            "Regional Manager" => "Regional Manager",
+            "Finance Manager" => "Finance Manager",
+            "Auditor" => "Auditor",
+            "Super Admin" or "FieldGuard Super Admin" => "FieldGuard Super Admin",
+            "Customer" => "Customer",
+            _ => "Field Employee"
+        };
+        return Results.Ok(new
+        {
+            id = user.Id,
+            userId = user.Id,
+            displayName = user.DisplayName,
+            email = user.Email,
+            role,
+            tenantId = user.TenantId,
+            employeeId = user.EmployeeId,
+            branchId = branch?.Id,
+            branchName = branch?.Name,
+            permissions
+        });
+    }
+
+    private static async Task<IResult> Logout(RefreshRequest request, SessionService sessions, ICurrentActor actor, HttpContext context, CancellationToken ct)
+    {
+        if (!actor.IsAuthenticated || actor.TenantId is null || actor.UserId is null) return Results.Unauthorized();
+        var refreshToken = request.RefreshToken ?? context.Request.Cookies[RefreshCookieName];
+        if (!string.IsNullOrWhiteSpace(refreshToken))
+            await sessions.RevokeAsync(refreshToken, actor.TenantId.Value, actor.UserId.Value, DateTimeOffset.UtcNow, ct);
+        ClearRefreshCookie(context);
         return Results.NoContent();
     }
 
@@ -1035,4 +1126,274 @@ public static class Endpoints
         return Results.Created($"/api/v1/attendance/events/{record.Id}",
             new AttendanceResponse(record.Id, record.EventType.ToString(), record.OccurredAt, record.Status.ToString(), false));
     }
+
+    private static async Task<IResult> ListAttendance(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from record in db.AttendanceRecords.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { record.TenantId, record.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          join branch in db.Branches.AsNoTracking() on new { record.TenantId, record.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
+                          where record.TenantId == actor.TenantId
+                          orderby record.OccurredAt descending
+                          select new
+                          {
+                              id = record.Id,
+                              employeeId = employee.Id,
+                              employeeName = employee.FirstName + " " + employee.LastName,
+                              branchId = branch.Id,
+                              branchName = branch.Name,
+                              eventType = record.EventType.ToString(),
+                              occurredAt = record.OccurredAt,
+                              source = record.Source.ToString(),
+                              status = record.Status.ToString(),
+                              accuracyMeters = record.AccuracyMeters,
+                              reviewReason = record.ReviewReason
+                          }).Take(500).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListAttendanceCorrections(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from correction in db.AttendanceCorrectionRequests.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { correction.TenantId, correction.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          where correction.TenantId == actor.TenantId
+                          orderby correction.CreatedAt descending
+                          select new
+                          {
+                              id = correction.Id,
+                              employeeId = employee.Id,
+                              employeeName = employee.FirstName + " " + employee.LastName,
+                              attendanceRecordId = correction.AttendanceRecordId,
+                              proposedTime = correction.ProposedTime,
+                              reason = correction.Reason,
+                              status = correction.State.ToString(),
+                              submittedAt = correction.CreatedAt,
+                              reviewedAt = correction.ReviewedAt,
+                              reviewNote = correction.ReviewNote
+                          }).Take(500).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListSchedules(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from schedule in db.WorkSchedules.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { schedule.TenantId, schedule.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          join branch in db.Branches.AsNoTracking() on new { schedule.TenantId, schedule.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
+                          where schedule.TenantId == actor.TenantId
+                          orderby schedule.DayOfWeek, schedule.StartTime
+                          select new
+                          {
+                              id = schedule.Id,
+                              employeeId = employee.Id,
+                              employeeName = employee.FirstName + " " + employee.LastName,
+                              branchId = branch.Id,
+                              branchName = branch.Name,
+                              dayOfWeek = schedule.DayOfWeek,
+                              startTime = schedule.StartTime,
+                              endTime = schedule.EndTime,
+                              timeZoneId = schedule.TimeZoneId,
+                              crossesMidnight = schedule.CrossesMidnight
+                          }).ToListAsync(ct);
+        var items = rows.Select(x => new
+        {
+            x.id, x.employeeId, x.employeeName, x.branchId, x.branchName,
+            dayOfWeek = x.dayOfWeek.ToString(),
+            startTime = x.startTime.ToString("HH:mm"),
+            endTime = x.endTime.ToString("HH:mm"),
+            x.timeZoneId, x.crossesMidnight, status = "Active"
+        });
+        return Results.Ok(new { items });
+    }
+
+    private static async Task<IResult> DashboardOverview(AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var tenantId = actor.TenantId.Value;
+        var canReadTeam = http.User.HasClaim("permission", "employee.read");
+        var employeeScope = canReadTeam ? (Guid?)null : actor.EmployeeId;
+        if (!canReadTeam && employeeScope is null) return Results.Forbid();
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var startToday = new DateTimeOffset(today.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+        var startWeek = startToday.AddDays(-6);
+        var employeesQuery = db.Employees.AsNoTracking().Where(x => x.TenantId == tenantId && x.Status == EmploymentStatus.Active);
+        if (employeeScope is not null) employeesQuery = employeesQuery.Where(x => x.Id == employeeScope.Value);
+        var totalEmployees = await employeesQuery.CountAsync(ct);
+        var attendanceQuery = db.AttendanceRecords.AsNoTracking().Where(x => x.TenantId == tenantId && x.OccurredAt >= startToday);
+        if (employeeScope is not null) attendanceQuery = attendanceQuery.Where(x => x.EmployeeId == employeeScope.Value);
+        var todayEvents = await attendanceQuery.Select(x => new { x.EmployeeId, x.EventType, x.OccurredAt }).ToListAsync(ct);
+        var onDuty = todayEvents.GroupBy(x => x.EmployeeId)
+            .Count(group => group.OrderByDescending(x => x.OccurredAt).First().EventType == AttendanceEventType.CheckIn);
+        var visitsQuery = db.Visits.AsNoTracking().Where(x => x.TenantId == tenantId && x.PlannedAt >= startWeek);
+        if (employeeScope is not null) visitsQuery = visitsQuery.Where(x => x.EmployeeId == employeeScope.Value);
+        var visits = await visitsQuery.Select(x => new { x.PlannedAt, State = x.State.ToString() }).ToListAsync(ct);
+        var trend = Enumerable.Range(0, 7).Select(offset =>
+        {
+            var day = today.AddDays(offset - 6);
+            var count = visits.Count(x => DateOnly.FromDateTime(x.PlannedAt.UtcDateTime) == day);
+            return new { day = day.ToString("ddd"), visits = count, target = 0 };
+        }).ToArray();
+        var pendingLeaveQuery = db.LeaveRequests.AsNoTracking().Where(x => x.TenantId == tenantId && x.State == LeaveState.Submitted);
+        if (employeeScope is not null) pendingLeaveQuery = pendingLeaveQuery.Where(x => x.EmployeeId == employeeScope.Value);
+        var pendingLeave = await pendingLeaveQuery.CountAsync(ct);
+        var pendingCorrectionsQuery = db.AttendanceCorrectionRequests.AsNoTracking().Where(x => x.TenantId == tenantId && x.State == CorrectionState.Submitted);
+        if (employeeScope is not null) pendingCorrectionsQuery = pendingCorrectionsQuery.Where(x => x.EmployeeId == employeeScope.Value);
+        var pendingCorrections = await pendingCorrectionsQuery.CountAsync(ct);
+        var totalVisits = visits.Count;
+        var metrics = new[]
+        {
+            new { label = "Active employees", value = totalEmployees.ToString(), change = "Current tenant scope", tone = "positive", icon = "users" },
+            new { label = "Today's check-ins", value = onDuty.ToString(), change = "Accepted check-in events", tone = "positive", icon = "badge-check" },
+            new { label = "Visits this week", value = totalVisits.ToString(), change = "Scheduled and recorded visits", tone = "positive", icon = "clock" },
+            new { label = "Items awaiting review", value = (pendingLeave + pendingCorrections).ToString(), change = "Leave and attendance corrections", tone = "warning", icon = "shield-alert" }
+        };
+        return Results.Ok(new
+        {
+            metrics,
+            activity = Array.Empty<object>(),
+            trend,
+            summary = new { totalVisits, changePercent = 0 },
+            teamPulse = new
+            {
+                score = totalEmployees == 0 ? 0 : Math.Round(onDuty * 100d / totalEmployees, 1),
+                onDuty,
+                totalEmployees,
+                approvedBreaks = 0,
+                awaitingCheckIn = Math.Max(0, totalEmployees - onDuty),
+                statusLabel = onDuty == totalEmployees && totalEmployees > 0 ? "All active employees checked in" : "Live workforce status",
+                description = "Calculated from accepted attendance check-in events for the current UTC day."
+            },
+            attention = new
+            {
+                count = pendingLeave + pendingCorrections,
+                items = Array.Empty<object>()
+            }
+        });
+    }
+
+
+    private static async Task<IResult> ListBranches(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await db.Branches.AsNoTracking().Where(x => x.TenantId == actor.TenantId)
+            .OrderBy(x => x.Name).Select(x => new { id = x.Id, name = x.Name, code = x.Code, timeZoneId = x.TimeZoneId, status = x.IsActive ? "Active" : "Inactive" }).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListVisits(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from visit in db.Visits.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { visit.TenantId, visit.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          where visit.TenantId == actor.TenantId
+                          orderby visit.PlannedAt descending
+                          select new { id = visit.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, title = visit.Title, plannedAt = visit.PlannedAt, status = visit.State.ToString() }).Take(500).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListExpenses(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from claim in db.ExpenseClaims.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { claim.TenantId, claim.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          where claim.TenantId == actor.TenantId
+                          orderby claim.CreatedAt descending
+                          select new { id = claim.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, amount = claim.Amount, currency = claim.Currency, description = claim.Description, status = claim.State.ToString(), createdAt = claim.CreatedAt, reviewedAt = claim.ReviewedAt, reviewNote = claim.ReviewNote }).Take(500).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListLeaveRequests(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from leave in db.LeaveRequests.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { leave.TenantId, leave.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          where leave.TenantId == actor.TenantId
+                          orderby leave.CreatedAt descending
+                          select new { id = leave.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, startDate = leave.StartDate, endDate = leave.EndDate, leaveType = leave.LeaveType, reason = leave.Reason, status = leave.State.ToString(), createdAt = leave.CreatedAt, reviewedAt = leave.ReviewedAt }).Take(500).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListPayroll(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from payroll in db.PayrollRecords.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { payroll.TenantId, payroll.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          where payroll.TenantId == actor.TenantId
+                          orderby payroll.Year descending, payroll.Month descending
+                          select new { id = payroll.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, year = payroll.Year, month = payroll.Month, grossAmount = payroll.GrossAmount, deductionAmount = payroll.DeductionAmount, netAmount = payroll.NetAmount, currency = payroll.Currency, reference = payroll.Reference, state = payroll.State, publishedAt = payroll.PublishedAt }).Take(500).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListTasks(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from task in db.TaskAssignments.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { task.TenantId, task.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          where task.TenantId == actor.TenantId
+                          orderby task.DueAt
+                          select new { id = task.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, title = task.Title, description = task.Description, dueAt = task.DueAt, status = task.Status.ToString() }).Take(500).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListDevices(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from device in db.DeviceRegistrations.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { device.TenantId, device.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          where device.TenantId == actor.TenantId
+                          orderby device.CreatedAt descending
+                          select new { id = device.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, deviceId = device.DeviceId, platform = device.Platform.ToString(), status = device.IsActive ? "Active" : "Revoked", lastSeenAt = device.LastSeenAt, createdAt = device.CreatedAt }).Take(500).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListGeofences(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from fence in db.Geofences.AsNoTracking()
+                          join branch in db.Branches.AsNoTracking() on new { fence.TenantId, fence.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
+                          where fence.TenantId == actor.TenantId
+                          select new { id = fence.Id, branchId = branch.Id, branchName = branch.Name, latitude = fence.Latitude, longitude = fence.Longitude, radiusMeters = fence.RadiusMeters, maxAccuracyMeters = fence.MaxAccuracyMeters, status = fence.IsEnabled ? "Enabled" : "Disabled" }).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+
+    private static async Task<IResult> ListLiveLocations(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var since = DateTimeOffset.UtcNow.AddHours(-12);
+        var records = await (from record in db.AttendanceRecords.AsNoTracking()
+                             join employee in db.Employees.AsNoTracking() on new { record.TenantId, record.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                             join branch in db.Branches.AsNoTracking() on new { record.TenantId, record.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
+                             where record.TenantId == actor.TenantId && record.OccurredAt >= since && record.Latitude != null && record.Longitude != null
+                             orderby record.OccurredAt descending
+                             select new { employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, branchName = branch.Name, latitude = record.Latitude, longitude = record.Longitude, status = record.Status.ToString(), lastUpdatedAt = record.OccurredAt, accuracyMeters = record.AccuracyMeters }).Take(2000).ToListAsync(ct);
+        var latest = records.GroupBy(x => x.employeeId).Select(group => group.First()).ToList();
+        return Results.Ok(new { items = latest });
+    }
+
+    private static async Task<IResult> LocationHeatmap(AppDbContext db, ICurrentActor actor, int? windowMinutes, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var window = Math.Clamp(windowMinutes ?? 60, 5, 1440);
+        var since = DateTimeOffset.UtcNow.AddMinutes(-window);
+        var records = await db.AttendanceRecords.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.OccurredAt >= since && x.Latitude != null && x.Longitude != null)
+            .Select(x => new { x.Latitude, x.Longitude, EventType = x.EventType.ToString(), Status = x.Status.ToString() })
+            .Take(10000).ToListAsync(ct);
+        var points = records.GroupBy(x => new
+        {
+            Latitude = Math.Round(x.Latitude!.Value, 2),
+            Longitude = Math.Round(x.Longitude!.Value, 2)
+        }).Select(group => new
+        {
+            latitude = group.Key.Latitude,
+            longitude = group.Key.Longitude,
+            checkInCount = group.Count(x => x.EventType == "CheckIn"),
+            breachCount = group.Count(x => x.Status == "Rejected"),
+            intensity = Math.Min(1d, group.Count() / 50d)
+        }).ToList();
+        return Results.Ok(new { windowMinutes = window, items = points });
+    }
+
 }
