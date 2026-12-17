@@ -1,39 +1,61 @@
 # AurqythGuard Backend
 
-Standalone ASP.NET Core backend for AurqythGuard workforce operations. This repository is developed independently; no Flutter client is modified or integrated in this phase.
+ASP.NET Core API for AurqythGuard workforce operations. This repository is maintained independently from the Flutter client.
 
 ## Stack
+
 - .NET 10 / ASP.NET Core Minimal API
 - PostgreSQL 17, EF Core and Npgsql
 - Domain / Application / Infrastructure / API projects
-- JWT bearer access tokens, hashed rotating refresh tokens and persisted role/permission grants
-- PBKDF2-SHA256 password hashing, one-time tenant-owner bootstrap and per-IP rate limits
-- Attendance, QR, GPS geofence, schedule enforcement, offline batch sync and correction workflows
-- Employee tasks, leave, visits/requests/expenses domain models, device registration, audit writer and notification outbox
-- GitHub Actions audited restore, Release build and unit tests
+- JWT access tokens and hashed rotating refresh sessions
+- PBKDF2-SHA256 password hashing, tenant-owner bootstrap, MFA and permission grants
+- Attendance, QR, GPS geofence, schedules, offline batch sync and correction workflows
+- Employee tasks, visits, leave, expenses, payroll records, employee documents and audit history
+- Notification outbox and signed HTTPS webhook adapter
 
-## Development status
-The development branch contains the backend foundation and selected workflows: tenant-owner bootstrap, tenant-scoped login, refresh/logout, employee/branch, attendance event and batch sync, QR issue/redeem, schedules, geofence, attendance corrections, leave, tasks, device registration and outbox persistence. Not every listed domain has a complete management API.
+## Implemented API capabilities
 
-Open work includes MFA/TOTP, password recovery/invitations, payroll/documents, full visits and expense workflows, complete audit coverage, real notification provider delivery, versioned automated migrations, PostgreSQL integration/race tests, row-level security and deployment hardening. This branch is not production-ready.
+The current API includes tenant bootstrap and identity/session workflows; employee and branch management; attendance events, offline sync, QR redemption and correction review; schedules and geofences; tasks, visits, leave, expenses and payroll record publication; employee document upload/list/download; device registration; notification outbox dispatch; dashboard and audit endpoints.
 
-The default notification sender is a safe logging adapter. It does not deliver push, email or SMS. Implement provider-specific adapters and configure credentials via a secret manager before enabling end-user notifications.
+The exact routes and access policies are documented in [docs/API_ENDPOINTS.md](docs/API_ENDPOINTS.md). Not every domain model or UI concept is a complete business workflow. In particular, payroll records do not constitute a statutory payroll engine, and a webhook adapter does not constitute configured push/email/SMS delivery.
 
-## Identity and workforce workflows
+## Known product and production gaps
 
-The API includes TOTP MFA enrollment/verification, single-use recovery codes, login lockout, invitation acceptance, generic password-reset requests and session revocation. It also exposes visits, expense approval, payroll publication, audit history and employee document upload/download. Documents are restricted to PDF/PNG/JPEG, size-limited and stored behind an abstraction; the default local provider is single-node only. Notifications are dispatched through a signed HTTPS webhook adapter with an idempotency key.
+The backend does not yet provide complete customer verification/CRM, route and territory management, attendance/schedule exception management, full HR lifecycle and support workflows, statutory payroll calculations and payslip generation, document signing and retention, notification inbox/delivery receipts, reporting/export, fraud investigations, or platform-wide tenant/subscription administration.
+
+Production release gates remain open:
+1. PostgreSQL row-level security and adversarial tenant-isolation tests.
+2. Versioned automated database migrations and tested upgrades/rollback.
+3. Private multi-node object storage, malware scanning, retention and deletion controls.
+4. Configured real notification providers and delivery receipts.
+5. Complete privileged-mutation and identity/security audit coverage.
+6. PostgreSQL race/concurrency tests for security tokens, QR, approvals and payroll.
+7. Production secrets/KMS, shared encrypted Data Protection keys, TLS/proxy, backups and restore drills.
+8. Monitoring, load testing, penetration testing and validation against a deployed environment.
+
+See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/SECURITY.md](docs/SECURITY.md). The repository must not be described as production-ready until these gates are completed and verified.
 
 ## Local development
+
 1. Install the .NET 10 SDK and Docker.
-2. Copy `.env.example` to `.env` and replace each placeholder with a unique secret. Never commit `.env`.
+2. Copy `.env.example` to `.env` and replace all placeholders with unique secrets. Never commit `.env`.
 3. Start PostgreSQL with `docker compose up -d`.
-4. Export the environment variables to the API process. Compose currently starts PostgreSQL only.
-5. Run `dotnet restore AurqythGuard.sln`, `dotnet build AurqythGuard.sln -c Release` and `dotnet test AurqythGuard.sln -c Release`.
-6. Run `dotnet run --project src/AurqythGuard.Api`.
+4. Apply the initial schema to a new database as described in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+5. Run:
 
-The SQL script is mounted into PostgreSQL's `/docker-entrypoint-initdb.d` and runs only when a database volume is first initialized. For an existing volume, apply `src/AurqythGuard.Infrastructure/Persistence/Migrations/001_initial.sql` manually with `psql` after taking a backup.
+```bash
+dotnet restore AurqythGuard.sln
+dotnet build AurqythGuard.sln -c Release
+dotnet test AurqythGuard.sln -c Release
+dotnet run --project src/AurqythGuard.Api
+```
 
-## Bootstrap the first tenant owner
-Configure `Bootstrap__EnrollmentKey` on the API server with at least 32 random bytes. Send it in the `X-Bootstrap-Key` header to `POST /api/v1/identity/bootstrap-owner`. The route is rate-limited, uses a PostgreSQL transaction advisory lock and closes permanently after the first tenant exists. Never put the enrollment key in a mobile app, source control or logs. After successful bootstrap, set `Bootstrap__Enabled=false`, remove the enrollment key from the host environment and restart the API. Bootstrap is rejected while disabled. Then sign in using tenant code, email and password.
+The initial SQL script is not a versioned migration system. Existing databases require a backup and a deliberate schema-upgrade procedure.
 
-See `docs/ARCHITECTURE.md`, `docs/SECURITY.md`, `docs/ROADMAP.md` and `docs/DEPLOYMENT.md`. Use HTTPS outside local development. Never commit signing keys, database passwords, raw refresh tokens, personal data or provider secrets.
+## Notification delivery
+
+The default sender is a logging adapter and does not deliver end-user push, email or SMS. The webhook adapter requires a trusted receiver that verifies HMAC signatures, handles provider credentials, deduplicates idempotency keys and reports delivery outcomes. Store all provider credentials in a secret manager, never in source control.
+
+## Mobile application boundary
+
+No Flutter repository or native mobile client is changed by this backend work.
