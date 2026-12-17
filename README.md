@@ -52,7 +52,7 @@ dotnet test AurqythGuard.sln -c Release
 dotnet run --project src/AurqythGuard.Api
 ```
 
-Fresh Docker volumes apply SQL scripts 001 through 004 in order. Existing PostgreSQL volumes do not rerun entrypoint scripts: take a verified backup, then apply the additive 002, 003 and 004 scripts in order using the deployment runbook. This SQL-script approach is still not a fully automated versioned migration/rollback system.
+Fresh Docker volumes apply SQL scripts 001 through 005 in order. Existing PostgreSQL volumes do not rerun entrypoint scripts: take a verified backup, then apply the additive 002, 003, 004 and 005 scripts in order using the deployment runbook. This SQL-script approach is still not a fully automated versioned migration/rollback system.
 
 ## Notification delivery
 
