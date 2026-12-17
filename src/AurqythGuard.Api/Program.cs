@@ -22,8 +22,9 @@ if(builder.Environment.IsProduction())
     var configuredSigningKey=builder.Configuration["Jwt:SigningKey"] ?? "";
     if(Encoding.UTF8.GetByteCount(configuredSigningKey)<32||configuredSigningKey.Contains("replace",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("A non-placeholder production JWT signing key of at least 32 bytes is required.");
     if(string.IsNullOrWhiteSpace(builder.Configuration["Jwt:Issuer"])||string.IsNullOrWhiteSpace(builder.Configuration["Jwt:Audience"])) throw new InvalidOperationException("JWT issuer and audience are required in production.");
+    var bootstrapEnabled=builder.Configuration.GetValue<bool>("Bootstrap:Enabled");
     var bootstrapKey=builder.Configuration["Bootstrap:EnrollmentKey"] ?? "";
-    if(bootstrapKey.Length<32||bootstrapKey.Contains("replace",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("A non-placeholder production bootstrap enrollment key of at least 32 characters is required.");
+    if(bootstrapEnabled&&(bootstrapKey.Length<32||bootstrapKey.Contains("replace",StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException("A non-placeholder production bootstrap enrollment key of at least 32 characters is required while bootstrap is enabled.");
     if(string.IsNullOrWhiteSpace(builder.Configuration["DataProtection:KeysPath"])) throw new InvalidOperationException("A persistent DataProtection:KeysPath is required in production.");
     var allowedOrigins=builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
     if(allowedOrigins.Length==0||allowedOrigins.Any(x=>x.Contains("example",StringComparison.OrdinalIgnoreCase)||!Uri.TryCreate(x,UriKind.Absolute,out var origin)||origin.Scheme!=Uri.UriSchemeHttps))
