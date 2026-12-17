@@ -95,7 +95,7 @@ public static class EmployeeMobileEndpoints
     {
         if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
         if(!Categories.Contains(category))return Results.NotFound();
-        if(string.IsNullOrWhiteSpace(request.Title))return Results.BadRequest(new{code="title_required",message="A title is required."});
+        if(string.IsNullOrWhiteSpace(request.Title)||request.Title.Trim().Length>180||(request.Description??"").Length>4000)return Results.BadRequest(new{code="invalid_workspace_content",message="Title is required (maximum 180 characters) and description must not exceed 4000 characters."});
         var employee=await db.Employees.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==employeeId&&x.TenantId==tenantId&&x.Status==AurqythGuard.Domain.Employees.EmploymentStatus.Active,ct);
         if(employee is null)return Results.Forbid();
         var payload=request.Payload is null? "{}":request.Payload.Value.GetRawText();
@@ -141,7 +141,9 @@ public static class EmployeeMobileEndpoints
         var digest=Convert.ToHexString(hash);
         var payload=JsonSerializer.Serialize(new{documentId=document.Id,documentName=document.Name,sha256=digest,
             acknowledgedAt=DateTimeOffset.UtcNow,employeeId,consentText=request.ConsentText.Trim()});
-        var item=new EmployeeWorkspaceItem(tenantId,employeeId,null,"document-signatures","Document acknowledgement: "+document.Name,
+        var signatureTitle="Document acknowledgement: "+document.Name;
+        if(signatureTitle.Length>180)signatureTitle=signatureTitle[..180];
+        var item=new EmployeeWorkspaceItem(tenantId,employeeId,null,"document-signatures",signatureTitle,
             "Employee acknowledged the current document version.",payload);
         db.EmployeeWorkspaceItems.Add(item);await db.SaveChangesAsync(ct);
         return Results.Created($"/api/v1/mobile/document-signatures/{item.Id}",new{id=item.Id,documentId,sha256=digest,status=item.Status,acknowledgedAt=item.CreatedAt});
@@ -197,7 +199,7 @@ public static class EmployeeMobileEndpoints
         ICurrentActor actor,AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,CancellationToken ct)
     {
         if(!Scope(actor,out var tenantId,out var employeeId)||actor.UserId is not Guid userId)return Results.Forbid();
-        if(file is null||file.Length<=0||file.Length>15*1024*1024)return Results.BadRequest(new{code="invalid_file",message="Evidence must be between 1 byte and 15 MB."});
+        if(file is null||file.Length<=0||file.Length>15*1024*1024||(caption?.Trim().Length??0)>180)return Results.BadRequest(new{code="invalid_file",message="Evidence must be between 1 byte and 15 MB and caption must not exceed 180 characters."});
         var visit=await db.Visits.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==visitId&&x.TenantId==tenantId&&x.EmployeeId==employeeId,ct);
         if(visit is null)return Results.NotFound();
         var signatures=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase){
@@ -417,6 +419,7 @@ public static class EmployeeMobileEndpoints
             return Results.BadRequest(new{code="invalid_category",message="Unsupported assignment category."});
         var employee=await db.Employees.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==request.EmployeeId&&x.TenantId==tenantId&&x.Status==AurqythGuard.Domain.Employees.EmploymentStatus.Active,ct);
         if(employee is null)return Results.NotFound();
+        if(string.IsNullOrWhiteSpace(request.Title)||request.Title.Trim().Length>180||(request.Description??"").Length>4000)return Results.BadRequest(new{code="invalid_workspace_content",message="Title or description exceeds its permitted size."});
         var payload=request.Payload?.GetRawText()??"{}";
         if(payload.Length>16000)return Results.BadRequest(new{code="payload_too_large",message="Payload exceeds 16 KB."});
         try{using var _=JsonDocument.Parse(payload);}catch(JsonException){return Results.BadRequest(new{code="invalid_payload",message="Payload must be valid JSON."});}
@@ -445,7 +448,7 @@ public static class EmployeeMobileEndpoints
     private static async Task<IResult> PublishNotification(PublishEmployeeNotificationRequest request,AppDbContext db,ICurrentActor actor,CancellationToken ct)
     {
         if(actor.TenantId is not Guid tenantId)return Results.Forbid();
-        if(string.IsNullOrWhiteSpace(request.Title)||string.IsNullOrWhiteSpace(request.Message)||request.Message.Length>4000)
+        if(string.IsNullOrWhiteSpace(request.Title)||request.Title.Trim().Length>180||string.IsNullOrWhiteSpace(request.Message)||request.Message.Length>4000)
             return Results.BadRequest(new{code="invalid_notification",message="Title and message are required; message limit is 4000 characters."});
         var employee=await db.Employees.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==request.EmployeeId&&x.TenantId==tenantId&&x.Status==AurqythGuard.Domain.Employees.EmploymentStatus.Active,ct);
         if(employee is null)return Results.NotFound();
