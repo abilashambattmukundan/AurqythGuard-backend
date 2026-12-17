@@ -12,7 +12,7 @@ namespace AurqythGuard.Api;
 
 public sealed record CreateEmployeeWorkspaceRequest(string Title,string? Description,JsonElement? Payload);
 public sealed record EmployeeWorkspaceTransitionRequest(string Status);
-public sealed record EmployeeRequestCreate(string Category,string Description);
+public sealed record EmployeeRequestCreate(string Category,string Description);\npublic sealed record EmployeeRequestResolution(bool Approve,string? Note);
 public sealed record AssignEmployeeWorkspaceRequest(Guid EmployeeId,string Category,string Title,string? Description,JsonElement? Payload);
 public sealed record PublishEmployeeNotificationRequest(Guid EmployeeId,string Title,string Message,string? Category);
 public sealed record CreateCustomerVerificationRequest(string CustomerReference,string Email);
@@ -48,7 +48,7 @@ public static class EmployeeMobileEndpoints
         group.MapPatch("/mobile/admin/{category}/{id:guid}",AdminTransition).RequireAuthorization("permission:request.manage");
         group.MapPost("/notifications",PublishNotification).RequireAuthorization("permission:employee.manage");
         group.MapGet("/requests/me",MyRequests);
-        group.MapPost("/requests/me",CreateRequest);
+        group.MapPost("/requests/me",CreateRequest);\n        group.MapGet("/requests",ListTenantRequests).RequireAuthorization("permission:request.manage");\n        group.MapPost("/requests/{requestId:guid}/resolve",ResolveEmployeeRequest).RequireAuthorization("permission:request.manage");
         group.MapPost("/customer-verifications/challenges",CreateCustomerVerification).RequireRateLimiting("auth");
         group.MapPost("/customer-verifications/{id:guid}/verify",VerifyCustomer).RequireRateLimiting("auth");
         group.MapPost("/documents/me/{documentId:guid}/acknowledge",AcknowledgeDocument);
@@ -340,6 +340,29 @@ public static class EmployeeMobileEndpoints
         if(user is not null)db.NotificationOutbox.Add(new NotificationOutbox(tenantId,user.Id,"webhook","employee-notification",JsonSerializer.Serialize(new{userId=user.Id,employeeId=employee.Id,title=request.Title,message=request.Message,category=request.Category??"general",notificationId=item.Id})));
         await db.SaveChangesAsync(ct);
         return Results.Created($"/api/v1/mobile/notifications/{item.Id}",new{id=item.Id,employeeId=employee.Id,title=item.Title,status=item.Status});
+    }
+
+
+    private static async Task<IResult> ListTenantRequests(AppDbContext db,ICurrentActor actor,int page=1,int pageSize=50,CancellationToken ct=default)
+    {
+        if(actor.TenantId is not Guid tenantId)return Results.Forbid();
+        page=Math.Max(1,page);pageSize=Math.Clamp(pageSize,1,100);
+        var query=db.EmployeeRequests.AsNoTracking().Where(x=>x.TenantId==tenantId);
+        var total=await query.CountAsync(ct);
+        var items=await query.OrderByDescending(x=>x.CreatedAt).Skip((page-1)*pageSize).Take(pageSize)
+            .Select(x=>new{id=x.Id,x.EmployeeId,x.Category,x.Description,status=x.State.ToString(),x.CreatedAt,x.ResolvedBy,x.ResolutionNote}).ToListAsync(ct);
+        return Results.Ok(new{items,total,page,pageSize});
+    }
+
+    private static async Task<IResult> ResolveEmployeeRequest(Guid requestId,EmployeeRequestResolution request,AppDbContext db,
+        ICurrentActor actor,CancellationToken ct)
+    {
+        if(actor.TenantId is not Guid tenantId||actor.UserId is not Guid userId)return Results.Forbid();
+        var item=await db.EmployeeRequests.FirstOrDefaultAsync(x=>x.Id==requestId&&x.TenantId==tenantId,ct);
+        if(item is null)return Results.NotFound();
+        try{item.Resolve(userId,request.Approve,request.Note);await db.SaveChangesAsync(ct);}
+        catch(InvalidOperationException){return Results.Conflict(new{code="already_resolved",message="This request is no longer awaiting review."});}
+        return Results.Ok(new{id=item.Id,status=item.State.ToString(),item.ResolvedBy,item.ResolutionNote});
     }
 
     private static async Task<IResult> MyRequests(AppDbContext db,ICurrentActor actor,CancellationToken ct)
