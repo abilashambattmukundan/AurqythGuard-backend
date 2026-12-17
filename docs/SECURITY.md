@@ -1,5 +1,12 @@
 # Security baseline and current controls
 
+## Authentication provider separation
+- Company Owner, Company Admin, HR Admin and FieldGuard Super Admin accounts authenticate only through Microsoft Entra ID. The backend rejects password login for these roles even if a legacy password hash exists.
+- Field Manager, Regional Manager, Finance Manager, Auditor, Field Employee and Customer accounts use tenant-code/email/password authentication with optional MFA. They cannot use the Entra exchange endpoint.
+- Entra access tokens are validated against the configured single Entra tenant and frontend application client ID. The API maps the validated `oid` + `tid` pair to a pre-linked internal user; email claims are never used for automatic account linking.
+- Entra identity mappings are provisioned out-of-band by a trusted operator after verifying the intended directory object. The mapping is unique across users and immutable through the application.
+- The API issues its own short-lived AurqythGuard access token and HttpOnly refresh cookie after successful Entra authentication. All application authorization continues to use tenant-scoped database roles and permissions, not directory role claims.
+
 ## Implemented controls
 - JWT bearer access tokens with issuer, audience, signing-key and lifetime validation. Production startup fails if JWT, bootstrap, database, CORS or persistent key-path configuration is missing.
 - Refresh tokens are stored as SHA-256 hashes. Rotation replaces the old token; replay detection revokes active sessions for that user. Password reset revokes active sessions.
