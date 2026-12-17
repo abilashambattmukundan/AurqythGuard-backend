@@ -19,7 +19,7 @@ Open work includes MFA/TOTP, password recovery/invitations, payroll/documents, f
 
 The default notification sender is a safe logging adapter. It does not deliver push, email or SMS. Implement provider-specific adapters and configure credentials via a secret manager before enabling end-user notifications.
 
-## Local development
+## Identity and workforce workflows\n\nThe API includes TOTP MFA enrollment/verification, single-use recovery codes, login lockout, invitation acceptance, generic password-reset requests and session revocation. It also exposes visits, expense approval, payroll publication, audit history and employee document upload/download. Documents are restricted to PDF/PNG/JPEG, size-limited and stored behind an abstraction; the default local provider is single-node only. Notifications are dispatched through a signed HTTPS webhook adapter with an idempotency key.\n\n## Local development
 1. Install the .NET 10 SDK and Docker.
 2. Copy `.env.example` to `.env` and replace each placeholder with a unique secret. Never commit `.env`.
 3. Start PostgreSQL with `docker compose up -d`.
@@ -32,4 +32,4 @@ The SQL script is mounted into PostgreSQL's `/docker-entrypoint-initdb.d` and ru
 ## Bootstrap the first tenant owner
 Configure `Bootstrap__EnrollmentKey` on the API server with at least 32 random bytes. Send it in the `X-Bootstrap-Key` header to `POST /api/v1/identity/bootstrap-owner`. The route is rate-limited, uses a PostgreSQL transaction advisory lock and closes permanently after the first tenant exists. Never put the enrollment key in a mobile app, source control or logs. After successful bootstrap, sign in using tenant code, email and password.
 
-See `docs/ARCHITECTURE.md`, `docs/SECURITY.md` and `docs/ROADMAP.md`. Use HTTPS outside local development. Never commit signing keys, database passwords, raw refresh tokens, personal data or provider secrets.
+See `docs/ARCHITECTURE.md`, `docs/SECURITY.md`, `docs/ROADMAP.md` and `docs/DEPLOYMENT.md`. Use HTTPS outside local development. Never commit signing keys, database passwords, raw refresh tokens, personal data or provider secrets.
