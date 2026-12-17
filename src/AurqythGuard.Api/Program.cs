@@ -17,6 +17,7 @@ using Microsoft.IdentityModel.Tokens;
 var builder = WebApplication.CreateBuilder(args);
 if(builder.Environment.IsProduction())
 {
+    if(string.IsNullOrWhiteSpace(builder.Configuration["Entra:TenantId"])||string.IsNullOrWhiteSpace(builder.Configuration["Entra:ApiClientId"])) throw new InvalidOperationException("Entra:TenantId and Entra:ApiClientId are required in production.");
     var connectionString=builder.Configuration.GetConnectionString("Default") ?? "";
     if(string.IsNullOrWhiteSpace(connectionString)||connectionString.Contains("replace",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("A real ConnectionStrings:Default value is required in production.");
     var configuredSigningKey=builder.Configuration["Jwt:SigningKey"] ?? "";
@@ -65,9 +66,15 @@ var jwt = new JwtOptions
 };
 builder.Services.AddSingleton(jwt);
 builder.Services.AddInfrastructure(builder.Configuration);
+var authentication = builder.Services.AddAuthentication(options =>
+{
+    options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+    options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+});
 if (Encoding.UTF8.GetByteCount(jwt.SigningKey) >= 32)
 {
-    builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
+    authentication.AddJwtBearer(JwtBearerDefaults.AuthenticationScheme, options =>
+    {
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuer = true, ValidIssuer = jwt.Issuer,
@@ -75,13 +82,22 @@ if (Encoding.UTF8.GetByteCount(jwt.SigningKey) >= 32)
             ValidateIssuerSigningKey = true, IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.SigningKey)),
             ValidateLifetime = true, ClockSkew = TimeSpan.FromSeconds(30),
             NameClaimType = ClaimTypes.NameIdentifier, RoleClaimType = ClaimTypes.Role
-        });
+        };
+    });
 }
-else
+var entraTenantId = builder.Configuration["Entra:TenantId"] ?? "organizations";
+var entraApiClientId = builder.Configuration["Entra:ApiClientId"] ?? "missing-client-id";
+authentication.AddJwtBearer("Entra", options =>
 {
-    // The service will start for health diagnostics but cannot validate bearer tokens until configured.
-    builder.Services.AddAuthentication();
-}
+    options.Authority = $"https://login.microsoftonline.com/{entraTenantId}/v2.0";
+    options.Audience = entraApiClientId;
+    options.MapInboundClaims = false;
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true, ValidateAudience = true, ValidAudience = entraApiClientId,
+        ValidateLifetime = true, ValidateIssuerSigningKey = true, NameClaimType = "name"
+    };
+});
 builder.Services.AddCors(options =>
 {
     var origins=builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
@@ -92,6 +108,7 @@ builder.Services.AddCors(options =>
 });
 builder.Services.AddAuthorization(options =>
 {
+    options.AddPolicy("entra-admin", policy => policy.AddAuthenticationSchemes("Entra").RequireAuthenticatedUser().RequireClaim("oid").RequireClaim("tid"));
     foreach (var permission in new[] { "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage" })
     {
         var code = permission;

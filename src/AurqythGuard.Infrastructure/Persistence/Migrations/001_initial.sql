@@ -100,6 +100,9 @@ CREATE TABLE IF NOT EXISTS employee_documents (
 CREATE INDEX IF NOT EXISTS ix_employee_documents_scope ON employee_documents(tenant_id,employee_id,deleted_at);
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS mfa_secret_protected varchar(2048);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS entra_object_id varchar(128);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS entra_tenant_id varchar(128);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_users_entra_identity ON users(entra_tenant_id, entra_object_id) WHERE entra_object_id IS NOT NULL;
 ALTER TABLE expense_claims ADD COLUMN IF NOT EXISTS reviewed_by uuid;
 ALTER TABLE expense_claims ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
 ALTER TABLE expense_claims ADD COLUMN IF NOT EXISTS review_note varchar(1000);
