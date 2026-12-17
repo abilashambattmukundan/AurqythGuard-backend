@@ -18,6 +18,7 @@ public static class Endpoints
     {
         var api = app.MapGroup("/api/v1");
         api.MapGet("/health", () => Results.Ok(new { status = "ok", service = "aurqythguard-api", utc = DateTimeOffset.UtcNow })).AllowAnonymous();
+        api.MapPost("/identity/bootstrap-owner", BootstrapTenantOwner).AllowAnonymous();
         api.MapPost("/identity/login", Login).AllowAnonymous();
         api.MapPost("/identity/refresh", Refresh).AllowAnonymous();
         api.MapPost("/identity/logout", Logout).RequireAuthorization();
@@ -35,13 +36,82 @@ public static class Endpoints
         return app;
     }
 
+    private static async Task<IResult> BootstrapTenantOwner(BootstrapTenantOwnerRequest request,
+        AppDbContext db, IConfiguration configuration, HttpContext context, CancellationToken ct)
+    {
+        var configuredKey = configuration["Bootstrap:EnrollmentKey"];
+        var suppliedKey = context.Request.Headers["X-Bootstrap-Key"].ToString();
+        if (string.IsNullOrWhiteSpace(configuredKey) || configuredKey.Length < 32 ||
+            string.IsNullOrWhiteSpace(suppliedKey) ||
+            !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(configuredKey), Encoding.UTF8.GetBytes(suppliedKey)))
+            return Results.Unauthorized();
+
+        if (await db.Tenants.AnyAsync(ct))
+            return Results.Conflict(new ApiError("bootstrap_closed", "Tenant bootstrap is already closed.", null));
+        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 12)
+            return Results.BadRequest(new ApiError("weak_password", "Owner password must contain at least 12 characters.", null));
+        try { _ = TimeZoneInfo.FindSystemTimeZoneById(request.TimeZoneId); }
+        catch (TimeZoneNotFoundException) { return Results.BadRequest(new ApiError("invalid_timezone", "Unknown time zone.", null)); }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var tenant = new Tenant(request.TenantName, request.TenantCode);
+        db.Tenants.Add(tenant);
+        var branch = new Branch(tenant.Id, request.BranchName, request.BranchCode, request.TimeZoneId);
+        db.Branches.Add(branch);
+        var employee = new Employee(tenant.Id, branch.Id, request.EmployeeCode, request.FirstName,
+            request.LastName, request.Email, request.Phone);
+        employee.Activate(DateOnly.FromDateTime(DateTime.UtcNow));
+        db.Employees.Add(employee);
+        var user = new User(tenant.Id, employee.Id, request.Email, PasswordHashing.Hash(request.Password),
+            $"{request.FirstName} {request.LastName}".Trim());
+        db.Users.Add(user);
+
+        var role = new Role(tenant.Id, "Owner", "OWNER", "Tenant owner with full tenant-scoped permissions.");
+        db.Roles.Add(role);
+        var permissionCodes = new[]
+        {
+            "tenant.manage", "branch.manage", "employee.manage", "employee.read",
+            "attendance.record", "attendance.qr.issue", "attendance.review",
+            "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read"
+        };
+        var permissions = permissionCodes.Select(code => new Permission(code, $"Permission: {code}")).ToList();
+        db.Permissions.AddRange(permissions);
+        db.UserRoles.Add(new UserRole(tenant.Id, user.Id, role.Id));
+        db.RolePermissions.AddRange(permissions.Select(permission => new RolePermission(role.Id, permission.Id)));
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            await transaction.RollbackAsync(ct);
+            return Results.Conflict(new ApiError("bootstrap_conflict", "Bootstrap could not be completed. Verify that the database is empty and identifiers are unique.", null));
+        }
+
+        return Results.Created($"/api/v1/tenants/{tenant.Id}/owner", new
+        {
+            tenantId = tenant.Id,
+            branchId = branch.Id,
+            employeeId = employee.Id,
+            userId = user.Id,
+            message = "Owner account created. Sign in using tenant code, email and password."
+        });
+    }
+
     private static async Task<IResult> Login(LoginRequest request, AppDbContext db, ITokenService tokens,
         SessionService sessions, JwtOptions jwt, HttpContext context, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
-            return Results.BadRequest(new ApiError("invalid_credentials", "Email and password are required.", null));
-        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(
-            x => x.NormalizedEmail == request.Email.Trim().ToUpperInvariant() && x.IsActive, ct);
+        if (string.IsNullOrWhiteSpace(request.TenantCode) || string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
+            return Results.BadRequest(new ApiError("invalid_credentials", "Tenant code, email and password are required.", null));
+
+        var tenantCode = request.TenantCode.Trim().ToUpperInvariant();
+        var tenant = await db.Tenants.AsNoTracking().FirstOrDefaultAsync(x => x.Code == tenantCode && x.IsActive, ct);
+        if (tenant is null) return Results.Unauthorized();
+
+        var user = await db.Users.FirstOrDefaultAsync(
+            x => x.TenantId == tenant.Id && x.NormalizedEmail == request.Email.Trim().ToUpperInvariant() && x.IsActive, ct);
         if (user is null || !PasswordHashing.Verify(request.Password, user.PasswordHash))
             return Results.Unauthorized();
 
