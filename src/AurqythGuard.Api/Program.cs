@@ -157,6 +157,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.MapHealthChecks("/health/ready");
 app.MapAurqythGuardEndpoints();
+app.MapAttendanceExceptionEndpoints();
 app.Run();
 
 public partial class Program;
