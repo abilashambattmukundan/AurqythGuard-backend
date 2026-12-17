@@ -44,6 +44,8 @@ public static class Endpoints
         api.MapGet("/attendance/corrections/me", ListMyAttendanceCorrections).RequireAuthorization();
         api.MapPost("/attendance/corrections", SubmitAttendanceCorrection).RequireAuthorization();
         api.MapPost("/attendance/corrections/{correctionId:guid}/review", ReviewAttendanceCorrection).RequireAuthorization("permission:attendance.review");
+        api.MapPost("/schedules", CreateSchedule).RequireAuthorization("permission:schedule.manage");
+        api.MapGet("/employees/{employeeId:guid}/schedules", ListEmployeeSchedules).RequireAuthorization("permission:employee.read");
         api.MapPost("/branches/geofences", CreateGeofence).RequireAuthorization("permission:branch.manage");
         api.MapGet("/branches/{branchId:guid}/geofence", GetGeofence).RequireAuthorization("permission:branch.manage");
         api.MapPost("/devices", RegisterDevice).RequireAuthorization();
@@ -293,6 +295,33 @@ public static class Endpoints
         return Results.Ok(new { correction.Id, State = correction.State.ToString(), correction.ReviewedAt });
     }
 
+    private static async Task<IResult> CreateSchedule(CreateScheduleRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        if (request.DayOfWeek is < 0 or > 6) return Results.BadRequest(new ApiError("invalid_day", "DayOfWeek must be 0 through 6.", null));
+        var employee = await db.Employees.AsNoTracking().FirstOrDefaultAsync(
+            x => x.Id == request.EmployeeId && x.TenantId == actor.TenantId && x.BranchId == request.BranchId && x.Status == EmploymentStatus.Active, ct);
+        if (employee is null) return Results.NotFound();
+        try { _ = TimeZoneInfo.FindSystemTimeZoneById(request.TimeZoneId); }
+        catch (TimeZoneNotFoundException) { return Results.BadRequest(new ApiError("invalid_timezone", "Unknown time zone.", null)); }
+        var schedule = new WorkSchedule(actor.TenantId.Value, request.BranchId, request.EmployeeId,
+            (DayOfWeek)request.DayOfWeek, request.StartTime, request.EndTime, request.TimeZoneId, request.CrossesMidnight);
+        db.WorkSchedules.Add(schedule);
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/schedules/{schedule.Id}", new { schedule.Id, schedule.EmployeeId, schedule.DayOfWeek, schedule.StartTime, schedule.EndTime, schedule.TimeZoneId, schedule.CrossesMidnight });
+    }
+
+    private static async Task<IResult> ListEmployeeSchedules(Guid employeeId, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var exists = await db.Employees.AnyAsync(x => x.Id == employeeId && x.TenantId == actor.TenantId, ct);
+        if (!exists) return Results.NotFound();
+        var rows = await db.WorkSchedules.AsNoTracking().Where(x => x.TenantId == actor.TenantId && x.EmployeeId == employeeId)
+            .OrderBy(x => x.DayOfWeek).Select(x => new { x.Id, x.DayOfWeek, x.StartTime, x.EndTime, x.TimeZoneId, x.CrossesMidnight, x.BranchId })
+            .ToListAsync(ct);
+        return Results.Ok(rows);
+    }
+
     private static async Task<IResult> CreateGeofence(CreateGeofenceRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
     {
         if (actor.TenantId is null) return Results.Forbid();
@@ -359,8 +388,8 @@ public static class Endpoints
     {
         if (actor.TenantId is null) return Results.Forbid();
         var branch = await db.Branches.AsNoTracking().FirstOrDefaultAsync(
-            x => x.TenantId == actor.TenantId && x.IsActive, ct);
-        if (branch is null) return Results.Conflict(new ApiError("branch_required", "Create an active branch first.", null));
+            x => x.Id == request.BranchId && x.TenantId == actor.TenantId && x.IsActive, ct);
+        if (branch is null) return Results.BadRequest(new ApiError("invalid_branch", "Select an active branch within your tenant.", null));
         var employee = new Employee(actor.TenantId.Value, branch.Id, request.EmployeeCode,
             request.FirstName, request.LastName, request.Email, request.Phone);
         db.Employees.Add(employee);
