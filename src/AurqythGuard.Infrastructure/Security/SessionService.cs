@@ -12,6 +12,13 @@ public sealed class SessionService(AppDbContext db)
   catch (DbUpdateConcurrencyException) { await tx.RollbackAsync(ct); return (false, Guid.Empty, Guid.Empty, null); }
   return (true,stored.TenantId,stored.UserId,nextRaw);
  }
+ public async Task RevokeAsync(string rawToken, Guid tenantId, Guid userId, DateTimeOffset now, CancellationToken ct)
+ {
+  if(string.IsNullOrWhiteSpace(rawToken)||tenantId==Guid.Empty||userId==Guid.Empty)return;
+  var hash=Hash(rawToken);
+  var stored=await db.RefreshTokens.FirstOrDefaultAsync(x=>x.TokenHash==hash&&x.TenantId==tenantId&&x.UserId==userId,ct);
+  if(stored is not null&&stored.Revoke(null,now))await db.SaveChangesAsync(ct);
+ }
  public static string Hash(string raw)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
  private static string CreateOpaqueToken()=>Convert.ToBase64String(RandomNumberGenerator.GetBytes(64)).TrimEnd('=').Replace('+','-').Replace('/','_');
 }
