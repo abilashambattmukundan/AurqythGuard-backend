@@ -25,3 +25,14 @@ public sealed record ApiError(string Code, string Message, string? TraceId);
 public sealed record AttendanceSyncRequest(IReadOnlyList<AttendanceEventRequest> Events);
 public sealed record AttendanceSyncItemResult(string IdempotencyKey, string Outcome, Guid? AttendanceId, string? ErrorCode, string? Message);
 public sealed record AttendanceSyncResponse(int Accepted, int Duplicate, int Rejected, IReadOnlyList<AttendanceSyncItemResult> Results);
+
+public sealed record CreateVisitRequest(Guid EmployeeId, string Title, DateTimeOffset PlannedAt);
+public sealed record VisitTransitionRequest(string Action);
+public sealed record CreateExpenseRequest(decimal Amount, string Currency, string Description);
+public sealed record CreateEmployeeRequestInvite(Guid EmployeeId, string Email);
+public sealed record AcceptInvitationRequest(string Token, string Password, string DisplayName);
+public sealed record RequestPasswordResetRequest(string TenantCode, string Email);
+public sealed record ResetPasswordRequest(string Token, string NewPassword);
+public sealed record MfaVerifyRequest(string Code);
+public sealed record CreatePayrollRequest(Guid EmployeeId, int Year, int Month, decimal GrossAmount, decimal DeductionAmount, string Currency, string Reference);
+public sealed record CreateDocumentMetadataRequest(Guid EmployeeId, string Name, string ContentType, string StorageKey, long SizeBytes);
