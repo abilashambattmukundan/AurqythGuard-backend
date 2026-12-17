@@ -14,6 +14,7 @@ public sealed class PasswordResetToken : Entity
     public DateTimeOffset? UsedAt { get; private set; }
     public bool IsUsable(DateTimeOffset now) => UsedAt is null && ExpiresAt > now;
     public bool Consume(DateTimeOffset now) { if(!IsUsable(now)) return false; UsedAt=now; Touch(); return true; }
+    public void Invalidate(DateTimeOffset now) { if(UsedAt is null){UsedAt=now;Touch();} }
 }
 
 public sealed class EmployeeInvitation : Entity
