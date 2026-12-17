@@ -1,3 +1,31 @@
-using AurqythGuard.Application.Abstractions;using AurqythGuard.Infrastructure.Persistence;using AurqythGuard.Infrastructure.Security;using Microsoft.EntityFrameworkCore;using Microsoft.Extensions.Configuration;using Microsoft.Extensions.DependencyInjection;
+using AurqythGuard.Application.Abstractions;
+using AurqythGuard.Infrastructure.Persistence;
+using AurqythGuard.Infrastructure.Security;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
 namespace AurqythGuard.Infrastructure;
-public static class DependencyInjection { public static IServiceCollection AddInfrastructure(this IServiceCollection services,IConfiguration configuration){var connection=configuration.GetConnectionString("Default");if(!string.IsNullOrWhiteSpace(connection))services.AddDbContext<AppDbContext>(o=>o.UseNpgsql(connection));var jwt=configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>()??new JwtOptions();services.AddSingleton(jwt);services.AddScoped<ITokenService,TokenService>();return services;} }
+
+public static class DependencyInjection
+{
+    public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
+    {
+        var connection = configuration.GetConnectionString("Default");
+        if (!string.IsNullOrWhiteSpace(connection))
+            services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connection));
+
+        var section = configuration.GetSection(JwtOptions.SectionName);
+        var jwt = new JwtOptions
+        {
+            Issuer = section["Issuer"] ?? "",
+            Audience = section["Audience"] ?? "",
+            SigningKey = section["SigningKey"] ?? "",
+            AccessTokenMinutes = int.TryParse(section["AccessTokenMinutes"], out var minutes) ? Math.Clamp(minutes, 1, 60) : 15,
+            RefreshTokenDays = int.TryParse(section["RefreshTokenDays"], out var days) ? Math.Clamp(days, 1, 90) : 30
+        };
+        services.AddSingleton(jwt);
+        services.AddScoped<ITokenService, TokenService>();
+        return services;
+    }
+}
