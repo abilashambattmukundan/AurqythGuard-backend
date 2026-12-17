@@ -177,6 +177,7 @@ app.MapAurqythGuardEndpoints();
 app.MapScheduleExceptionEndpoints();
 app.MapWorkModePolicyEndpoints();
 app.MapCrmLeadEndpoints();
+app.MapCrmLeadEndpoints();
 app.MapAttendanceExceptionEndpoints();
 app.Run();
 
