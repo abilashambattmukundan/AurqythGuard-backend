@@ -526,8 +526,10 @@ public static class Endpoints
             context.Connection.RemoteIpAddress?.ToString(), ct);
         user.RecordLogin();
         await db.SaveChangesAsync(ct);
-        SetRefreshCookie(context, issued.RawToken, refreshExpiry);
-        return Results.Ok(new LoginResponse(pair.AccessToken, pair.AccessTokenExpiresAt));
+        var webClient = IsWebClient(context);
+        if (webClient) SetRefreshCookie(context, issued.RawToken, refreshExpiry);
+        return Results.Ok(new LoginResponse(pair.AccessToken, pair.AccessTokenExpiresAt,
+            webClient ? null : issued.RawToken, webClient ? null : refreshExpiry));
     }
 
     private static async Task<IResult> Refresh(RefreshRequest request, AppDbContext db, ITokenService tokens,
@@ -550,9 +552,14 @@ public static class Endpoints
         var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
         var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions);
         var refreshExpiry = now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90));
-        SetRefreshCookie(context, rotated.ReplacedBy, refreshExpiry);
-        return Results.Ok(new RefreshResponse(pair.AccessToken, pair.AccessTokenExpiresAt));
+        var webClient = IsWebClient(context);
+        if (webClient) SetRefreshCookie(context, rotated.ReplacedBy, refreshExpiry);
+        return Results.Ok(new RefreshResponse(pair.AccessToken, pair.AccessTokenExpiresAt,
+            webClient ? null : rotated.ReplacedBy, webClient ? null : refreshExpiry));
     }
+
+    private static bool IsWebClient(HttpContext context) =>
+        string.Equals(context.Request.Headers["X-Client-Type"].FirstOrDefault(), "web", StringComparison.OrdinalIgnoreCase);
 
     private const string RefreshCookieName = "aurqythguard.refresh";
 
