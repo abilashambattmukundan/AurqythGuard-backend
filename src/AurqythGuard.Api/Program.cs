@@ -13,7 +13,13 @@ using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddHttpContextAccessor();
-builder.Services.AddDataProtection();
+var keyPath=builder.Configuration["DataProtection:KeysPath"];
+var dataProtection=builder.Services.AddDataProtection().SetApplicationName("AurqythGuard");
+if(!string.IsNullOrWhiteSpace(keyPath))
+{
+    Directory.CreateDirectory(keyPath);
+    dataProtection.PersistKeysToFileSystem(new DirectoryInfo(keyPath));
+}
 builder.Services.AddScoped<ICurrentActor, CurrentActor>();
 var jwt = new JwtOptions
 {
@@ -42,6 +48,14 @@ else
     // The service will start for health diagnostics but cannot validate bearer tokens until configured.
     builder.Services.AddAuthentication();
 }
+builder.Services.AddCors(options =>
+{
+    var origins=builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
+    options.AddPolicy("ApiCors", policy =>
+    {
+        if(origins.Length>0) policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod();
+    });
+});
 builder.Services.AddAuthorization(options =>
 {
     foreach (var permission in new[] { "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage" })
@@ -89,6 +103,12 @@ app.UseExceptionHandler(handler => handler.Run(async context =>
     context.Response.ContentType = "application/problem+json";
     await context.Response.WriteAsJsonAsync(new { title = "An unexpected error occurred.", status = 500, traceId = context.TraceIdentifier });
 }));
+if(!app.Environment.IsDevelopment())
+{
+    app.UseHsts();
+    app.UseHttpsRedirection();
+}
+app.UseCors("ApiCors");
 app.Use(async (context, next) =>
 {
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
