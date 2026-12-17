@@ -122,3 +122,10 @@ Additional employee-scoped endpoints added in this branch:
 | GET | /expenses/me/{expenseId}/evidence/{evidenceId} | Download receipt only when claim, document and employee ownership all match |
 
 Customer verification codes are rate-limited, stored as SHA-256 hashes, expire after five minutes, permit at most five attempts, and become unusable after successful verification. The delivery outbox clears message payload after successful delivery; failed delivery remains retryable and must be covered by the configured retention policy.
+
+
+| Method | Route | Purpose / access |
+|---|---|---|
+| POST | /devices/push-token | Register or rotate an FCM/APNs device token; token is encrypted with ASP.NET Data Protection and scoped to the authenticated employee. |
+| GET | /devices/push-token/me | List own active device registration metadata; never returns token material. |
+| DELETE | /devices/push-token/me/{deviceId} | Revoke own device token and clear encrypted token material. |
