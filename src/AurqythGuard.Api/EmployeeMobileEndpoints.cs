@@ -168,6 +168,7 @@ public static class EmployeeMobileEndpoints
         var attempts=root.GetProperty("attempts").GetInt32();
         if(DateTimeOffset.UtcNow>expiry)return Results.Conflict(new{code="challenge_expired",message="The verification code has expired."});
         if(attempts>=5)return Results.Conflict(new{code="attempt_limit",message="The maximum verification attempts have been reached."});
+        if(string.IsNullOrWhiteSpace(request.Code)||request.Code.Length!=6||request.Code.Any(ch=>!char.IsDigit(ch)))return Results.BadRequest(new{code="invalid_code_format",message="Enter the six-digit verification code."});
         var expected=Convert.FromHexString(root.GetProperty("codeHash").GetString()??"");
         var supplied=SHA256.HashData(Encoding.UTF8.GetBytes(request.Code??""));
         if(!CryptographicOperations.FixedTimeEquals(expected,supplied)){
