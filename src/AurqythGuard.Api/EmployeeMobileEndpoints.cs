@@ -31,7 +31,7 @@ public static class EmployeeMobileEndpoints
         group.MapGet("/payroll/me/{payrollId:guid}/pdf",DownloadPayslip);
         group.MapGet("/crm/leads/me",MyLeads);
         group.MapPost("/crm/leads/{leadId:guid}/follow-ups/me",CreateMyLeadFollowUp);\n        group.MapPost("/visits/me/{visitId:guid}/evidence",UploadVisitEvidence).DisableAntiforgery();\n        group.MapGet("/visits/me/{visitId:guid}/evidence/{evidenceId:guid}",DownloadVisitEvidence);
-        group.MapGet("/mobile/admin/{category}",AdminList).RequireAuthorization("permission:request.manage");\n        group.MapPost("/mobile/admin",AdminCreate).RequireAuthorization("permission:request.manage");\n        group.MapPost("/notifications",PublishNotification).RequireAuthorization("permission:employee.manage");\n        group.MapGet("/requests/me",MyRequests);
+        group.MapGet("/mobile/admin/{category}",AdminList).RequireAuthorization("permission:request.manage");\n        group.MapPost("/mobile/admin",AdminCreate).RequireAuthorization("permission:request.manage");\n        group.MapPatch("/mobile/admin/{category}/{id:guid}",AdminTransition).RequireAuthorization("permission:request.manage");\n        group.MapPost("/notifications",PublishNotification).RequireAuthorization("permission:employee.manage");\n        group.MapGet("/requests/me",MyRequests);
         group.MapPost("/requests/me",CreateRequest);
         group.MapPost("/customer-verifications/challenges",CreateCustomerVerification);\n        group.MapPost("/customer-verifications/{id:guid}/verify",VerifyCustomer);\n        group.MapGet("/privacy/me",GetPrivacy);
         group.MapPut("/privacy/me",SetPrivacy);
@@ -255,6 +255,19 @@ public static class EmployeeMobileEndpoints
             db.EmployeeWorkspaceItems.Add(item);await db.SaveChangesAsync(ct);
             return Results.Created($"/api/v1/mobile/admin/{item.Category}/{item.Id}",new{id=item.Id,employeeId=item.EmployeeId,category=item.Category,status=item.Status});
         }catch(ArgumentException ex){return Results.BadRequest(new{code="validation",message=ex.Message});}
+    }
+
+
+    private static async Task<IResult> AdminTransition(string category,Guid id,EmployeeWorkspaceTransitionRequest request,
+        AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(actor.TenantId is not Guid tenantId)return Results.Forbid();
+        if(!Categories.Contains(category))return Results.NotFound();
+        var item=await db.EmployeeWorkspaceItems.FirstOrDefaultAsync(x=>x.Id==id&&x.TenantId==tenantId&&x.Category==category.ToLowerInvariant(),ct);
+        if(item is null)return Results.NotFound();
+        try{item.Transition(request.Status);await db.SaveChangesAsync(ct);}
+        catch(InvalidOperationException){return Results.Conflict(new{code="invalid_transition",message="The requested workflow transition is not allowed."});}
+        return Results.Ok(new{id=item.Id,status=item.Status,updatedAt=item.UpdatedAt});
     }
 
     private static async Task<IResult> PublishNotification(PublishEmployeeNotificationRequest request,AppDbContext db,ICurrentActor actor,CancellationToken ct)
