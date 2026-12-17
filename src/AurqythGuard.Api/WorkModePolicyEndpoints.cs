@@ -36,7 +36,7 @@ public static class WorkModePolicyEndpoints
         ICurrentActor actor, CancellationToken ct)
     {
         if (actor.TenantId is not Guid tenantId || actor.UserId is not Guid userId) return Results.Forbid();
-        if (!Enum.TryParse<WorkMode>(request.Mode, true, out var mode))
+        if (!Enum.TryParse<WorkMode>(request.Mode, true, out var mode) || !Enum.IsDefined(mode))
             return Results.BadRequest(new { code = "invalid_mode", message = "Mode must be OnSite, Remote or Hybrid." });
         if (request.BranchId is not null && !await db.Branches.AnyAsync(x => x.Id == request.BranchId && x.TenantId == tenantId, ct))
             return Results.NotFound();
