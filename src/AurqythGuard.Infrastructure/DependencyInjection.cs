@@ -1,6 +1,9 @@
 using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Infrastructure.Persistence;
 using AurqythGuard.Infrastructure.Security;
+using AurqythGuard.Infrastructure.Notifications;
+using AurqythGuard.Infrastructure.Persistence;
+using Microsoft.Extensions.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,6 +30,9 @@ public static class DependencyInjection
         services.AddSingleton(jwt);
         services.AddScoped<ITokenService, TokenService>();
         services.AddScoped<SessionService>();
+        services.AddScoped<AuditWriter>();
+        services.AddSingleton<INotificationSender, LoggingNotificationSender>();
+        services.AddHostedService<NotificationOutboxWorker>();
         return services;
     }
 }
