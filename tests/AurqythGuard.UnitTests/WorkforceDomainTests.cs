@@ -146,4 +146,35 @@ public sealed class WorkforceDomainTests
         Assert.Equal(new TimeOnly(10, 0), item.StartTime);
         Assert.Equal(new TimeOnly(14, 0), item.EndTime);
     }
+
+    [Fact]
+    public void WorkModePolicy_OnSiteRequiresZeroRemoteDays()
+    {
+        Assert.Throws<ArgumentException>(() => new WorkModePolicy(Guid.NewGuid(), null, null,
+            WorkMode.OnSite, 1, new DateOnly(2026, 12, 1), null, "Office policy", Guid.NewGuid()));
+    }
+
+    [Fact]
+    public void WorkModePolicy_HybridAllowsOneToSixRemoteDays()
+    {
+        var policy = new WorkModePolicy(Guid.NewGuid(), null, null, WorkMode.Hybrid, 3,
+            new DateOnly(2026, 12, 1), new DateOnly(2027, 1, 31), "Hybrid schedule", Guid.NewGuid());
+        Assert.Equal(3, policy.RemoteDaysPerWeek);
+        Assert.Equal(WorkMode.Hybrid, policy.Mode);
+    }
+
+    [Fact]
+    public void WorkModePolicy_RejectsInvalidEffectiveRange()
+    {
+        Assert.Throws<ArgumentException>(() => new WorkModePolicy(Guid.NewGuid(), null, null,
+            WorkMode.Remote, 7, new DateOnly(2026, 12, 31), new DateOnly(2026, 12, 1),
+            "Remote policy", Guid.NewGuid()));
+    }
+
+    [Fact]
+    public void WorkModePolicy_RemoteRequiresSevenRemoteDays()
+    {
+        Assert.Throws<ArgumentException>(() => new WorkModePolicy(Guid.NewGuid(), null, null,
+            WorkMode.Remote, 5, new DateOnly(2026, 12, 1), null, "Remote policy", Guid.NewGuid()));
+    }
 }
