@@ -33,7 +33,8 @@ services:
       Jwt__SigningKey: ${Jwt__SigningKey:?Set Jwt__SigningKey in .env}
       Jwt__AccessTokenMinutes: ${Jwt__AccessTokenMinutes:-15}
       Jwt__RefreshTokenDays: ${Jwt__RefreshTokenDays:-30}
-      Bootstrap__EnrollmentKey: ${Bootstrap__EnrollmentKey:?Set Bootstrap__EnrollmentKey in .env}
+      Bootstrap__Enabled: ${Bootstrap__Enabled:-true}
+      Bootstrap__EnrollmentKey: ${Bootstrap__EnrollmentKey:-}
       Cors__AllowedOrigins__0: ${Cors__AllowedOrigins__0:?Set Cors__AllowedOrigins__0 in .env}
       ForwardedHeaders__KnownProxies__0: ${ForwardedHeaders__KnownProxies__0:-127.0.0.1}
       Notifications__WebhookUrl: ${Notifications__WebhookUrl:-}
