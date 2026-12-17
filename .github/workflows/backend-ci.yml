@@ -15,11 +15,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Show resolved dependency graph
+      - name: Restore packages without audit to inspect the graph
         run: |
           dotnet restore AurqythGuard.sln -p:NuGetAudit=false
-          dotnet list AurqythGuard.sln package --include-transitive
-      - name: Restore with security audit
+          dotnet list AurqythGuard.sln package --include-transitive --no-restore
+      - name: Restore with NuGet security audit
         run: dotnet restore AurqythGuard.sln
       - name: Build
         run: dotnet build AurqythGuard.sln --configuration Release --no-restore
