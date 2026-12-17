@@ -1183,14 +1183,21 @@ public static class Endpoints
                               employeeName = employee.FirstName + " " + employee.LastName,
                               branchId = branch.Id,
                               branchName = branch.Name,
-                              dayOfWeek = schedule.DayOfWeek.ToString(),
-                              startTime = schedule.StartTime.ToString(),
-                              endTime = schedule.EndTime.ToString(),
+                              dayOfWeek = schedule.DayOfWeek,
+                              startTime = schedule.StartTime,
+                              endTime = schedule.EndTime,
                               timeZoneId = schedule.TimeZoneId,
-                              crossesMidnight = schedule.CrossesMidnight,
-                              status = "Active"
+                              crossesMidnight = schedule.CrossesMidnight
                           }).ToListAsync(ct);
-        return Results.Ok(new { items = rows });
+        var items = rows.Select(x => new
+        {
+            x.id, x.employeeId, x.employeeName, x.branchId, x.branchName,
+            dayOfWeek = x.dayOfWeek.ToString(),
+            startTime = x.startTime.ToString("HH:mm"),
+            endTime = x.endTime.ToString("HH:mm"),
+            x.timeZoneId, x.crossesMidnight, status = "Active"
+        });
+        return Results.Ok(new { items });
     }
 
     private static async Task<IResult> DashboardOverview(AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
