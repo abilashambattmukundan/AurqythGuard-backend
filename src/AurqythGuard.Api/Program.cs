@@ -132,7 +132,6 @@ if(!app.Environment.IsDevelopment())
     app.UseHsts();
     app.UseHttpsRedirection();
 }
-app.UseCors("ApiCors");
 app.Use(async (context, next) =>
 {
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
@@ -141,6 +140,7 @@ app.Use(async (context, next) =>
     await next();
 });
 app.UseRouting();
+app.UseCors("ApiCors");
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
