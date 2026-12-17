@@ -24,6 +24,7 @@ public static class Endpoints
         api.MapGet("/health", () => Results.Ok(new { status = "ok", service = "aurqythguard-api", utc = DateTimeOffset.UtcNow })).AllowAnonymous();
         api.MapPost("/identity/bootstrap-owner", BootstrapTenantOwner).AllowAnonymous().RequireRateLimiting("bootstrap");
         api.MapPost("/identity/login", Login).AllowAnonymous().RequireRateLimiting("auth");
+        api.MapPost("/identity/entra", EntraLogin).RequireAuthorization("entra-admin").RequireRateLimiting("auth");
         api.MapPost("/identity/refresh", Refresh).AllowAnonymous().RequireRateLimiting("auth");
         api.MapPost("/identity/logout", Logout).RequireAuthorization();
         api.MapPost("/identity/mfa/enroll", EnrollMfa).RequireAuthorization();
@@ -502,6 +503,8 @@ public static class Endpoints
         var user = await db.Users.FirstOrDefaultAsync(
             x => x.TenantId == tenant.Id && x.NormalizedEmail == request.Email.Trim().ToUpperInvariant() && x.IsActive, ct);
         if (user is null) return Results.Unauthorized();
+        var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
+        if (AuthenticationPolicy.RequiresEntra(roles)) return Results.Unauthorized();
         var loginNow=DateTimeOffset.UtcNow;
         if(user.IsLocked(loginNow)) return Results.Unauthorized();
         if(!PasswordHashing.Verify(request.Password,user.PasswordHash))
@@ -517,7 +520,6 @@ public static class Endpoints
             return Results.Unauthorized();
         }
 
-        var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
         var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions);
         var refreshExpiry = DateTimeOffset.UtcNow.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90));
         var issued = await sessions.CreateAsync(user.TenantId, user.Id, refreshExpiry,
@@ -530,6 +532,26 @@ public static class Endpoints
         if (webClient) SetRefreshCookie(context, issued.RawToken, refreshExpiry);
         return Results.Ok(new LoginResponse(pair.AccessToken, pair.AccessTokenExpiresAt,
             webClient ? null : issued.RawToken, webClient ? null : refreshExpiry));
+    }
+
+    private static async Task<IResult> EntraLogin(AppDbContext db, ITokenService tokens, SessionService sessions,
+        JwtOptions jwt, HttpContext context, CancellationToken ct)
+    {
+        var objectId = context.User.FindFirst("oid")?.Value;
+        var entraTenantId = context.User.FindFirst("tid")?.Value;
+        if (string.IsNullOrWhiteSpace(objectId) || string.IsNullOrWhiteSpace(entraTenantId)) return Results.Unauthorized();
+        var user = await db.Users.FirstOrDefaultAsync(x => x.EntraObjectId == objectId && x.EntraTenantId == entraTenantId && x.IsActive, ct);
+        if (user is null) return Results.Unauthorized();
+        var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
+        if (!AuthenticationPolicy.RequiresEntra(roles)) return Results.Forbid();
+        var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions);
+        var refreshExpiry = DateTimeOffset.UtcNow.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90));
+        var issued = await sessions.CreateAsync(user.TenantId, user.Id, refreshExpiry,
+            context.Request.Headers["X-Device-Id"].FirstOrDefault(), context.Request.Headers["User-Agent"].ToString(),
+            context.Connection.RemoteIpAddress?.ToString(), ct);
+        user.RecordLogin(); await db.SaveChangesAsync(ct);
+        SetRefreshCookie(context, issued.RawToken, refreshExpiry);
+        return Results.Ok(new LoginResponse(pair.AccessToken, pair.AccessTokenExpiresAt, null, null));
     }
 
     private static async Task<IResult> Refresh(RefreshRequest request, AppDbContext db, ITokenService tokens,
