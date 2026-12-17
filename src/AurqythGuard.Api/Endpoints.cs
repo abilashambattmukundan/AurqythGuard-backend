@@ -1,0 +1,123 @@
+using System.Security.Cryptography;
+using System.Text;
+using AurqythGuard.Api.Api;
+using AurqythGuard.Application.Abstractions;
+using AurqythGuard.Domain.Attendance;
+using AurqythGuard.Domain.Employees;
+using AurqythGuard.Domain.Organization;
+using AurqythGuard.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+namespace AurqythGuard.Api;
+public static class Endpoints
+{
+    public static IEndpointRouteBuilder MapAurqythGuardEndpoints(this IEndpointRouteBuilder app)
+    {
+        var api = app.MapGroup("/api/v1");
+        api.MapGet("/health", () => Results.Ok(new { status = "ok", service = "aurqythguard-api", utc = DateTimeOffset.UtcNow })).AllowAnonymous();
+        api.MapPost("/identity/login", Login).AllowAnonymous();
+        api.MapGet("/identity/me", (ICurrentActor actor) => actor.IsAuthenticated
+            ? Results.Ok(new { userId = actor.UserId, tenantId = actor.TenantId, employeeId = actor.EmployeeId })
+            : Results.Unauthorized()).RequireAuthorization();
+        api.MapPost("/tenants", CreateTenant).RequireAuthorization("permission:tenant.manage");
+        api.MapPost("/branches", CreateBranch).RequireAuthorization("permission:branch.manage");
+        api.MapPost("/employees", CreateEmployee).RequireAuthorization("permission:employee.manage");
+        api.MapGet("/employees", ListEmployees).RequireAuthorization("permission:employee.read");
+        api.MapPost("/attendance/events", RecordAttendance).RequireAuthorization("permission:attendance.record");
+        api.MapGet("/attendance/me", MyAttendance).RequireAuthorization();
+        api.MapPost("/attendance/qr-challenges", CreateQrChallenge).RequireAuthorization("permission:attendance.qr.issue");
+        api.MapPost("/attendance/qr-redeem", RedeemQr).RequireAuthorization("permission:attendance.record");
+        return app;
+    }
+    private static async Task<IResult> Login(LoginRequest request, AppDbContext db, ITokenService tokens, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password)) return Results.BadRequest(new ApiError("invalid_credentials", "Email and password are required.", null));
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.NormalizedEmail == request.Email.Trim().ToUpperInvariant() && x.IsActive, ct);
+        if (user is null || new PasswordHasher<object>().VerifyHashedPassword(new object(), user.PasswordHash, request.Password) == PasswordVerificationResult.Failed) return Results.Unauthorized();
+        var token = tokens.Create(user.Id, user.TenantId, user.EmployeeId, [], []);
+        return Results.Ok(new LoginResponse(token.AccessToken, token.AccessTokenExpiresAt, token.RefreshToken, token.RefreshTokenExpiresAt));
+    }
+    private static async Task<IResult> CreateTenant(CreateTenantRequest request, AppDbContext db, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Code)) return Results.BadRequest(new ApiError("validation", "Name and code are required.", null));
+        var tenant = new Tenant(request.Name, request.Code); db.Tenants.Add(tenant); await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/tenants/{tenant.Id}", new { tenant.Id, tenant.Name, tenant.Code });
+    }
+    private static async Task<IResult> CreateBranch(CreateBranchRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        try { _ = TimeZoneInfo.FindSystemTimeZoneById(request.TimeZoneId); } catch (TimeZoneNotFoundException) { return Results.BadRequest(new ApiError("invalid_timezone", "Unknown time zone.", null)); }
+        var branch = new Branch(actor.TenantId.Value, request.Name, request.Code, request.TimeZoneId);
+        db.Branches.Add(branch); await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/branches/{branch.Id}", new { branch.Id, branch.Name, branch.Code });
+    }
+    private static async Task<IResult> CreateEmployee(CreateEmployeeRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var branch = await db.Branches.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == actor.TenantId && x.IsActive, ct);
+        if (branch is null) return Results.Conflict(new ApiError("branch_required", "Create an active branch before employees.", null));
+        var employee = new Employee(actor.TenantId.Value, branch.Id, request.EmployeeCode, request.FirstName, request.LastName, request.Email, request.Phone);
+        db.Employees.Add(employee); await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/employees/{employee.Id}", new { employee.Id, employee.EmployeeCode, employee.FullName, employee.Email });
+    }
+    private static async Task<IResult> ListEmployees(AppDbContext db, ICurrentActor actor, int page = 1, int pageSize = 25, CancellationToken ct = default)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        page = Math.Max(1, page); pageSize = Math.Clamp(pageSize, 1, 100);
+        var query = db.Employees.AsNoTracking().Where(x => x.TenantId == actor.TenantId);
+        var total = await query.CountAsync(ct);
+        var items = await query.OrderBy(x => x.EmployeeCode).Skip((page-1)*pageSize).Take(pageSize)
+            .Select(x => new { x.Id, x.EmployeeCode, x.FirstName, x.LastName, x.Email, status = x.Status.ToString() }).ToListAsync(ct);
+        return Results.Ok(new { page, pageSize, total, items });
+    }
+    private static async Task<IResult> RecordAttendance(AttendanceEventRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
+        if (!Enum.TryParse<AttendanceEventType>(request.EventType, true, out var type) || !Enum.TryParse<AttendanceSource>(request.Source, true, out var source)) return Results.BadRequest(new ApiError("invalid_event", "Unknown attendance event or source.", null));
+        var existing = await db.AttendanceRecords.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId && x.IdempotencyKey == request.IdempotencyKey, ct);
+        if (existing is not null) return Results.Ok(new AttendanceResponse(existing.Id, existing.EventType.ToString(), existing.OccurredAt, existing.Status.ToString(), true));
+        var record = new AttendanceRecord(actor.TenantId.Value, Guid.Empty, actor.EmployeeId.Value, type, request.OccurredAt, source, request.IdempotencyKey, request.Latitude, request.Longitude, request.AccuracyMeters, request.EvidenceReference);
+        if (request.OccurredAt > DateTimeOffset.UtcNow.AddMinutes(5) || request.OccurredAt < DateTimeOffset.UtcNow.AddDays(-7)) record.FlagForReview("Timestamp outside allowed sync window.");
+        db.AttendanceRecords.Add(record);
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateException)
+        {
+            db.ChangeTracker.Clear();
+            var duplicate = await db.AttendanceRecords.AsNoTracking().FirstAsync(x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId && x.IdempotencyKey == request.IdempotencyKey, ct);
+            return Results.Ok(new AttendanceResponse(duplicate.Id, duplicate.EventType.ToString(), duplicate.OccurredAt, duplicate.Status.ToString(), true));
+        }
+        return Results.Created($"/api/v1/attendance/events/{record.Id}", new AttendanceResponse(record.Id, record.EventType.ToString(), record.OccurredAt, record.Status.ToString(), false));
+    }
+    private static async Task<IResult> MyAttendance(AppDbContext db, ICurrentActor actor, DateOnly? from, DateOnly? to, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
+        var start = from ?? DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-30)); var end = to ?? DateOnly.FromDateTime(DateTime.UtcNow);
+        if (end < start || end.DayNumber - start.DayNumber > 93) return Results.BadRequest(new ApiError("invalid_range", "Date range must be no more than 94 days.", null));
+        var lower = start.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc); var upper = end.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var records = await db.AttendanceRecords.AsNoTracking().Where(x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId && x.OccurredAt >= lower && x.OccurredAt < upper).OrderBy(x => x.OccurredAt).ToListAsync(ct);
+        return Results.Ok(records);
+    }
+    private static async Task<IResult> CreateQrChallenge(CreateQrChallengeRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        if (!await db.Branches.AnyAsync(x => x.Id == request.BranchId && x.TenantId == actor.TenantId, ct)) return Results.NotFound();
+        var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+','-').Replace('/','_');
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+        var challenge = new QrChallenge(actor.TenantId.Value, request.BranchId, hash, DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(request.LifetimeSeconds, 15, 120)));
+        db.QrChallenges.Add(challenge); await db.SaveChangesAsync(ct);
+        return Results.Ok(new QrChallengeResponse(token, challenge.ExpiresAt));
+    }
+    private static async Task<IResult> RedeemQr(RedeemQrRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.Token)));
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var challenge = await db.QrChallenges.FirstOrDefaultAsync(x => x.TenantId == actor.TenantId && x.BranchId == request.BranchId && x.TokenHash == hash, ct);
+        if (challenge is null || !challenge.TryRedeem(actor.EmployeeId.Value, DateTimeOffset.UtcNow)) return Results.Conflict(new ApiError("qr_expired_or_used", "QR challenge invalid, expired or already redeemed.", null));
+        var eventRecord = new AttendanceRecord(actor.TenantId.Value, request.BranchId, actor.EmployeeId.Value, AttendanceEventType.CheckIn, request.OccurredAt, AttendanceSource.Qr, request.IdempotencyKey, null, null, null, null);
+        db.AttendanceRecords.Add(eventRecord);
+        try { await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); }
+        catch (DbUpdateException) { await tx.RollbackAsync(ct); return Results.Conflict(new ApiError("attendance_conflict", "QR redemption conflict.", null)); }
+        return Results.Created($"/api/v1/attendance/events/{eventRecord.Id}", new AttendanceResponse(eventRecord.Id, eventRecord.EventType.ToString(), eventRecord.OccurredAt, eventRecord.Status.ToString(), false));
+    }
+}
