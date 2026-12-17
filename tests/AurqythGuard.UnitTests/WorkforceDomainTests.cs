@@ -1,5 +1,6 @@
 using AurqythGuard.Domain.Attendance;
 using AurqythGuard.Domain.Crm;
+using AurqythGuard.Domain.Crm;
 using AurqythGuard.Domain.Identity;
 using AurqythGuard.Domain.Notifications;
 using AurqythGuard.Domain.Operations;
@@ -210,4 +211,29 @@ public sealed class WorkforceDomainTests
             Guid.NewGuid(), DateTimeOffset.UtcNow, " "));
     }
 
+    [Fact]
+    public void Lead_NormalizesContactDataAndStartsNew()
+    {
+        var lead = new Lead(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), " Acme Ltd ",
+            " Jane Doe ", " JANE@EXAMPLE.COM ", " 123 ", " Referral ", " Initial contact ");
+        Assert.Equal("Acme Ltd", lead.CompanyName);
+        Assert.Equal("jane@example.com", lead.Email);
+        Assert.Equal(LeadStatus.New, lead.Status);
+    }
+
+    [Fact]
+    public void Lead_ConvertedLeadCannotBeReopened()
+    {
+        var lead = new Lead(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Acme Ltd",
+            "Jane Doe", null, null, "Referral", "");
+        lead.ChangeStatus(LeadStatus.Converted);
+        Assert.Throws<InvalidOperationException>(() => lead.ChangeStatus(LeadStatus.Contacted));
+    }
+
+    [Fact]
+    public void LeadFollowUp_RequiresNotes()
+    {
+        Assert.Throws<ArgumentException>(() => new LeadFollowUp(Guid.NewGuid(), Guid.NewGuid(),
+            Guid.NewGuid(), DateTimeOffset.UtcNow, " "));
+    }
 }
