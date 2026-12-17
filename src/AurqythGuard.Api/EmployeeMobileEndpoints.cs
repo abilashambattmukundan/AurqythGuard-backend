@@ -320,6 +320,7 @@ public static class EmployeeMobileEndpoints
         if(!Categories.Contains(category))return Results.NotFound();
         var item=await db.EmployeeWorkspaceItems.FirstOrDefaultAsync(x=>x.Id==id&&x.TenantId==tenantId&&x.Category==category.ToLowerInvariant(),ct);
         if(item is null)return Results.NotFound();
+        if(new[]{"customer-verifications","visit-evidence","privacy-preferences","document-signatures"}.Contains(category,StringComparer.OrdinalIgnoreCase))return Results.Forbid();
         try{item.Transition(request.Status);await db.SaveChangesAsync(ct);}
         catch(InvalidOperationException){return Results.Conflict(new{code="invalid_transition",message="The requested workflow transition is not allowed."});}
         return Results.Ok(new{id=item.Id,status=item.Status,updatedAt=item.UpdatedAt});
