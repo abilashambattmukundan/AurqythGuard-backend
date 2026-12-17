@@ -87,7 +87,7 @@ builder.Services.AddCors(options =>
     var origins=builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
     options.AddPolicy("ApiCors", policy =>
     {
-        if(origins.Length>0) policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod();
+        if(origins.Length>0) policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod().AllowCredentials();
     });
 });
 builder.Services.AddAuthorization(options =>
