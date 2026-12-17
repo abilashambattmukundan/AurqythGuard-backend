@@ -38,3 +38,4 @@ public sealed record CreatePayrollRequest(Guid EmployeeId, int Year, int Month, 
 public sealed record CreateDocumentMetadataRequest(Guid EmployeeId, string Name, string ContentType, string StorageKey, long SizeBytes);
 
 public sealed record MfaEnrollmentResponse(string Secret,string ProvisioningUri);
+public sealed record MfaDisableRequest(string Code);
