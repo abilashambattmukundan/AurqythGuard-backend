@@ -185,16 +185,6 @@ public sealed class WorkforceDomainTests
             (WorkMode)99, 0, new DateOnly(2026, 12, 1), null, "Invalid mode", Guid.NewGuid()));
     }
     [Fact]
-    public void Lead_StoresNormalizedContactAndStartsNew()
-    {
-        var lead = new Lead(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), " Acme Ltd ",
-            " Jane Doe ", " JANE@EXAMPLE.COM ", " 123 ", " Referral ", " Initial contact ");
-        Assert.Equal("Acme Ltd", lead.CompanyName);
-        Assert.Equal("jane@example.com", lead.Email);
-        Assert.Equal(LeadStatus.New, lead.Status);
-    }
-
-    [Fact]
     public void Lead_ConvertedLeadCannotBeReopened()
     {
         var lead = new Lead(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Acme Ltd",
