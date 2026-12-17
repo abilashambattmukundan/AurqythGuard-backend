@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Security.Cryptography;
 using System.Net.Mail;
+using Microsoft.AspNetCore.DataProtection;
 using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Domain.Operations;
 using AurqythGuard.Domain.Notifications;
@@ -21,6 +22,7 @@ public sealed record VerifyCustomerCodeRequest(string Code);
 public sealed record DocumentAcknowledgementRequest(bool Acknowledge,string ConsentText);
 public sealed record VisitLocationRequest(double Latitude,double Longitude,double AccuracyMeters,DateTimeOffset CapturedAt,string Event);
 public sealed record EmployeePrivacyRequest(bool LocationForAttendance,bool LocationForVisits,bool PushNotifications,bool ProductUpdates);
+public sealed record PushTokenRequest(string DeviceId,string Platform,string Token);
 
 public static class EmployeeMobileEndpoints
 {
@@ -61,6 +63,9 @@ public static class EmployeeMobileEndpoints
         group.MapPost("/documents/me/{documentId:guid}/acknowledge",AcknowledgeDocument);
         group.MapGet("/privacy/me",GetPrivacy);
         group.MapPut("/privacy/me",SetPrivacy);
+        group.MapPost("/devices/push-token",RegisterPushToken);
+        group.MapGet("/devices/push-token/me",ListPushTokens);
+        group.MapDelete("/devices/push-token/me/{deviceId}",RevokePushToken);
         return app;
     }
 
@@ -288,6 +293,44 @@ public static class EmployeeMobileEndpoints
         return stream is null?Results.NotFound():Results.File(stream,document.ContentType,document.Name);
     }
 
+
+
+    private static async Task<IResult> RegisterPushToken(PushTokenRequest request,AppDbContext db,ICurrentActor actor,
+        IDataProtectionProvider protection,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        var deviceId=(request.DeviceId??"").Trim();
+        var platform=(request.Platform??"").Trim().ToLowerInvariant();
+        var token=(request.Token??"").Trim();
+        if(deviceId.Length is <3 or >128||platform is not ("android" or "ios")||token.Length is <20 or >4096)
+            return Results.BadRequest(new{code="invalid_push_registration",message="Device, platform and push token are invalid."});
+        var protectedToken=protection.CreateProtector("AurqythGuard.EmployeePushToken.v1").Protect(token);
+        var registration=await db.EmployeePushRegistrations.FirstOrDefaultAsync(x=>x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.DeviceId==deviceId,ct);
+        if(registration is null){registration=new EmployeePushRegistration(tenantId,employeeId,deviceId,platform,protectedToken);db.EmployeePushRegistrations.Add(registration);}
+        else{
+            if(!string.Equals(registration.Platform,platform,StringComparison.Ordinal))return Results.Conflict(new{code="device_platform_mismatch",message="This device identifier is already registered for another platform."});
+            registration.Register(protectedToken);
+        }
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new{id=registration.Id,deviceId=registration.DeviceId,platform=registration.Platform,lastRegisteredAt=registration.LastRegisteredAt});
+    }
+
+    private static async Task<IResult> ListPushTokens(AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        var items=await db.EmployeePushRegistrations.AsNoTracking().Where(x=>x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.RevokedAt==null)
+            .OrderByDescending(x=>x.LastRegisteredAt).Select(x=>new{id=x.Id,deviceId=x.DeviceId,platform=x.Platform,lastRegisteredAt=x.LastRegisteredAt}).ToListAsync(ct);
+        return Results.Ok(new{items});
+    }
+
+    private static async Task<IResult> RevokePushToken(string deviceId,AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    {
+        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        var item=await db.EmployeePushRegistrations.FirstOrDefaultAsync(x=>x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.DeviceId==deviceId,ct);
+        if(item is null)return Results.NotFound();
+        item.Revoke();await db.SaveChangesAsync(ct);
+        return Results.NoContent();
+    }
 
     private static async Task<IResult> MyAttendanceExceptions(AppDbContext db,ICurrentActor actor,CancellationToken ct)
     {
