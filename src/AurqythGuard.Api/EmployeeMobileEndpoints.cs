@@ -199,7 +199,7 @@ public static class EmployeeMobileEndpoints
         ICurrentActor actor,AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,CancellationToken ct)
     {
         if(!Scope(actor,out var tenantId,out var employeeId)||actor.UserId is not Guid userId)return Results.Forbid();
-        if(file is null||file.Length<=0||file.Length>15*1024*1024||(caption?.Trim().Length??0)>180)return Results.BadRequest(new{code="invalid_file",message="Evidence must be between 1 byte and 15 MB and caption must not exceed 180 characters."});
+        if(file is null||file.Length<=0||file.Length>15*1024*1024||Path.GetFileName(file.FileName).Length>240||(caption?.Trim().Length??0)>180)return Results.BadRequest(new{code="invalid_file",message="Evidence must be between 1 byte and 15 MB and caption must not exceed 180 characters."});
         var visit=await db.Visits.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==visitId&&x.TenantId==tenantId&&x.EmployeeId==employeeId,ct);
         if(visit is null)return Results.NotFound();
         var signatures=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase){
@@ -249,7 +249,7 @@ public static class EmployeeMobileEndpoints
         AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,CancellationToken ct)
     {
         if(!Scope(actor,out var tenantId,out var employeeId)||actor.UserId is not Guid userId)return Results.Forbid();
-        if(file is null||file.Length<=0||file.Length>15*1024*1024)return Results.BadRequest(new{code="invalid_file",message="Receipt must be between 1 byte and 15 MB."});
+        if(file is null||file.Length<=0||file.Length>15*1024*1024||Path.GetFileName(file.FileName).Length>240)return Results.BadRequest(new{code="invalid_file",message="Receipt must be between 1 byte and 15 MB with a filename up to 240 characters."});
         var claim=await db.ExpenseClaims.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==expenseId&&x.TenantId==tenantId&&x.EmployeeId==employeeId,ct);
         if(claim is null)return Results.NotFound();
         var signatures=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase){
@@ -486,6 +486,7 @@ public static class EmployeeMobileEndpoints
         if(actor.TenantId is not Guid tenantId||actor.UserId is not Guid userId)return Results.Forbid();
         var item=await db.EmployeeRequests.FirstOrDefaultAsync(x=>x.Id==requestId&&x.TenantId==tenantId,ct);
         if(item is null)return Results.NotFound();
+        if((request.Note??"").Length>1000)return Results.BadRequest(new{code="note_too_long",message="Resolution note must not exceed 1000 characters."});
         try{item.Resolve(userId,request.Approve,request.Note);await db.SaveChangesAsync(ct);}
         catch(InvalidOperationException){return Results.Conflict(new{code="already_resolved",message="This request is no longer awaiting review."});}
         return Results.Ok(new{id=item.Id,status=item.State.ToString(),item.ResolvedBy,item.ResolutionNote});
