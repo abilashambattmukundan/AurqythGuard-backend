@@ -178,6 +178,7 @@ app.MapScheduleExceptionEndpoints();
 app.MapWorkModePolicyEndpoints();
 app.MapCrmLeadEndpoints();
 app.MapAttendanceExceptionEndpoints();
+app.MapEmployeeMobileEndpoints();
 app.Run();
 
 public partial class Program;
