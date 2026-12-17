@@ -49,8 +49,8 @@ public static class EmployeeMobileEndpoints
         group.MapPost("/notifications",PublishNotification).RequireAuthorization("permission:employee.manage");
         group.MapGet("/requests/me",MyRequests);
         group.MapPost("/requests/me",CreateRequest);
-        group.MapPost("/customer-verifications/challenges",CreateCustomerVerification);
-        group.MapPost("/customer-verifications/{id:guid}/verify",VerifyCustomer);
+        group.MapPost("/customer-verifications/challenges",CreateCustomerVerification).RequireRateLimiting("auth");
+        group.MapPost("/customer-verifications/{id:guid}/verify",VerifyCustomer).RequireRateLimiting("auth");
         group.MapPost("/documents/me/{documentId:guid}/acknowledge",AcknowledgeDocument);
         group.MapGet("/privacy/me",GetPrivacy);
         group.MapPut("/privacy/me",SetPrivacy);
