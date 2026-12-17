@@ -66,39 +66,38 @@ var jwt = new JwtOptions
 };
 builder.Services.AddSingleton(jwt);
 builder.Services.AddInfrastructure(builder.Configuration);
+var authentication = builder.Services.AddAuthentication(options =>
+{
+    options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+    options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+});
 if (Encoding.UTF8.GetByteCount(jwt.SigningKey) >= 32)
 {
-    var authentication = builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-        .AddJwtBearer(options =>
-        {
-            options.TokenValidationParameters = new TokenValidationParameters
-            {
-                ValidateIssuer = true, ValidIssuer = jwt.Issuer,
-                ValidateAudience = true, ValidAudience = jwt.Audience,
-                ValidateIssuerSigningKey = true, IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.SigningKey)),
-                ValidateLifetime = true, ClockSkew = TimeSpan.FromSeconds(30),
-                NameClaimType = ClaimTypes.NameIdentifier, RoleClaimType = ClaimTypes.Role
-            };
-        });
-    var entraTenantId = builder.Configuration["Entra:TenantId"] ?? "organizations";
-    var entraClientId = builder.Configuration["Entra:ClientId"] ?? "missing-client-id";
-    authentication.AddJwtBearer("Entra", options =>
+    authentication.AddJwtBearer(JwtBearerDefaults.AuthenticationScheme, options =>
     {
-        options.Authority = $"https://login.microsoftonline.com/{entraTenantId}/v2.0";
-        options.Audience = entraClientId;
-        options.MapInboundClaims = false;
         options.TokenValidationParameters = new TokenValidationParameters
         {
-            ValidateIssuer = true, ValidateAudience = true, ValidAudience = entraClientId,
-            ValidateLifetime = true, ValidateIssuerSigningKey = true, NameClaimType = "name"
+            ValidateIssuer = true, ValidIssuer = jwt.Issuer,
+            ValidateAudience = true, ValidAudience = jwt.Audience,
+            ValidateIssuerSigningKey = true, IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.SigningKey)),
+            ValidateLifetime = true, ClockSkew = TimeSpan.FromSeconds(30),
+            NameClaimType = ClaimTypes.NameIdentifier, RoleClaimType = ClaimTypes.Role
         };
     });
 }
-else
+var entraTenantId = builder.Configuration["Entra:TenantId"] ?? "organizations";
+var entraClientId = builder.Configuration["Entra:ClientId"] ?? "missing-client-id";
+authentication.AddJwtBearer("Entra", options =>
 {
-    // The service will start for health diagnostics but cannot validate bearer tokens until configured.
-    builder.Services.AddAuthentication();
-}
+    options.Authority = $"https://login.microsoftonline.com/{entraTenantId}/v2.0";
+    options.Audience = entraClientId;
+    options.MapInboundClaims = false;
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true, ValidateAudience = true, ValidAudience = entraClientId,
+        ValidateLifetime = true, ValidateIssuerSigningKey = true, NameClaimType = "name"
+    };
+});
 builder.Services.AddCors(options =>
 {
     var origins=builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
