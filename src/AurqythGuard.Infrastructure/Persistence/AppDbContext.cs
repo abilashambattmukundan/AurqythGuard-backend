@@ -21,8 +21,25 @@ m.Entity<ExpenseClaim>(e=>{e.ToTable("expense_claims");e.HasKey(x=>x.Id);e.HasIn
 m.Entity<AuditEntry>(e=>{e.ToTable("audit_entries");e.HasKey(x=>x.Id);e.HasIndex(x=>new{x.TenantId,x.CreatedAt});e.Property(x=>x.Action).HasMaxLength(100);e.Property(x=>x.ResourceType).HasMaxLength(100);e.Property(x=>x.ResourceId).HasMaxLength(128);e.Property(x=>x.CorrelationId).HasMaxLength(128);});
 foreach (var entityType in m.Model.GetEntityTypes())
 {
+    foreach (var property in entityType.GetProperties())
+    {
+        property.SetColumnName(ToSnakeCase(property.Name));
+    }
     var version = entityType.FindProperty(nameof(AurqythGuard.Domain.Common.Entity.Version));
     if (version is not null) version.IsConcurrencyToken = true;
+}
+
+static string ToSnakeCase(string value)
+{
+    var builder = new System.Text.StringBuilder(value.Length + 8);
+    for (var i = 0; i < value.Length; i++)
+    {
+        var ch = value[i];
+        if (char.IsUpper(ch) && i > 0 && (char.IsLower(value[i - 1]) || (i + 1 < value.Length && char.IsLower(value[i + 1]))))
+            builder.Append('_');
+        builder.Append(char.ToLowerInvariant(ch));
+    }
+    return builder.ToString();
 }
 }
 public override Task<int> SaveChangesAsync(CancellationToken ct=default){foreach(var entry in ChangeTracker.Entries().Where(x=>x.State==EntityState.Modified))if(entry.Entity is AurqythGuard.Domain.Common.Entity entity)entity.Touch();return base.SaveChangesAsync(ct);}}
