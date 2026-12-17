@@ -262,21 +262,38 @@ public static class Endpoints
     private static async Task<IResult> AcceptInvitation(AcceptInvitationRequest request,AppDbContext db,CancellationToken ct)
     {
         if(string.IsNullOrWhiteSpace(request.Password)||request.Password.Length<12)return Results.BadRequest(new ApiError("weak_password","Password must be at least 12 characters.",null));
+        await using var transaction=await db.Database.BeginTransactionAsync(ct);
         var hash=SessionService.Hash(request.Token??"");
         var invite=await db.EmployeeInvitations.FirstOrDefaultAsync(x=>x.TokenHash==hash,ct);
         if(invite is null||!invite.IsUsable(DateTimeOffset.UtcNow))return Results.Unauthorized();
         var employee=await db.Employees.FirstOrDefaultAsync(x=>x.Id==invite.EmployeeId&&x.TenantId==invite.TenantId&&x.Email.ToUpper()==invite.Email.ToUpper(),ct);
         if(employee is null)return Results.Unauthorized();
-        if(await db.Users.AnyAsync(x=>x.TenantId==invite.TenantId&&x.EmployeeId==employee.Id,ct))return Results.Conflict();
+        if(await db.Users.AnyAsync(x=>x.TenantId==invite.TenantId&&x.EmployeeId==employee.Id,ct))return Results.Conflict(new ApiError("account_exists","Employee already has an account.",null));
+
         invite.Accept(DateTimeOffset.UtcNow);
-        employee.Activate(DateOnly.FromDateTime(DateTime.UtcNow));\n        var user=new User(invite.TenantId,employee.Id,employee.Email,PasswordHashing.Hash(request.Password),request.DisplayName);
+        employee.Activate(DateOnly.FromDateTime(DateTime.UtcNow));
+        var user=new User(invite.TenantId,employee.Id,employee.Email,PasswordHashing.Hash(request.Password),request.DisplayName);
         db.Users.Add(user);
         var defaultRole=await db.Roles.FirstOrDefaultAsync(x=>x.TenantId==invite.TenantId&&x.NormalizedName=="EMPLOYEE",ct);
-        if(defaultRole is null){defaultRole=new Role(invite.TenantId,"Employee","EMPLOYEE","Standard employee access.");db.Roles.Add(defaultRole);await db.SaveChangesAsync(ct);}
+        if(defaultRole is null)
+        {
+            defaultRole=new Role(invite.TenantId,"Employee","EMPLOYEE","Standard employee access.");
+            db.Roles.Add(defaultRole);
+        }
         db.UserRoles.Add(new UserRole(invite.TenantId,user.Id,defaultRole.Id));
-        var employeePermissions=await db.Permissions.Where(x=>x.Code=="attendance.record").ToListAsync(ct);
-        db.RolePermissions.AddRange(employeePermissions.Select(x=>new RolePermission(defaultRole.Id,x.Id)));
-        await db.SaveChangesAsync(ct);
+        var attendancePermission=await db.Permissions.FirstOrDefaultAsync(x=>x.Code=="attendance.record",ct);
+        if(attendancePermission is not null && !await db.RolePermissions.AnyAsync(x=>x.RoleId==defaultRole.Id&&x.PermissionId==attendancePermission.Id,ct))
+            db.RolePermissions.Add(new RolePermission(defaultRole.Id,attendancePermission.Id));
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch(DbUpdateException)
+        {
+            await transaction.RollbackAsync(ct);
+            return Results.Conflict(new ApiError("invitation_already_used","Invitation was consumed or the employee account already exists.",null));
+        }
         return Results.Ok(new{user.Id,message="Invitation accepted. Sign in to continue."});
     }
 
