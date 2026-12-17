@@ -10,7 +10,9 @@ ASP.NET Core API for AurqythGuard workforce operations. This repository is maint
 - JWT access tokens and hashed rotating refresh sessions
 - PBKDF2-SHA256 password hashing, tenant-owner bootstrap, MFA and permission grants
 - Attendance, QR, GPS geofence, schedules, offline batch sync and correction workflows
-- Employee tasks, visits, leave, expenses, payroll records, employee documents and audit history\n- Employee-scoped CRM lead follow-ups, route/campaign/report work records, support tickets, onboarding, schedule views, privacy preferences, document acknowledgements and notification inbox\n- Expiring email possession verification, visit evidence upload/download, reimbursement views and employee payslip PDF output
+- Employee tasks, visits, leave, expenses, payroll records, employee documents and audit history
+- Employee-scoped CRM lead follow-ups, route/campaign/report work records, support tickets, onboarding, schedule views, privacy preferences, document acknowledgements and notification inbox
+- Expiring email possession verification, visit evidence upload/download, reimbursement views and employee payslip PDF output
 - Notification outbox and signed HTTPS webhook adapter
 
 ## Implemented API capabilities
