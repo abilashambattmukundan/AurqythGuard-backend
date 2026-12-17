@@ -88,7 +88,7 @@ public static class EmployeeMobileEndpoints
         var payload=request.Payload is null? "{}":request.Payload.Value.GetRawText();
         if(payload.Length>16000)return Results.BadRequest(new{code="payload_too_large",message="Payload exceeds 16 KB."});
         try{using var _=JsonDocument.Parse(payload);}catch(JsonException){return Results.BadRequest(new{code="invalid_payload",message="Payload must be valid JSON."});}
-        if(new[]{"notifications","customer-verifications","visit-evidence","privacy-preferences"}.Contains(category,StringComparer.OrdinalIgnoreCase))
+        if(new[]{"notifications","customer-verifications","visit-evidence","privacy-preferences","document-signatures"}.Contains(category,StringComparer.OrdinalIgnoreCase))
             return Results.BadRequest(new{code="dedicated_workflow_required",message="This category must use its dedicated secure API workflow."});
         var item=new EmployeeWorkspaceItem(tenantId,employeeId,employee.BranchId,category,request.Title,request.Description??"",payload);
         db.EmployeeWorkspaceItems.Add(item);await db.SaveChangesAsync(ct);
@@ -102,6 +102,9 @@ public static class EmployeeMobileEndpoints
         if(!Categories.Contains(category))return Results.NotFound();
         var item=await db.EmployeeWorkspaceItems.FirstOrDefaultAsync(x=>x.Id==id&&x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.Category==category.ToLowerInvariant(),ct);
         if(item is null)return Results.NotFound();
+        if(category.Equals("support-tickets",StringComparison.OrdinalIgnoreCase)&&request.Status!="Cancelled")return Results.Forbid();
+        if(category.Equals("notifications",StringComparison.OrdinalIgnoreCase)&&request.Status!="Acknowledged")return Results.Forbid();
+        if(new[]{"customer-verifications","visit-evidence","privacy-preferences","document-signatures"}.Contains(category,StringComparer.OrdinalIgnoreCase))return Results.Forbid();
         try{item.Transition(request.Status);await db.SaveChangesAsync(ct);}
         catch(InvalidOperationException){return Results.Conflict(new{code="invalid_transition",message="The requested status transition is not allowed."});}
         return Results.Ok(new{id=item.Id,status=item.Status,updatedAt=item.UpdatedAt});
