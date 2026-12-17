@@ -34,6 +34,33 @@ public sealed class WorkforceDomainTests
         Assert.Throws<InvalidOperationException>(() => payroll.Publish());
     }
 
+
+    [Fact]
+    public void PasswordResetToken_IsSingleUseAndExpires()
+    {
+        var now=DateTimeOffset.UtcNow;
+        var token=new PasswordResetToken(Guid.NewGuid(),Guid.NewGuid(),"hash",now.AddMinutes(30));
+        Assert.True(token.Consume(now));
+        Assert.False(token.Consume(now));
+        Assert.False(token.IsUsable(now));
+    }
+
+    [Fact]
+    public void Invitation_IsSingleUse()
+    {
+        var invitation=new EmployeeInvitation(Guid.NewGuid(),Guid.NewGuid(),"invite@example.test","hash",DateTimeOffset.UtcNow.AddHours(1),Guid.NewGuid());
+        Assert.True(invitation.Accept(DateTimeOffset.UtcNow));
+        Assert.False(invitation.Accept(DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
+    public void MfaRecoveryCode_CannotBeConsumedTwice()
+    {
+        var code=new MfaRecoveryCode(Guid.NewGuid(),Guid.NewGuid(),"hash");
+        Assert.True(code.Consume(DateTimeOffset.UtcNow));
+        Assert.False(code.Consume(DateTimeOffset.UtcNow));
+    }
+
     [Fact]
     public void Geofence_AcceptsLocationWithinRadius()
     {
