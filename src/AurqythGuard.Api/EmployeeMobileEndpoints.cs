@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Security.Cryptography;
 using System.Net.Mail;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Mvc;
 using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Domain.Operations;
 using AurqythGuard.Domain.Notifications;
@@ -192,7 +193,7 @@ public static class EmployeeMobileEndpoints
         return Results.Ok(new{id=challenge.Id,status="Verified",verifiedAt=DateTimeOffset.UtcNow});
     }
 
-    private static async Task<IResult> UploadVisitEvidence(Guid visitId,IFormFile file,AppDbContext db,
+    private static async Task<IResult> UploadVisitEvidence(Guid visitId,IFormFile file,[FromForm] string? caption,AppDbContext db,
         ICurrentActor actor,AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,CancellationToken ct)
     {
         if(!Scope(actor,out var tenantId,out var employeeId)||actor.UserId is not Guid userId)return Results.Forbid();
@@ -212,7 +213,8 @@ public static class EmployeeMobileEndpoints
             var document=new EmployeeDocument(tenantId,employeeId,Path.GetFileName(file.FileName),file.ContentType,key,bytes.Length,userId);
             db.EmployeeDocuments.Add(document);
             var payload=JsonSerializer.Serialize(new{documentId=document.Id,visitId,fileName=document.Name,contentType=document.ContentType,sizeBytes=document.SizeBytes});
-            var item=new EmployeeWorkspaceItem(tenantId,employeeId,null,"visit-evidence",document.Name, "Evidence uploaded for visit "+visitId,payload);
+            var title=string.IsNullOrWhiteSpace(caption)?document.Name:caption.Trim();
+            var item=new EmployeeWorkspaceItem(tenantId,employeeId,null,"visit-evidence",title, "Evidence uploaded for visit "+visitId,payload);
             db.EmployeeWorkspaceItems.Add(item);await db.SaveChangesAsync(ct);
             return Results.Created($"/api/v1/visits/me/{visitId}/evidence/{item.Id}",new{id=item.Id,visitId,fileName=document.Name,contentType=document.ContentType,sizeBytes=document.SizeBytes,createdAt=item.CreatedAt});
         }catch{await storage.DeleteAsync(key,ct);throw;}
