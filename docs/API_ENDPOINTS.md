@@ -109,3 +109,16 @@ All routes below require a valid application-managed employee session. Tenant an
 Supported categories: route-plans, territory-assignments, campaigns, visit-evidence, support-tickets, notifications, document-signatures, onboarding, privacy-preferences, reimbursement-notes, daily-reports, activity, customer-verifications and customer-discovery.
 
 Generic records provide a tenant-scoped workflow register and are not a substitute for specialist systems such as statutory payroll, route optimization, certified digital signatures, or a CRM customer master. Customer OTP verifies possession of an email inbox only, not a person's legal identity. Email delivery depends on a configured trusted notification webhook. Push token registration and native FCM/APNs delivery are not included in this contract.
+
+
+Additional employee-scoped endpoints added in this branch:
+
+| Method | Route | Purpose / access |
+|---|---|---|
+| GET | /attendance/exceptions/me | Own pending-review/rejected attendance events |
+| GET | /requests | Tenant employee request queue; request.manage |
+| POST | /requests/{requestId}/resolve | Resolve own-tenant employee request; request.manage |
+| POST | /expenses/me/{expenseId}/evidence | Upload PDF/JPEG/PNG receipt for own expense claim, max 15 MB |
+| GET | /expenses/me/{expenseId}/evidence/{evidenceId} | Download receipt only when claim, document and employee ownership all match |
+
+Customer verification codes are rate-limited, stored as SHA-256 hashes, expire after five minutes, permit at most five attempts, and become unusable after successful verification. The delivery outbox clears message payload after successful delivery; failed delivery remains retryable and must be covered by the configured retention policy.
