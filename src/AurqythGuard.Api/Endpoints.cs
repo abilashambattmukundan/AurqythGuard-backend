@@ -6,6 +6,7 @@ using AurqythGuard.Domain.Attendance;
 using AurqythGuard.Domain.Employees;
 using AurqythGuard.Domain.Organization;
 using AurqythGuard.Infrastructure.Persistence;
+using AurqythGuard.Infrastructure.Security;
 using AurqythGuard.Api.Security;
 using Microsoft.EntityFrameworkCore;
 
