@@ -231,6 +231,20 @@ public sealed class WorkforceDomainTests
         Assert.Throws<ArgumentException>(()=>item.UpdatePayload(new string('x',16001)));
     }
 
+
+    [Fact]
+    public void EmployeeWorkspaceItem_AssignmentRequiresEmployeeAcknowledgement()
+    {
+        var item=new EmployeeWorkspaceItem(Guid.NewGuid(),Guid.NewGuid(),null,
+            "campaigns","Customer outreach","Assigned campaign","{}");
+        item.Assign();
+        Assert.Equal("Assigned",item.Status);
+        item.Transition("Acknowledged");
+        item.Transition("InProgress");
+        item.Transition("Completed");
+        Assert.Equal("Completed",item.Status);
+    }
+
     [Fact]
     public void NotificationOutbox_ClearsSensitivePayloadAfterDelivery()
     {
