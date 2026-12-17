@@ -38,6 +38,10 @@ public static class Endpoints
         api.MapPost("/attendance/events", RecordAttendance).RequireAuthorization("permission:attendance.record");
         api.MapPost("/attendance/sync", SyncAttendance).RequireAuthorization("permission:attendance.record");
         api.MapGet("/attendance/me", MyAttendance).RequireAuthorization();
+        api.MapGet("/attendance", ListAttendance).RequireAuthorization("permission:attendance.review");
+        api.MapGet("/attendance/corrections", ListAttendanceCorrections).RequireAuthorization("permission:attendance.review");
+        api.MapGet("/schedules", ListSchedules).RequireAuthorization("permission:schedule.manage");
+        api.MapGet("/dashboard/overview", DashboardOverview).RequireAuthorization();
         api.MapPost("/attendance/qr-challenges", CreateQrChallenge).RequireAuthorization("permission:attendance.qr.issue").RequireRateLimiting("qr");
         api.MapPost("/attendance/qr-redeem", RedeemQr).RequireAuthorization("permission:attendance.record").RequireRateLimiting("qr");
         api.MapGet("/tasks/me", ListMyTasks).RequireAuthorization();
@@ -1105,4 +1109,140 @@ public static class Endpoints
         return Results.Created($"/api/v1/attendance/events/{record.Id}",
             new AttendanceResponse(record.Id, record.EventType.ToString(), record.OccurredAt, record.Status.ToString(), false));
     }
+
+    private static async Task<IResult> ListAttendance(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from record in db.AttendanceRecords.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { record.TenantId, record.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          join branch in db.Branches.AsNoTracking() on new { record.TenantId, record.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
+                          where record.TenantId == actor.TenantId
+                          orderby record.OccurredAt descending
+                          select new
+                          {
+                              id = record.Id,
+                              employeeId = employee.Id,
+                              employeeName = employee.FirstName + " " + employee.LastName,
+                              branchId = branch.Id,
+                              branchName = branch.Name,
+                              eventType = record.EventType.ToString(),
+                              occurredAt = record.OccurredAt,
+                              source = record.Source.ToString(),
+                              status = record.Status.ToString(),
+                              accuracyMeters = record.AccuracyMeters,
+                              reviewReason = record.ReviewReason
+                          }).Take(500).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListAttendanceCorrections(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from correction in db.AttendanceCorrectionRequests.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { correction.TenantId, correction.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          where correction.TenantId == actor.TenantId
+                          orderby correction.CreatedAt descending
+                          select new
+                          {
+                              id = correction.Id,
+                              employeeId = employee.Id,
+                              employeeName = employee.FirstName + " " + employee.LastName,
+                              attendanceRecordId = correction.AttendanceRecordId,
+                              proposedTime = correction.ProposedTime,
+                              reason = correction.Reason,
+                              status = correction.State.ToString(),
+                              submittedAt = correction.CreatedAt,
+                              reviewedAt = correction.ReviewedAt,
+                              reviewNote = correction.ReviewNote
+                          }).Take(500).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> ListSchedules(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var rows = await (from schedule in db.WorkSchedules.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { schedule.TenantId, schedule.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          join branch in db.Branches.AsNoTracking() on new { schedule.TenantId, schedule.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
+                          where schedule.TenantId == actor.TenantId
+                          orderby schedule.DayOfWeek, schedule.StartTime
+                          select new
+                          {
+                              id = schedule.Id,
+                              employeeId = employee.Id,
+                              employeeName = employee.FirstName + " " + employee.LastName,
+                              branchId = branch.Id,
+                              branchName = branch.Name,
+                              dayOfWeek = schedule.DayOfWeek.ToString(),
+                              startTime = schedule.StartTime.ToString(),
+                              endTime = schedule.EndTime.ToString(),
+                              timeZoneId = schedule.TimeZoneId,
+                              crossesMidnight = schedule.CrossesMidnight,
+                              status = "Active"
+                          }).ToListAsync(ct);
+        return Results.Ok(new { items = rows });
+    }
+
+    private static async Task<IResult> DashboardOverview(AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var tenantId = actor.TenantId.Value;
+        var canReadTeam = http.User.HasClaim("permission", "employee.read");
+        var employeeScope = canReadTeam ? (Guid?)null : actor.EmployeeId;
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var startToday = new DateTimeOffset(today.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+        var startWeek = startToday.AddDays(-6);
+        var employeesQuery = db.Employees.AsNoTracking().Where(x => x.TenantId == tenantId && x.Status == EmploymentStatus.Active);
+        if (employeeScope is not null) employeesQuery = employeesQuery.Where(x => x.Id == employeeScope.Value);
+        var totalEmployees = await employeesQuery.CountAsync(ct);
+        var attendanceQuery = db.AttendanceRecords.AsNoTracking().Where(x => x.TenantId == tenantId && x.OccurredAt >= startToday && x.EventType == AttendanceEventType.CheckIn);
+        if (employeeScope is not null) attendanceQuery = attendanceQuery.Where(x => x.EmployeeId == employeeScope.Value);
+        var onDuty = await attendanceQuery.Select(x => x.EmployeeId).Distinct().CountAsync(ct);
+        var visitsQuery = db.Visits.AsNoTracking().Where(x => x.TenantId == tenantId && x.PlannedAt >= startWeek);
+        if (employeeScope is not null) visitsQuery = visitsQuery.Where(x => x.EmployeeId == employeeScope.Value);
+        var visits = await visitsQuery.Select(x => new { x.PlannedAt, State = x.State.ToString() }).ToListAsync(ct);
+        var trend = Enumerable.Range(0, 7).Select(offset =>
+        {
+            var day = today.AddDays(offset - 6);
+            var count = visits.Count(x => DateOnly.FromDateTime(x.PlannedAt.UtcDateTime) == day);
+            return new { day = day.ToString("ddd"), visits = count, target = 0 };
+        }).ToArray();
+        var pendingLeaveQuery = db.LeaveRequests.AsNoTracking().Where(x => x.TenantId == tenantId && x.State == LeaveState.Submitted);
+        if (employeeScope is not null) pendingLeaveQuery = pendingLeaveQuery.Where(x => x.EmployeeId == employeeScope.Value);
+        var pendingLeave = await pendingLeaveQuery.CountAsync(ct);
+        var pendingCorrectionsQuery = db.AttendanceCorrectionRequests.AsNoTracking().Where(x => x.TenantId == tenantId && x.State == CorrectionState.Submitted);
+        if (employeeScope is not null) pendingCorrectionsQuery = pendingCorrectionsQuery.Where(x => x.EmployeeId == employeeScope.Value);
+        var pendingCorrections = await pendingCorrectionsQuery.CountAsync(ct);
+        var totalVisits = visits.Count;
+        var metrics = new[]
+        {
+            new { label = "Active employees", value = totalEmployees.ToString(), change = "Current tenant scope", tone = "positive", icon = "users" },
+            new { label = "Today's check-ins", value = onDuty.ToString(), change = "Accepted check-in events", tone = "positive", icon = "badge-check" },
+            new { label = "Visits this week", value = totalVisits.ToString(), change = "Scheduled and recorded visits", tone = "positive", icon = "clock" },
+            new { label = "Items awaiting review", value = (pendingLeave + pendingCorrections).ToString(), change = "Leave and attendance corrections", tone = "warning", icon = "shield-alert" }
+        };
+        return Results.Ok(new
+        {
+            metrics,
+            activity = Array.Empty<object>(),
+            trend,
+            summary = new { totalVisits, changePercent = 0 },
+            teamPulse = new
+            {
+                score = totalEmployees == 0 ? 0 : Math.Round(onDuty * 100d / totalEmployees, 1),
+                onDuty,
+                totalEmployees,
+                approvedBreaks = 0,
+                awaitingCheckIn = Math.Max(0, totalEmployees - onDuty),
+                statusLabel = onDuty == totalEmployees && totalEmployees > 0 ? "All active employees checked in" : "Live workforce status",
+                description = "Calculated from accepted attendance check-in events for the current UTC day."
+            },
+            attention = new
+            {
+                count = pendingLeave + pendingCorrections,
+                items = Array.Empty<object>()
+            }
+        });
+    }
+
 }
