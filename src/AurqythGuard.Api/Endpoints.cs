@@ -35,6 +35,18 @@ public static class Endpoints
         api.MapGet("/attendance/me", MyAttendance).RequireAuthorization();
         api.MapPost("/attendance/qr-challenges", CreateQrChallenge).RequireAuthorization("permission:attendance.qr.issue").RequireRateLimiting("qr");
         api.MapPost("/attendance/qr-redeem", RedeemQr).RequireAuthorization("permission:attendance.record").RequireRateLimiting("qr");
+        api.MapGet("/tasks/me", ListMyTasks).RequireAuthorization();
+        api.MapPost("/tasks", CreateTask).RequireAuthorization("permission:task.manage");
+        api.MapPatch("/tasks/{taskId:guid}/status", UpdateTaskStatus).RequireAuthorization();
+        api.MapPost("/leave", SubmitLeave).RequireAuthorization();
+        api.MapGet("/leave/me", ListMyLeave).RequireAuthorization();
+        api.MapPost("/leave/{leaveId:guid}/review", ReviewLeave).RequireAuthorization("permission:leave.review");
+        api.MapPost("/attendance/corrections", SubmitAttendanceCorrection).RequireAuthorization();
+        api.MapPost("/attendance/corrections/{correctionId:guid}/review", ReviewAttendanceCorrection).RequireAuthorization("permission:attendance.review");
+        api.MapPost("/branches/geofences", CreateGeofence).RequireAuthorization("permission:branch.manage");
+        api.MapGet("/branches/{branchId:guid}/geofence", GetGeofence).RequireAuthorization("permission:branch.manage");
+        api.MapPost("/devices", RegisterDevice).RequireAuthorization();
+        api.MapDelete("/devices/{deviceId}", RevokeDevice).RequireAuthorization();
         return app;
     }
 
@@ -74,8 +86,8 @@ public static class Endpoints
         var permissionCodes = new[]
         {
             "tenant.manage", "branch.manage", "employee.manage", "employee.read",
-            "attendance.record", "attendance.qr.issue", "attendance.review",
-            "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read"
+            "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review",
+            "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read"
         };
         var permissions = permissionCodes.Select(code => new Permission(code, $"Permission: {code}")).ToList();
         db.Permissions.AddRange(permissions);
