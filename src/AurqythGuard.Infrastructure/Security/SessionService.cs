@@ -8,7 +8,9 @@ public sealed class SessionService(AppDbContext db)
  public async Task<(bool Success,Guid TenantId,Guid UserId,string? ReplacedBy)> RotateAsync(string rawToken,DateTimeOffset now,DateTimeOffset newExpiry,string? deviceId,string? userAgent,string? ipAddress,CancellationToken ct){
   if(string.IsNullOrWhiteSpace(rawToken))return(false,Guid.Empty,Guid.Empty,null);var hash=Hash(rawToken);await using var tx=await db.Database.BeginTransactionAsync(ct);var stored=await db.RefreshTokens.FirstOrDefaultAsync(x=>x.TokenHash==hash,ct);if(stored is null)return(false,Guid.Empty,Guid.Empty,null);
   if(!stored.IsActive(now)){var active=await db.RefreshTokens.Where(x=>x.TenantId==stored.TenantId&&x.UserId==stored.UserId&&x.RevokedAt==null).ToListAsync(ct);foreach(var s in active)s.Revoke(null,now);await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return(false,stored.TenantId,stored.UserId,null);}
-  var nextRaw=CreateOpaqueToken();var nextHash=Hash(nextRaw);if(!stored.Revoke(nextHash,now))return(false,Guid.Empty,Guid.Empty,null);db.RefreshTokens.Add(new RefreshToken(stored.TenantId,stored.UserId,nextHash,newExpiry,deviceId,userAgent,ipAddress));await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return(true,stored.TenantId,stored.UserId,nextRaw);
+  var nextRaw=CreateOpaqueToken();var nextHash=Hash(nextRaw);if(!stored.Revoke(nextHash,now))return(false,Guid.Empty,Guid.Empty,null);db.RefreshTokens.Add(new RefreshToken(stored.TenantId,stored.UserId,nextHash,newExpiry,deviceId,userAgent,ipAddress));try { await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); }
+  catch (DbUpdateConcurrencyException) { await tx.RollbackAsync(ct); return (false, Guid.Empty, Guid.Empty, null); }
+  return (true,stored.TenantId,stored.UserId,nextRaw);
  }
  public static string Hash(string raw)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
  private static string CreateOpaqueToken()=>Convert.ToBase64String(RandomNumberGenerator.GetBytes(64)).TrimEnd('=').Replace('+','-').Replace('/','_');
