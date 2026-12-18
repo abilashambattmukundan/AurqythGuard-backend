@@ -32,7 +32,7 @@ BEGIN
         INSERT INTO role_permissions (id, created_at, updated_at, version, role_id, permission_id)
         SELECT gen_random_uuid(), now(), now(), 1, role.id, permission.id
         FROM roles AS role
-        JOIN permissions AS permission ON permission.code = 'branch.access.manage'
+        JOIN permissions AS permission ON permission.code IN ('branch.access.manage', 'branch.access.all')
         WHERE role.normalized_name = 'OWNER'
         ON CONFLICT (role_id, permission_id) DO NOTHING;
     END IF;
