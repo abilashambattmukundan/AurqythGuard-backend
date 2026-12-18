@@ -101,6 +101,7 @@ These routes require a Microsoft Entra access token for the API with the `access
 | --- | --- | --- |
 | GET | `/api/v1/platform/subscription-plans` | List subscription plans and limits |
 | POST | `/api/v1/platform/subscription-plans` | Create a plan |
+| POST | `/api/v1/platform/tenants` | Provision a tenant, branch, Entra-linked owner and trial subscription |
 | PATCH | `/api/v1/platform/subscription-plans/{planId}` | Update pricing, limits, features or active state |
 | GET | `/api/v1/platform/tenants` | Search and page through tenants with usage and subscription summary |
 | GET | `/api/v1/platform/tenants/{tenantId}` | Tenant, branch, employee and subscription detail |
@@ -111,4 +112,4 @@ These routes require a Microsoft Entra access token for the API with the `access
 
 Tenant API access is gated by subscription state and period dates. Trial and active subscriptions are allowed until their respective end dates; past-due subscriptions remain allowed only through the configured grace period. Suspended, cancelled, expired or missing subscriptions are blocked. Branch and active-employee creation checks the plan limits.
 
-The included plans are starter defaults and must be reviewed before commercial use. Payment collection, invoicing, tax calculation, provider webhooks and automated recurring billing are not implemented by these endpoints; external billing references can be stored for a future payment-provider integration.
+The initial one-time `/api/v1/identity/bootstrap-owner` request also requires `EntraTenantId` and `EntraObjectId`; the owner is linked to that verified directory identity and does not receive an application password. The platform tenant-provisioning route creates subsequent tenant owners the same way.\n\nThe included plans are starter defaults and must be reviewed before commercial use. Payment collection, invoicing, tax calculation, provider webhooks and automated recurring billing are not implemented by these endpoints; external billing references can be stored for a future payment-provider integration.
