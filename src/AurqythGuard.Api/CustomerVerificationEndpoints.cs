@@ -5,8 +5,8 @@ using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Domain.Customers;
 using AurqythGuard.Domain.Notifications;
 using AurqythGuard.Infrastructure.Persistence;
+using AurqythGuard.Infrastructure.Notifications;
 using Microsoft.AspNetCore.RateLimiting;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 
@@ -95,7 +95,7 @@ public static class CustomerVerificationEndpoints
 
     private static async Task<IResult> RequestOtp(
         Guid customerId, RequestCustomerOtpRequest request, AppDbContext db, ICurrentActor actor,
-        IConfiguration configuration, IDataProtectionProvider dataProtection, AuditWriter audit, HttpContext http, CancellationToken ct)
+        IConfiguration configuration, INotificationPayloadProtector payloadProtector, AuditWriter audit, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null)
             return Results.Forbid();
@@ -156,7 +156,7 @@ public static class CustomerVerificationEndpoints
             message = $"Your AurqythGuard verification code is {code}. It expires in 10 minutes."
         });
         db.CustomerVerificationChallenges.Add(challenge);
-        var protectedPayload = dataProtection.CreateProtector("AurqythGuard.CustomerVerificationOtp.v1").Protect(payload);
+        var protectedPayload = payloadProtector.Protect(payload);
         db.NotificationOutbox.Add(new NotificationOutbox(actor.TenantId.Value, null, channel,
             "customer-verification-otp", protectedPayload));
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
