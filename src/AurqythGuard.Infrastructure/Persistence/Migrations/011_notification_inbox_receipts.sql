@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS notification_delivery_receipts (
     outbox_id uuid NOT NULL UNIQUE REFERENCES notification_outbox(id) ON DELETE RESTRICT,
     user_id uuid NULL REFERENCES users(id) ON DELETE RESTRICT,
     channel varchar(40) NOT NULL,
-    status varchar(24) NOT NULL CHECK (status IN ('Pending','Processing','Delivered','Failed')),
+    status varchar(24) NOT NULL CHECK (status IN ('Pending','Processing','Accepted','Delivered','Failed')),
     attempt_count integer NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
     last_attempt_at timestamptz NULL,
     delivered_at timestamptz NULL,
