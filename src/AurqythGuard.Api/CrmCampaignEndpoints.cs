@@ -15,14 +15,14 @@ public static class CrmCampaignEndpoints
 {
     public static IEndpointRouteBuilder MapCrmCampaignEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/api/v1/crm/campaigns").RequireAuthorization("permission:campaign.read");
-        group.MapGet("/", List);
+        var group = app.MapGroup("/api/v1/crm/campaigns").RequireAuthorization();
+        group.MapGet("/", List).RequireAuthorization("permission:campaign.read");
         group.MapPost("/", Create).RequireAuthorization("permission:campaign.manage");
-        group.MapGet("/{campaignId:guid}", Get);
-        group.MapGet("/{campaignId:guid}/audience-preview", Preview);
+        group.MapGet("/{campaignId:guid}", Get).RequireAuthorization("permission:campaign.read");
+        group.MapGet("/{campaignId:guid}/audience-preview", Preview).RequireAuthorization("permission:campaign.read");
         group.MapPost("/{campaignId:guid}/activate", Activate).RequireAuthorization("permission:campaign.manage");
         group.MapPatch("/{campaignId:guid}/state", ChangeState).RequireAuthorization("permission:campaign.manage");
-        group.MapGet("/{campaignId:guid}/recipients", ListRecipients);
+        group.MapGet("/{campaignId:guid}/recipients", ListRecipients).RequireAuthorization("permission:campaign.read");
         group.MapPatch("/{campaignId:guid}/recipients/{recipientId:guid}", UpdateRecipient).RequireAuthorization("permission:campaign.manage");
 
         app.MapPut("/api/v1/leads/{leadId:guid}/marketing-consent", RecordConsent)
