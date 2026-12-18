@@ -242,6 +242,12 @@ public static class CustomerVerificationEndpoints
         if (challenge is null || !TryGetHmacKey(configuration, out var key))
             return Results.BadRequest(new { code = "invalid_or_expired_challenge", message = "The verification challenge is invalid or expired." });
 
+        var customer = await db.Customers.FirstOrDefaultAsync(
+            x => x.Id == challenge.CustomerId && x.TenantId == challenge.TenantId &&
+                 x.Status == CustomerStatus.Active, ct);
+        if (customer is null)
+            return Results.BadRequest(new { code = "invalid_or_expired_challenge", message = "The verification challenge is invalid or expired." });
+
         var verified = challenge.TryVerify(HashSecret(challenge.Id, request.Code, key), DateTimeOffset.UtcNow);
         if (!verified)
         {
@@ -250,18 +256,20 @@ public static class CustomerVerificationEndpoints
             return Results.BadRequest(new { code = "invalid_or_expired_challenge", message = "The verification challenge is invalid or expired." });
         }
 
-        var customer = await db.Customers.FirstOrDefaultAsync(
-            x => x.Id == challenge.CustomerId && x.TenantId == challenge.TenantId &&
-                 x.Status == CustomerStatus.Active, ct);
-        if (customer is null)
-            return Results.BadRequest(new { code = "invalid_or_expired_challenge", message = "The verification challenge is invalid or expired." });
-
         customer.MarkContactVerified(challenge.Channel, challenge.VerifiedAt!.Value);
-        try { await db.SaveChangesAsync(ct); }
-        catch (DbUpdateConcurrencyException) { return Results.Conflict(new { code = "challenge_already_used" }); }
-
-        await audit.WriteAsync(challenge.TenantId, null, "CustomerContactVerified",
-            "Customer", challenge.CustomerId.ToString(), http.TraceIdentifier, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await audit.WriteAsync(challenge.TenantId, null, "CustomerContactVerified",
+                "Customer", challenge.CustomerId.ToString(), http.TraceIdentifier, ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await transaction.RollbackAsync(ct);
+            return Results.Conflict(new { code = "challenge_already_used" });
+        }
         return Results.Ok(new { verified = true, customerId = challenge.CustomerId, visitId = challenge.VisitId, verifiedAt = challenge.VerifiedAt });
     }
 
@@ -277,6 +285,12 @@ public static class CustomerVerificationEndpoints
         if (challenge is null || !TryGetHmacKey(configuration, out var key))
             return Results.BadRequest(new { code = "invalid_or_expired_challenge", message = "The QR challenge is invalid or expired." });
 
+        var customerExists = await db.Customers.AnyAsync(
+            x => x.Id == challenge.CustomerId && x.TenantId == challenge.TenantId &&
+                 x.Status == CustomerStatus.Active, ct);
+        if (!customerExists)
+            return Results.BadRequest(new { code = "invalid_or_expired_challenge", message = "The QR challenge is invalid or expired." });
+
         var verified = challenge.TryVerify(HashSecret(challenge.Id, request.Token, key), DateTimeOffset.UtcNow);
         if (!verified)
         {
@@ -285,17 +299,19 @@ public static class CustomerVerificationEndpoints
             return Results.BadRequest(new { code = "invalid_or_expired_challenge", message = "The QR challenge is invalid or expired." });
         }
 
-        var customerExists = await db.Customers.AnyAsync(
-            x => x.Id == challenge.CustomerId && x.TenantId == challenge.TenantId &&
-                 x.Status == CustomerStatus.Active, ct);
-        if (!customerExists)
-            return Results.BadRequest(new { code = "invalid_or_expired_challenge", message = "The QR challenge is invalid or expired." });
-
-        try { await db.SaveChangesAsync(ct); }
-        catch (DbUpdateConcurrencyException) { return Results.Conflict(new { code = "challenge_already_used" }); }
-
-        await audit.WriteAsync(challenge.TenantId, null, "CustomerVisitQrConfirmed",
-            "CustomerVisit", challenge.VisitId?.ToString() ?? "", http.TraceIdentifier, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await audit.WriteAsync(challenge.TenantId, null, "CustomerVisitQrConfirmed",
+                "CustomerVisit", challenge.VisitId?.ToString() ?? "", http.TraceIdentifier, ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await transaction.RollbackAsync(ct);
+            return Results.Conflict(new { code = "challenge_already_used" });
+        }
         return Results.Ok(new { verified = true, customerId = challenge.CustomerId, visitId = challenge.VisitId, verifiedAt = challenge.VerifiedAt });
     }
 
