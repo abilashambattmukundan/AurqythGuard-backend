@@ -46,22 +46,42 @@ public static class ReportingEndpoints
     private static DateTimeOffset EndExclusiveUtc(DateOnly date) =>
         new(date.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
 
-    private static async Task<bool> IsValidBranch(AppDbContext db, Guid tenantId, Guid? branchId, CancellationToken ct) =>
-        branchId is null || await db.Branches.AsNoTracking()
-            .AnyAsync(x => x.Id == branchId && x.TenantId == tenantId, ct);
+    private static async Task<(bool Allowed, Guid? BranchId)> ResolveBranchScope(
+        AppDbContext db, ICurrentActor actor, HttpContext http, Guid tenantId, Guid? requestedBranchId, CancellationToken ct)
+    {
+        // branch.manage is the explicit tenant-wide branch administration capability.
+        if (http.User.HasClaim("permission", "branch.manage"))
+        {
+            var valid = requestedBranchId is null || await db.Branches.AsNoTracking()
+                .AnyAsync(x => x.Id == requestedBranchId && x.TenantId == tenantId, ct);
+            return (valid, requestedBranchId);
+        }
+
+        // Ordinary employees and report readers are restricted to their own home branch.
+        if (actor.EmployeeId is null) return (false, null);
+        var homeBranchId = await db.Employees.AsNoTracking()
+            .Where(x => x.Id == actor.EmployeeId && x.TenantId == tenantId)
+            .Select(x => (Guid?)x.BranchId)
+            .FirstOrDefaultAsync(ct);
+        if (homeBranchId is null || (requestedBranchId is not null && requestedBranchId != homeBranchId))
+            return (false, null);
+        return (true, homeBranchId);
+    }
 
     private static IResult InvalidRange() =>
         Results.BadRequest(new ApiError("invalid_date_range", "Date range must be valid and cannot exceed 366 calendar days.", null));
 
     private static async Task<IResult> Overview(AppDbContext db, ICurrentActor actor, DateOnly? from,
-        DateOnly? to, Guid? branchId, CancellationToken ct)
+        DateOnly? to, Guid? branchId, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null) return Results.Forbid();
         var range = ResolveRange(from, to);
         if (range is null) return InvalidRange();
         var (start, end) = range.Value;
         var tenantId = actor.TenantId.Value;
-        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+        var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
+        branchId = branchScope.BranchId;
 
         var employees = db.Employees.AsNoTracking().Where(x => x.TenantId == tenantId && x.Status == EmploymentStatus.Active);
         if (branchId is not null) employees = employees.Where(x => x.BranchId == branchId);
@@ -110,13 +130,15 @@ public static class ReportingEndpoints
     }
 
     private static async Task<IResult> AttendanceReport(AppDbContext db, ICurrentActor actor, DateOnly? from,
-        DateOnly? to, Guid? branchId, CancellationToken ct)
+        DateOnly? to, Guid? branchId, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null) return Results.Forbid();
         var range = ResolveRange(from, to);
         if (range is null) return InvalidRange();
         var tenantId = actor.TenantId.Value;
-        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+        var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
+        branchId = branchScope.BranchId;
         var (start, end) = range.Value;
         var query = db.AttendanceRecords.AsNoTracking().Where(x => x.TenantId == tenantId &&
             x.OccurredAt >= StartUtc(start) && x.OccurredAt < EndExclusiveUtc(end));
@@ -132,13 +154,15 @@ public static class ReportingEndpoints
     }
 
     private static async Task<IResult> CrmReport(AppDbContext db, ICurrentActor actor, DateOnly? from,
-        DateOnly? to, Guid? branchId, CancellationToken ct)
+        DateOnly? to, Guid? branchId, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null) return Results.Forbid();
         var range = ResolveRange(from, to);
         if (range is null) return InvalidRange();
         var tenantId = actor.TenantId.Value;
-        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+        var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
+        branchId = branchScope.BranchId;
         var (start, end) = range.Value;
         var query = db.Leads.AsNoTracking().Where(x => x.TenantId == tenantId &&
             x.CreatedAt >= StartUtc(start) && x.CreatedAt < EndExclusiveUtc(end));
@@ -154,13 +178,15 @@ public static class ReportingEndpoints
     }
 
     private static async Task<IResult> VisitReport(AppDbContext db, ICurrentActor actor, DateOnly? from,
-        DateOnly? to, Guid? branchId, CancellationToken ct)
+        DateOnly? to, Guid? branchId, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null) return Results.Forbid();
         var range = ResolveRange(from, to);
         if (range is null) return InvalidRange();
         var tenantId = actor.TenantId.Value;
-        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+        var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
+        branchId = branchScope.BranchId;
         var (start, end) = range.Value;
         var query = db.Visits.AsNoTracking().Where(x => x.TenantId == tenantId &&
             x.PlannedAt >= StartUtc(start) && x.PlannedAt < EndExclusiveUtc(end));
@@ -182,7 +208,9 @@ public static class ReportingEndpoints
         var range = ResolveRange(from, to);
         if (range is null) return InvalidRange();
         var tenantId = actor.TenantId.Value;
-        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+        var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
+        branchId = branchScope.BranchId;
         var (start, end) = range.Value;
         var rows = await (from record in db.AttendanceRecords.AsNoTracking()
                           join employee in db.Employees.AsNoTracking() on new { record.TenantId, record.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
@@ -204,7 +232,9 @@ public static class ReportingEndpoints
         var range = ResolveRange(from, to);
         if (range is null) return InvalidRange();
         var tenantId = actor.TenantId.Value;
-        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+        var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
+        branchId = branchScope.BranchId;
         var (start, end) = range.Value;
         var rows = await (from employee in db.Employees.AsNoTracking()
                           join branch in db.Branches.AsNoTracking() on new { employee.TenantId, employee.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
@@ -225,7 +255,9 @@ public static class ReportingEndpoints
         var range = ResolveRange(from, to);
         if (range is null) return InvalidRange();
         var tenantId = actor.TenantId.Value;
-        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+        var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
+        branchId = branchScope.BranchId;
         var (start, end) = range.Value;
         var rows = await (from lead in db.Leads.AsNoTracking()
                           join branch in db.Branches.AsNoTracking() on new { lead.TenantId, lead.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
@@ -246,7 +278,9 @@ public static class ReportingEndpoints
         var range = ResolveRange(from, to);
         if (range is null) return InvalidRange();
         var tenantId = actor.TenantId.Value;
-        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+        var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
+        branchId = branchScope.BranchId;
         var (start, end) = range.Value;
         var rows = await (from visit in db.Visits.AsNoTracking()
                           join employee in db.Employees.AsNoTracking() on new { visit.TenantId, visit.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
@@ -267,7 +301,9 @@ public static class ReportingEndpoints
         var range = ResolveRange(from, to);
         if (range is null) return InvalidRange();
         var tenantId = actor.TenantId.Value;
-        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+        var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
+        branchId = branchScope.BranchId;
         var (start, end) = range.Value;
         var rows = await (from expense in db.ExpenseClaims.AsNoTracking()
                           join employee in db.Employees.AsNoTracking() on new { expense.TenantId, expense.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
