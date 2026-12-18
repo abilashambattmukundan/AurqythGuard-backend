@@ -1,3 +1,4 @@
+using Xunit;
 using AurqythGuard.Domain.Customers;
 
 namespace AurqythGuard.UnitTests;
