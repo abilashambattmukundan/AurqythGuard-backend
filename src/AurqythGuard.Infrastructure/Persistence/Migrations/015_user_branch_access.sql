@@ -22,8 +22,11 @@ DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM tenants) THEN
         INSERT INTO permissions (id, created_at, updated_at, version, code, description)
-        VALUES (gen_random_uuid(), now(), now(), 1, 'branch.access.manage',
-            'Grant and revoke explicit additional branch access for tenant users.')
+        VALUES
+            (gen_random_uuid(), now(), now(), 1, 'branch.access.manage',
+                'Grant and revoke explicit additional branch access for tenant users.'),
+            (gen_random_uuid(), now(), now(), 1, 'branch.access.all',
+                'Access all branches within the tenant.')
         ON CONFLICT (code) DO NOTHING;
 
         INSERT INTO role_permissions (id, created_at, updated_at, version, role_id, permission_id)
