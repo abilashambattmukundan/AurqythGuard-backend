@@ -16,7 +16,7 @@ public sealed class NotificationPayloadProtectorTests
 
         var protectedValue = protector.Protect(payload);
 
-        Assert.DoesNotContain("123456", protectedValue, StringComparison.Ordinal);
+        Assert.DoesNotContain("123456", protectedValue);
         Assert.Equal(payload, protector.Unprotect(protectedValue));
     }
 
