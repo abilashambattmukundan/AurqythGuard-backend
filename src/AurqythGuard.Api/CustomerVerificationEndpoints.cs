@@ -37,11 +37,11 @@ public static class CustomerVerificationEndpoints
     }
 
     private static async Task<IResult> CreateCustomer(
-        CreateCustomerRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+        CreateCustomerRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null)
             return Results.Forbid();
-        if (string.IsNullOrWhiteSpace(request.CustomerCode) || string.IsNullOrWhiteSpace(request.FullName))
+        if (string.IsNullOrWhiteSpace(request.CustomerCode) || string.IsNullOrWhiteSpace(request.FullName) || request.CustomerCode.Trim().Length > 40 || request.FullName.Trim().Length > 160 || (request.Email?.Trim().Length ?? 0) > 254 || (request.Phone?.Trim().Length ?? 0) > 32)
             return Results.BadRequest(new { code = "invalid_customer", message = "Customer code and full name are required." });
         if (string.IsNullOrWhiteSpace(request.Email) && string.IsNullOrWhiteSpace(request.Phone))
             return Results.BadRequest(new { code = "contact_required", message = "At least one email or phone contact is required." });
@@ -61,6 +61,7 @@ public static class CustomerVerificationEndpoints
             request.FullName, request.Email, request.Phone);
         db.Customers.Add(customer);
         await db.SaveChangesAsync(ct);
+        await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "CustomerCreated", "Customer", customer.Id.ToString(), http.TraceIdentifier, ct);
         return Results.Created($"/api/v1/customers/{customer.Id}", new
         {
             id = customer.Id, customerCode = customer.CustomerCode, fullName = customer.FullName,
