@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using AurqythGuard.Api.Api;
 using AurqythGuard.Application.Abstractions;
+using AurqythGuard.Domain.Notifications;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
