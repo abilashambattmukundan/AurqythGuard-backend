@@ -287,6 +287,9 @@ public static class Endpoints
         employee.Activate(DateOnly.FromDateTime(DateTime.UtcNow));
         var user=new User(invite.TenantId,employee.Id,employee.Email,PasswordHashing.Hash(request.Password),request.DisplayName);
         db.Users.Add(user);
+        db.EmployeeEmploymentEvents.Add(new EmployeeEmploymentEvent(
+            invite.TenantId, employee.Id, EmploymentEventType.Hired,
+            DateOnly.FromDateTime(DateTime.UtcNow), string.Empty, user.Id));
         var defaultRole=await db.Roles.FirstOrDefaultAsync(x=>x.TenantId==invite.TenantId&&x.NormalizedName=="EMPLOYEE",ct);
         if(defaultRole is null)
         {
@@ -455,6 +458,9 @@ public static class Endpoints
         var user = new User(tenant.Id, employee.Id, request.Email, PasswordHashing.Hash(request.Password),
             $"{request.FirstName} {request.LastName}".Trim());
         db.Users.Add(user);
+        db.EmployeeEmploymentEvents.Add(new EmployeeEmploymentEvent(
+            tenant.Id, employee.Id, EmploymentEventType.Hired,
+            DateOnly.FromDateTime(DateTime.UtcNow), string.Empty, user.Id));
 
         var role = new Role(tenant.Id, "Owner", "OWNER", "Tenant owner with full tenant-scoped permissions.");
         db.Roles.Add(role);
