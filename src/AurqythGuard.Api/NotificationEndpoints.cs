@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using AurqythGuard.Api.Api;
 using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Infrastructure.Persistence;
@@ -16,6 +19,7 @@ public static class NotificationEndpoints
         api.MapPost("/notifications/inbox/read-all", MarkAllRead).RequireAuthorization();
         api.MapPost("/notifications/inbox/{notificationId:guid}/archive", Archive).RequireAuthorization();
         api.MapGet("/notifications/delivery-receipts", ListDeliveryReceipts).RequireAuthorization("permission:notifications.manage");
+        api.MapPost("/notifications/provider-receipts", ReceiveProviderReceipt).AllowAnonymous().RequireRateLimiting("notification-receipt");
         return app;
     }
 
@@ -75,6 +79,52 @@ public static class NotificationEndpoints
         return Results.Ok(new { item.Id, item.ArchivedAt });
     }
 
+
+    private static async Task<IResult> ReceiveProviderReceipt(HttpContext http, AppDbContext db, IConfiguration configuration,
+        AuditWriter audit, CancellationToken ct)
+    {
+        var secret = configuration["Notifications:WebhookSecret"] ?? "";
+        if (Encoding.UTF8.GetByteCount(secret) < 32) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (http.Request.ContentLength is > 16384) return Results.BadRequest(new ApiError("receipt_too_large", "Receipt payload exceeds 16 KB.", null));
+        using var buffer = new MemoryStream();
+        var chunk = new byte[4096];
+        while (true)
+        {
+            var read = await http.Request.Body.ReadAsync(chunk, ct);
+            if (read == 0) break;
+            if (buffer.Length + read > 16384) return Results.BadRequest(new ApiError("receipt_too_large", "Receipt payload exceeds 16 KB.", null));
+            await buffer.WriteAsync(chunk.AsMemory(0, read), ct);
+        }
+        var body = buffer.ToArray();
+        var suppliedSignature = http.Request.Headers["X-Aurqyth-Receipt-Signature"].ToString();
+        byte[] supplied;
+        try { supplied = Convert.FromHexString(suppliedSignature); }
+        catch (FormatException) { return Results.Unauthorized(); }
+        var expected = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), body);
+        if (supplied.Length != expected.Length || !CryptographicOperations.FixedTimeEquals(supplied, expected))
+            return Results.Unauthorized();
+
+        ProviderDeliveryReceiptRequest? request;
+        try { request = JsonSerializer.Deserialize<ProviderDeliveryReceiptRequest>(body, new JsonSerializerOptions(JsonSerializerDefaults.Web)); }
+        catch (JsonException) { return Results.BadRequest(new ApiError("invalid_receipt", "Receipt payload is not valid JSON.", null)); }
+        if (request is null || request.OutboxId == Guid.Empty ||
+            !(string.Equals(request.Status, "delivered", StringComparison.OrdinalIgnoreCase) ||
+              string.Equals(request.Status, "failed", StringComparison.OrdinalIgnoreCase)))
+            return Results.BadRequest(new ApiError("invalid_receipt", "A valid outboxId and delivered or failed status are required.", null));
+
+        var receipt = await db.NotificationDeliveryReceipts.FirstOrDefaultAsync(x => x.OutboxId == request.OutboxId, ct);
+        if (receipt is null) return Results.NotFound();
+        var now = DateTimeOffset.UtcNow;
+        if (string.Equals(request.Status, "delivered", StringComparison.OrdinalIgnoreCase))
+            receipt.MarkDelivered(now);
+        else
+            receipt.MarkFailed("The notification provider reported delivery failure.");
+        await db.SaveChangesAsync(ct);
+        await audit.WriteAsync(receipt.TenantId, null, "notification.provider_receipt", "notification_delivery_receipt",
+            receipt.Id.ToString(), http.TraceIdentifier, ct);
+        return Results.Ok(new { receipt.Id, receipt.OutboxId, receipt.Status, receipt.DeliveredAt });
+    }
+
     private static async Task<IResult> ListDeliveryReceipts(AppDbContext db, ICurrentActor actor, string? status,
         int page = 1, int pageSize = 50, CancellationToken ct = default)
     {
@@ -90,3 +140,5 @@ public static class NotificationEndpoints
         return Results.Ok(new { page, pageSize, total, items });
     }
 }
+
+public sealed record ProviderDeliveryReceiptRequest(Guid OutboxId, string Status);
