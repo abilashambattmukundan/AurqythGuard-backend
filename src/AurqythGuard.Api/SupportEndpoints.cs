@@ -82,7 +82,7 @@ public static class SupportEndpoints
         var messages = await db.SupportTicketMessages.AsNoTracking().Where(x => x.TenantId == actor.TenantId && x.TicketId == ticketId && (canManage || !x.IsInternal))
             .OrderBy(x => x.CreatedAt).Select(x => new { x.Id, x.AuthorUserId, x.Body, x.IsInternal, x.CreatedAt }).ToListAsync(ct);
         var investigations = canManage ? await db.SupportInvestigations.AsNoTracking().Where(x => x.TenantId == actor.TenantId && x.TicketId == ticketId)
-            .Select(x => new { x.Id, x.Title, x.Status, x.CreatedAt }).ToListAsync(ct) : [];
+            .Select(x => (object)new { x.Id, x.Title, x.Status, x.CreatedAt }).ToListAsync(ct) : new List<object>();
         return Results.Ok(new { ticket = new { ticket.Id, ticket.BranchId, ticket.RequesterUserId, ticket.AssignedToUserId, ticket.Subject, ticket.Description, ticket.Category, ticket.Priority, ticket.Status, ticket.CreatedAt, ticket.UpdatedAt }, messages, investigations });
     }
 
