@@ -24,13 +24,13 @@ public sealed class TenantSubscriptionMiddleware(RequestDelegate next)
             .FirstOrDefaultAsync(context.RequestAborted);
 
         var now = DateTimeOffset.UtcNow;
-        var allowed = subscription is not null && subscription.Status switch
+        var allowed = subscription is not null && (subscription.Status switch
         {
             TenantSubscriptionStatus.Trial => subscription.TrialEndsAt is not null && subscription.TrialEndsAt > now,
             TenantSubscriptionStatus.Active => subscription.CurrentPeriodEndsAt > now,
             TenantSubscriptionStatus.PastDue => subscription.GracePeriodEndsAt is not null && subscription.GracePeriodEndsAt > now,
             _ => false
-        };
+        });
 
         if (!allowed)
         {
