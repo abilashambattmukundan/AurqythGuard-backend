@@ -40,7 +40,12 @@ public sealed class DocumentWorkflowTests
     public void Assignment_cannot_be_archived_before_retention_expires()
     {
         var template = new DocumentTemplate(Guid.NewGuid(), "CODE", "Policy", 1, "Content", 365, false);
-        var assignment = new EmployeeDocumentAssignment(template.TenantId, Guid.NewGuid(), template, null);
+        var assignment = new EmployeeDocumentAssignment(
+    template.TenantId,
+    Guid.NewGuid(), // BranchId
+    Guid.NewGuid(), // EmployeeId
+    template,
+    null);
         Assert.Throws<InvalidOperationException>(() => assignment.Archive(DateTimeOffset.UtcNow));
     }
 
@@ -48,7 +53,12 @@ public sealed class DocumentWorkflowTests
     public void Expired_assignment_can_be_archived()
     {
         var template = new DocumentTemplate(Guid.NewGuid(), "CODE", "Policy", 1, "Content", 1, false);
-        var assignment = new EmployeeDocumentAssignment(template.TenantId, Guid.NewGuid(), template, null);
+        var assignment = new EmployeeDocumentAssignment(
+    template.TenantId,
+    Guid.NewGuid(), // BranchId
+    Guid.NewGuid(), // EmployeeId
+    template,
+    null);
         assignment.Archive(DateTimeOffset.UtcNow.AddDays(2));
         Assert.Equal("Archived", assignment.State);
         Assert.NotNull(assignment.ArchivedAt);
