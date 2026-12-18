@@ -1,3 +1,4 @@
+using System.Net.Mail;
 using AurqythGuard.Domain.Common;
 
 namespace AurqythGuard.Domain.Customers;
@@ -16,6 +17,14 @@ public sealed class Customer : Entity
             throw new ArgumentException("Customer code and full name are required.");
         if (string.IsNullOrWhiteSpace(email) && string.IsNullOrWhiteSpace(phone))
             throw new ArgumentException("At least one customer contact method is required.");
+        if (customerCode.Trim().Length > 40 || fullName.Trim().Length > 160 ||
+            (!string.IsNullOrWhiteSpace(email) && email.Trim().Length > 254) ||
+            (!string.IsNullOrWhiteSpace(phone) && phone.Trim().Length > 32))
+            throw new ArgumentException("One or more customer fields exceed their maximum length.");
+        if (!string.IsNullOrWhiteSpace(email) &&
+            (!MailAddress.TryCreate(email.Trim(), out var parsedEmail) ||
+             !string.Equals(parsedEmail.Address, email.Trim(), StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("A valid email address is required.");
 
         TenantId = tenantId;
         BranchId = branchId;
