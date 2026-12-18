@@ -92,10 +92,16 @@ public static class HrLifecycleEndpoints
                 case "reinstate":
                     if (employee.Status == EmploymentStatus.Terminated || employee.Status == EmploymentStatus.Active)
                         return Results.Conflict(new ApiError("invalid_employment_transition", "Only invited or suspended employees can be activated or reinstated.", null));
-                    eventType = employee.Status == EmploymentStatus.Suspended
-                        ? EmploymentEventType.Reinstated
-                        : EmploymentEventType.Hired;
-                    employee.Activate(effectiveDate);
+                    if (employee.Status == EmploymentStatus.Suspended)
+                    {
+                        eventType = EmploymentEventType.Reinstated;
+                        employee.Reinstate();
+                    }
+                    else
+                    {
+                        eventType = EmploymentEventType.Hired;
+                        employee.Activate(effectiveDate);
+                    }
                     break;
                 case "suspend":
                     if (employee.Status != EmploymentStatus.Active)
