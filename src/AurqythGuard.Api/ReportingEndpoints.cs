@@ -301,7 +301,8 @@ public static class CsvExportFormatter
         var builder = new StringBuilder();
         AppendRow(builder, headers.Cast<object?>());
         foreach (var row in rows) AppendRow(builder, row);
-        return new UTF8Encoding(encoderShouldEmitUTF8Identifier: true).GetBytes(builder.ToString());
+        var encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
+        return encoding.GetPreamble().Concat(encoding.GetBytes(builder.ToString())).ToArray();
     }
 
     private static void AppendRow(StringBuilder builder, IEnumerable<object?> values)
