@@ -124,7 +124,7 @@ public static class HrLifecycleEndpoints
                 linkedUser.Activate();
 
             // Deactivate the account and revoke all refresh sessions when employment is suspended or terminated.
-            if (employee.Status is EmploymentStatus.Suspended or EmploymentStatus.Terminated && linkedUser is not null)
+            if ((employee.Status is EmploymentStatus.Suspended or EmploymentStatus.Terminated) && linkedUser is not null)
             {
                 linkedUser.Deactivate();
                 var sessions = await db.RefreshTokens.Where(
