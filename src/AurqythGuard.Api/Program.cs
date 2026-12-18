@@ -17,7 +17,7 @@ using Microsoft.IdentityModel.Tokens;
 var builder = WebApplication.CreateBuilder(args);
 if(builder.Environment.IsProduction())
 {
-    if(string.IsNullOrWhiteSpace(builder.Configuration["Entra:TenantId"])||string.IsNullOrWhiteSpace(builder.Configuration["Entra:ApiClientId"])) throw new InvalidOperationException("Entra:TenantId and Entra:ApiClientId are required in production.");
+    if(!Guid.TryParse(builder.Configuration["Entra:TenantId"],out _)||string.IsNullOrWhiteSpace(builder.Configuration["Entra:ApiClientId"])) throw new InvalidOperationException("A single Entra directory GUID and Entra API client ID are required in production.");
     var platformAdmins=builder.Configuration.GetSection("PlatformAdmin:EntraObjectIds").Get<string[]>() ?? Array.Empty<string>();
     if(platformAdmins.Length==0||platformAdmins.Any(x=>!Guid.TryParse(x,out _))) throw new InvalidOperationException("Configure at least one valid Entra object ID in PlatformAdmin:EntraObjectIds for platform administration.");
     var connectionString=builder.Configuration.GetConnectionString("Default") ?? "";
