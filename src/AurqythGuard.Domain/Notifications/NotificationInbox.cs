@@ -46,6 +46,7 @@ public sealed class NotificationDeliveryReceipt : Entity
     public DateTimeOffset? DeliveredAt { get; private set; }
     public string? LastError { get; private set; }
     public void BeginAttempt(DateTimeOffset now) { Status = "Processing"; AttemptCount++; LastAttemptAt = now; LastError = null; Touch(); }
-    public void MarkDelivered(DateTimeOffset now) { Status = "Delivered"; DeliveredAt = now; LastError = null; Touch(); }
+    public void MarkAccepted(DateTimeOffset now) { Status = "Accepted"; LastAttemptAt = now; LastError = null; Touch(); }
+    public void MarkDelivered(DateTimeOffset now) { if (Status == "Delivered") return; Status = "Delivered"; DeliveredAt = now; LastError = null; Touch(); }
     public void MarkFailed(string error) { Status = "Failed"; LastError = string.IsNullOrWhiteSpace(error) ? "Delivery failed." : error[..Math.Min(error.Length, 1900)]; Touch(); }
 }
