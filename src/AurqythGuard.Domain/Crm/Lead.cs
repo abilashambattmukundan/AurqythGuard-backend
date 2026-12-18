@@ -39,6 +39,29 @@ public sealed class Lead : Entity
     public string Source { get; private set; } = "";
     public string Notes { get; private set; } = "";
     public LeadStatus Status { get; private set; }
+    public bool MarketingConsent { get; private set; }
+    public DateTimeOffset? MarketingConsentAt { get; private set; }
+    public DateTimeOffset? MarketingConsentRevokedAt { get; private set; }
+    public string? MarketingConsentSource { get; private set; }
+
+    public void RecordMarketingConsent(bool granted, string source, DateTimeOffset now)
+    {
+        if (string.IsNullOrWhiteSpace(source) || source.Trim().Length > 120)
+            throw new ArgumentException("Consent source is required and must not exceed 120 characters.");
+        MarketingConsent = granted;
+        MarketingConsentSource = source.Trim();
+        if (granted)
+        {
+            MarketingConsentAt = now;
+            MarketingConsentRevokedAt = null;
+        }
+        else
+        {
+            MarketingConsentRevokedAt = now;
+        }
+        Touch();
+    }
+
     public void ChangeStatus(LeadStatus status)
     {
         if (Status is LeadStatus.Converted or LeadStatus.Lost) throw new InvalidOperationException("Closed leads cannot be changed.");
