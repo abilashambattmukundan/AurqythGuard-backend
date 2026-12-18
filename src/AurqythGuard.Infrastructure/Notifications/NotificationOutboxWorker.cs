@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AurqythGuard.Domain.Notifications;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -46,21 +47,69 @@ public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, INotif
 
         foreach (var message in batch)
         {
+            var receipt = await db.NotificationDeliveryReceipts.FirstOrDefaultAsync(x => x.OutboxId == message.Id, ct);
+            if (receipt is null)
+            {
+                receipt = new NotificationDeliveryReceipt(message.TenantId, message.Id, message.UserId, message.Channel);
+                db.NotificationDeliveryReceipts.Add(receipt);
+            }
+            receipt.BeginAttempt(DateTimeOffset.UtcNow);
+            await db.SaveChangesAsync(ct);
+
             try
             {
                 var payload = message.Template == "customer-verification-otp"
                     ? payloadProtector.Unprotect(message.Payload)
                     : message.Payload;
                 await sender.SendAsync(message.Id, message.Channel, message.Template, payload, ct);
+                var deliveredAt = DateTimeOffset.UtcNow;
                 message.MarkDelivered();
+                receipt.MarkDelivered(deliveredAt);
+                if (message.UserId is not null && TryCreateInboxItem(message, out var inboxItem))
+                {
+                    var exists = await db.NotificationInbox.AnyAsync(x => x.OutboxId == message.Id, ct);
+                    if (!exists) db.NotificationInbox.Add(inboxItem!);
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
-                message.MarkFailed(ex.Message.Length > 1900 ? ex.Message[..1900] : ex.Message);
+                var safeError = ex.Message.Length > 1900 ? ex.Message[..1900] : ex.Message;
+                message.MarkFailed(safeError);
+                receipt.MarkFailed(safeError);
                 logger.LogWarning(ex, "Notification delivery failed for outbox {OutboxId}", message.Id);
             }
             await db.SaveChangesAsync(ct);
         }
+    }
+
+    private static bool TryCreateInboxItem(NotificationOutbox message, out NotificationInboxItem? item)
+    {
+        item = null;
+        var template = message.Template.Trim().ToLowerInvariant();
+        if (new[] { "otp", "password", "reset", "invitation", "token", "verification" }.Any(x => template.Contains(x, StringComparison.Ordinal)))
+            return false;
+
+        var title = template.Replace('-', ' ').Replace('_', ' ');
+        var body = "A notification was delivered to your account.";
+        var category = "General";
+        try
+        {
+            using var document = JsonDocument.Parse(message.Payload);
+            if (document.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                if (document.RootElement.TryGetProperty("title", out var titleValue) && titleValue.ValueKind == JsonValueKind.String)
+                    title = titleValue.GetString() ?? title;
+                if (document.RootElement.TryGetProperty("message", out var bodyValue) && bodyValue.ValueKind == JsonValueKind.String)
+                    body = bodyValue.GetString() ?? body;
+                if (document.RootElement.TryGetProperty("category", out var categoryValue) && categoryValue.ValueKind == JsonValueKind.String)
+                    category = categoryValue.GetString() ?? category;
+            }
+        }
+        catch (JsonException) { }
+        if (string.IsNullOrWhiteSpace(title) || title.Length > 160 || string.IsNullOrWhiteSpace(body) || body.Length > 1000 || string.IsNullOrWhiteSpace(category) || category.Length > 64)
+            return false;
+        item = new NotificationInboxItem(message.TenantId, message.UserId!.Value, message.Id, category, title, body);
+        return true;
     }
 }
