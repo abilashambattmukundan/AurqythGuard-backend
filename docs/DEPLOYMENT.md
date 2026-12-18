@@ -16,6 +16,8 @@ Copy .env.example to .env on the host and replace every placeholder. Use unique 
 
 Configure:
 - Jwt__Issuer, Jwt__Audience, Jwt__SigningKey (32+ random bytes).
+- Entra__TenantId and Entra__ApiClientId for the administrator-only Entra authentication scheme.
+- PlatformAdmin__EntraObjectIds__0 (and further indexed values) with the exact Entra user object IDs permitted to administer all tenants and subscription plans. This is an explicit allowlist; a valid Entra login alone does not grant platform access.
 - Bootstrap__EnrollmentKey (32+ random bytes; remove/rotate after first owner bootstrap).
 - DataProtection__KeysPath=/var/lib/aurqythguard/keyring; the volume must be encrypted and access restricted to the container identity. For multi-replica deployments use a shared protected key store and a platform key-encryption service.
 - Documents__Root=/var/lib/aurqythguard/documents; use encrypted persistent storage and backups.
