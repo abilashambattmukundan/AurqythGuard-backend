@@ -33,12 +33,14 @@ public static class RoutePlanningEndpoints
         return app;
     }
 
-    private static async Task<IResult> ListTerritories(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    private static async Task<IResult> ListTerritories(AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is not Guid tenantId) return Results.Forbid();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, null, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         var items = await (from territory in db.Territories.AsNoTracking()
             join branch in db.Branches.AsNoTracking() on new { territory.TenantId, territory.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
-            where territory.TenantId == tenantId
+            where territory.TenantId == tenantId && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(territory.BranchId))
             orderby territory.Name
             select new { territory.Id, territory.Name, territory.Code, territory.Description,
                 territory.BranchId, branchName = branch.Name, territory.IsActive, territory.CreatedAt })
@@ -51,6 +53,8 @@ public static class RoutePlanningEndpoints
     {
         if (actor.TenantId is not Guid tenantId || actor.UserId is not Guid userId) return Results.Forbid();
         if (!await db.Branches.AnyAsync(x => x.Id == request.BranchId && x.TenantId == tenantId && x.IsActive, ct))
+            return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, request.BranchId, ct)).Allowed)
             return Results.NotFound();
         try
         {
@@ -72,6 +76,7 @@ public static class RoutePlanningEndpoints
         if (actor.TenantId is not Guid tenantId || actor.UserId is not Guid userId) return Results.Forbid();
         var territory = await db.Territories.FirstOrDefaultAsync(x => x.Id == territoryId && x.TenantId == tenantId, ct);
         if (territory is null) return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, territory.BranchId, ct)).Allowed) return Results.NotFound();
         territory.Deactivate();
         await db.SaveChangesAsync(ct);
         await audit.WriteAsync(tenantId, userId, "route.territory.deactivated", "territory",
@@ -79,12 +84,15 @@ public static class RoutePlanningEndpoints
         return Results.NoContent();
     }
 
-    private static async Task<IResult> ListRoutes(AppDbContext db, ICurrentActor actor, Guid? employeeId,
+    private static async Task<IResult> ListRoutes(AppDbContext db, ICurrentActor actor, HttpContext http, Guid? employeeId,
         DateOnly? from, DateOnly? to, CancellationToken ct)
     {
         if (actor.TenantId is not Guid tenantId) return Results.Forbid();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, null, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         if (from is not null && to is not null && to < from) return Results.BadRequest(new { code = "invalid_date_range" });
         var query = db.RoutePlans.AsNoTracking().Where(x => x.TenantId == tenantId);
+        if (branchScope.AllowedBranchIds is not null) query = query.Where(x => branchScope.AllowedBranchIds.Contains(x.BranchId));
         if (employeeId is not null) query = query.Where(x => x.EmployeeId == employeeId);
         if (from is not null) query = query.Where(x => x.PlannedDate >= from);
         if (to is not null) query = query.Where(x => x.PlannedDate <= to);
@@ -99,6 +107,8 @@ public static class RoutePlanningEndpoints
         ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is not Guid tenantId || actor.UserId is not Guid userId) return Results.Forbid();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, request.BranchId, ct)).Allowed)
+            return Results.NotFound();
         var employee = await db.Employees.AsNoTracking().FirstOrDefaultAsync(x =>
             x.Id == request.EmployeeId && x.TenantId == tenantId && x.BranchId == request.BranchId &&
             x.Status == EmploymentStatus.Active, ct);
@@ -121,20 +131,23 @@ public static class RoutePlanningEndpoints
         catch (ArgumentException ex) { return Results.BadRequest(new { code = "validation", message = ex.Message }); }
     }
 
-    private static async Task<IResult> GetRoute(Guid routeId, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    private static async Task<IResult> GetRoute(Guid routeId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is not Guid tenantId) return Results.Forbid();
         var route = await db.RoutePlans.AsNoTracking().Where(x => x.Id == routeId && x.TenantId == tenantId)
             .Select(x => new { x.Id, x.Name, x.BranchId, x.EmployeeId, x.TerritoryId, x.PlannedDate,
                 status = x.Status.ToString(), x.PublishedAt, x.StartedAt, x.CompletedAt, x.CreatedAt })
             .FirstOrDefaultAsync(ct);
-        return route is null ? Results.NotFound() : Results.Ok(route);
+        if (route is null) return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, route.BranchId, ct)).Allowed) return Results.NotFound();
+        return Results.Ok(route);
     }
 
-    private static async Task<IResult> ListStops(Guid routeId, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    private static async Task<IResult> ListStops(Guid routeId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is not Guid tenantId) return Results.Forbid();
-        if (!await db.RoutePlans.AnyAsync(x => x.Id == routeId && x.TenantId == tenantId, ct)) return Results.NotFound();
+        var route = await db.RoutePlans.AsNoTracking().FirstOrDefaultAsync(x => x.Id == routeId && x.TenantId == tenantId, ct);
+        if (route is null || !(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, route.BranchId, ct)).Allowed) return Results.NotFound();
         var items = await db.RouteStops.AsNoTracking().Where(x => x.TenantId == tenantId && x.RoutePlanId == routeId)
             .OrderBy(x => x.Sequence).Select(x => new { x.Id, x.Sequence, x.Title, x.Address, x.Latitude,
                 x.Longitude, x.CustomerId, x.LeadId, x.PlannedArrival, x.ArrivedAt, x.CompletedAt,
@@ -148,6 +161,7 @@ public static class RoutePlanningEndpoints
         if (actor.TenantId is not Guid tenantId || actor.UserId is not Guid userId) return Results.Forbid();
         var route = await db.RoutePlans.FirstOrDefaultAsync(x => x.Id == routeId && x.TenantId == tenantId, ct);
         if (route is null) return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, route.BranchId, ct)).Allowed) return Results.NotFound();
         if (route.Status != RoutePlanStatus.Draft) return Results.Conflict(new { code = "route_locked", message = "Stops can only be added to draft routes." });
         if (await db.RouteStops.AnyAsync(x => x.TenantId == tenantId && x.RoutePlanId == routeId && x.Sequence == request.Sequence, ct))
             return Results.Conflict(new { code = "sequence_exists", message = "A stop already uses this sequence number." });
@@ -179,6 +193,7 @@ public static class RoutePlanningEndpoints
         if (string.IsNullOrWhiteSpace(request.Action)) return Results.BadRequest(new { code = "invalid_action" });
         var route = await db.RoutePlans.FirstOrDefaultAsync(x => x.Id == routeId && x.TenantId == tenantId, ct);
         if (route is null) return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, route.BranchId, ct)).Allowed) return Results.NotFound();
         if (actor.EmployeeId != route.EmployeeId && !http.User.HasClaim("permission", "route.manage"))
             return Results.Forbid();
         try
@@ -216,6 +231,7 @@ public static class RoutePlanningEndpoints
         if (string.IsNullOrWhiteSpace(request.Action)) return Results.BadRequest(new { code = "invalid_action" });
         var route = await db.RoutePlans.FirstOrDefaultAsync(x => x.Id == routeId && x.TenantId == tenantId, ct);
         if (route is null) return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, route.BranchId, ct)).Allowed) return Results.NotFound();
         if (route.Status != RoutePlanStatus.InProgress) return Results.Conflict(new { code = "route_not_started" });
         if (actor.EmployeeId != route.EmployeeId && !http.User.HasClaim("permission", "route.manage")) return Results.Forbid();
         var stop = await db.RouteStops.FirstOrDefaultAsync(x => x.Id == stopId && x.RoutePlanId == routeId && x.TenantId == tenantId, ct);
