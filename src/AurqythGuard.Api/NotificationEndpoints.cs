@@ -19,6 +19,7 @@ public static class NotificationEndpoints
         api.MapPost("/notifications/inbox/read-all", MarkAllRead).RequireAuthorization();
         api.MapPost("/notifications/inbox/{notificationId:guid}/archive", Archive).RequireAuthorization();
         api.MapGet("/notifications/delivery-receipts", ListDeliveryReceipts).RequireAuthorization("permission:notifications.manage");
+        api.MapPost("/notifications/inbox", CreateInboxNotification).RequireAuthorization("permission:notifications.manage");
         api.MapPost("/notifications/provider-receipts", ReceiveProviderReceipt).AllowAnonymous().RequireRateLimiting("notification-receipt");
         return app;
     }
@@ -79,6 +80,23 @@ public static class NotificationEndpoints
         return Results.Ok(new { item.Id, item.ArchivedAt });
     }
 
+
+
+    private static async Task<IResult> CreateInboxNotification(CreateInboxNotificationRequest request, AppDbContext db,
+        ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        if (request.UserId == Guid.Empty || !await db.Users.AsNoTracking()
+            .AnyAsync(x => x.Id == request.UserId && x.TenantId == actor.TenantId && x.IsActive, ct))
+            return Results.BadRequest(new ApiError("invalid_recipient", "Recipient must be an active user in this tenant.", null));
+        NotificationInboxItem item;
+        try { item = new NotificationInboxItem(actor.TenantId.Value, request.UserId, null, request.Category, request.Title, request.Body); }
+        catch (ArgumentException ex) { return Results.BadRequest(new ApiError("invalid_notification", ex.Message, null)); }
+        db.NotificationInbox.Add(item);
+        await db.SaveChangesAsync(ct);
+        await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "notification.inbox.created", "notification_inbox", item.Id.ToString(), http.TraceIdentifier, ct);
+        return Results.Created($"/api/v1/notifications/inbox/{item.Id}", new { item.Id, item.UserId, item.Category, item.Title, item.Body, item.CreatedAt });
+    }
 
     private static async Task<IResult> ReceiveProviderReceipt(HttpContext http, AppDbContext db, IConfiguration configuration,
         AuditWriter audit, CancellationToken ct)
@@ -142,3 +160,5 @@ public static class NotificationEndpoints
 }
 
 public sealed record ProviderDeliveryReceiptRequest(Guid OutboxId, string Status);
+
+public sealed record CreateInboxNotificationRequest(Guid UserId, string Category, string Title, string Body);
