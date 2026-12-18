@@ -173,11 +173,14 @@ public static class SupportEndpoints
         return Results.Created($"/api/v1/support/investigations/{investigation.Id}", new { investigation.Id, investigation.TicketId, investigation.Title, investigation.Status, investigation.CreatedAt });
     }
 
-    private static async Task<IResult> ListInvestigations(AppDbContext db, ICurrentActor actor, string? status, int page = 1, int pageSize = 50, CancellationToken ct = default)
+    private static async Task<IResult> ListInvestigations(AppDbContext db, ICurrentActor actor, HttpContext http, string? status, int page = 1, int pageSize = 50, CancellationToken ct = default)
     {
         if (actor.TenantId is null) return Results.Forbid();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, null, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         page = Math.Max(1, page); pageSize = Math.Clamp(pageSize, 1, 100);
         var query = db.SupportInvestigations.AsNoTracking().Where(x => x.TenantId == actor.TenantId);
+        if (branchScope.AllowedBranchIds is not null) query = query.Where(x => branchScope.AllowedBranchIds.Contains(x.BranchId));
         if (!string.IsNullOrWhiteSpace(status)) query = query.Where(x => x.Status == status);
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(x => x.UpdatedAt).Skip((page - 1) * pageSize).Take(pageSize)
@@ -185,12 +188,14 @@ public static class SupportEndpoints
         return Results.Ok(new { page, pageSize, total, items });
     }
 
-    private static async Task<IResult> GetInvestigation(Guid investigationId, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    private static async Task<IResult> GetInvestigation(Guid investigationId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null) return Results.Forbid();
         var item = await db.SupportInvestigations.AsNoTracking().Where(x => x.Id == investigationId && x.TenantId == actor.TenantId)
             .Select(x => new { x.Id, x.TicketId, x.BranchId, x.Title, x.Summary, x.Status, x.OpenedByUserId, x.ClosedAt, x.CreatedAt, x.UpdatedAt }).FirstOrDefaultAsync(ct);
         if (item is null) return Results.NotFound();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, item.BranchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         var entries = await db.SupportInvestigationEntries.AsNoTracking().Where(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId)
             .OrderBy(x => x.CreatedAt).Select(x => new { x.Id, x.AuthorUserId, x.EntryType, x.Body, x.EvidenceReference, x.CreatedAt }).ToListAsync(ct);
         return Results.Ok(new { investigation = item, entries });
@@ -200,6 +205,8 @@ public static class SupportEndpoints
     {
         if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
         if (await db.SupportInvestigations.AsNoTracking().FirstOrDefaultAsync(x => x.Id == investigationId && x.TenantId == actor.TenantId, ct) is not { } investigation) return Results.NotFound();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, investigation.TenantId, investigation.BranchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         if (request.EntryType == "Evidence" && !(request.EvidenceReference?.StartsWith("storage://", StringComparison.Ordinal) ?? false))
             return Results.BadRequest(new ApiError("invalid_evidence_reference", "Evidence must reference an application-managed storage:// object key.", null));
         SupportInvestigationEntry entry;
@@ -215,6 +222,8 @@ public static class SupportEndpoints
         if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
         var item = await db.SupportInvestigations.FirstOrDefaultAsync(x => x.Id == investigationId && x.TenantId == actor.TenantId, ct);
         if (item is null) return Results.NotFound();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, item.TenantId, item.BranchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         try { item.Transition(request.Action); await db.SaveChangesAsync(ct); }
         catch (InvalidOperationException ex) { return Results.Conflict(new ApiError("invalid_investigation_transition", ex.Message, null)); }
         await audit.WriteAsync(item.TenantId, actor.UserId, "support.investigation.state_changed", "support_investigation", item.Id.ToString(), http.TraceIdentifier, ct);
