@@ -35,7 +35,7 @@ public static class Endpoints
         api.MapPost("/branches", CreateBranch).RequireAuthorization("permission:branch.manage");
         api.MapPost("/employees", CreateEmployee).RequireAuthorization("permission:employee.manage");
         api.MapGet("/employees", ListEmployees).RequireAuthorization("permission:employee.read");
-        api.MapGet("/branches", ListBranches).RequireAuthorization("permission:branch.manage");
+        api.MapGet("/branches", ListBranches).RequireAuthorization("branch.directory.read");
         api.MapGet("/visits", ListVisits).RequireAuthorization("permission:visit.manage");
         api.MapGet("/expenses", ListExpenses).RequireAuthorization("permission:expense.manage");
         api.MapGet("/leave", ListLeaveRequests).RequireAuthorization("permission:leave.review");
@@ -1406,6 +1406,8 @@ public static class Endpoints
         if (!branchScope.Allowed) return Results.NotFound();
         var branchQuery = db.Branches.AsNoTracking().Where(x => x.TenantId == actor.TenantId);
         if (branchScope.AllowedBranchIds is not null) branchQuery = branchQuery.Where(x => branchScope.AllowedBranchIds.Contains(x.Id));
+        if (http.User.HasClaim("permission", "branch.access.manage"))
+            branchQuery = db.Branches.AsNoTracking().Where(x => x.TenantId == actor.TenantId);
         var rows = await branchQuery
             .OrderBy(x => x.Name).Select(x => new { id = x.Id, name = x.Name, code = x.Code, timeZoneId = x.TimeZoneId, status = x.IsActive ? "Active" : "Inactive" }).ToListAsync(ct);
         return Results.Ok(new { items = rows });
