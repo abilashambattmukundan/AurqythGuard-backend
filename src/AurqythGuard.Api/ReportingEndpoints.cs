@@ -82,7 +82,7 @@ public static class ReportingEndpoints
 
         var visits = db.Visits.AsNoTracking().Where(x => x.TenantId == tenantId &&
             x.PlannedAt >= StartUtc(start) && x.PlannedAt < EndExclusiveUtc(end));
-        if (branchId is not null)
+        if (branchScope.AllowedBranchIds is not null)
             visits = from visit in visits
                      join employee in db.Employees.AsNoTracking() on new { visit.TenantId, visit.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
                      where branchScope.AllowedBranchIds.Contains(employee.BranchId)
@@ -91,7 +91,7 @@ public static class ReportingEndpoints
 
         var expenses = db.ExpenseClaims.AsNoTracking().Where(x => x.TenantId == tenantId &&
             x.CreatedAt >= StartUtc(start) && x.CreatedAt < EndExclusiveUtc(end));
-        if (branchId is not null)
+        if (branchScope.AllowedBranchIds is not null)
             expenses = from expense in expenses
                        join employee in db.Employees.AsNoTracking() on new { expense.TenantId, expense.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
                        where branchScope.AllowedBranchIds.Contains(employee.BranchId)
@@ -172,7 +172,7 @@ public static class ReportingEndpoints
         var (start, end) = range.Value;
         var query = db.Visits.AsNoTracking().Where(x => x.TenantId == tenantId &&
             x.PlannedAt >= StartUtc(start) && x.PlannedAt < EndExclusiveUtc(end));
-        if (branchId is not null)
+        if (branchScope.AllowedBranchIds is not null)
             query = from visit in query
                     join employee in db.Employees.AsNoTracking() on new { visit.TenantId, visit.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
                     where branchScope.AllowedBranchIds.Contains(employee.BranchId)
