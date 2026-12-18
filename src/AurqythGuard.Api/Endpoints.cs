@@ -462,7 +462,7 @@ public static class Endpoints
         {
             "tenant.manage", "branch.manage", "employee.manage", "employee.read",
             "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review",
-            "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage"
+            "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage", "customer.manage", "customer.read", "customer.verify"
         };
         var permissions = permissionCodes.Select(code => new Permission(code, $"Permission: {code}")).ToList();
         db.Permissions.AddRange(permissions);
