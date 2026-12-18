@@ -24,13 +24,14 @@ public static class NotificationEndpoints
         return app;
     }
 
-    private static async Task<IResult> ListInbox(AppDbContext db, ICurrentActor actor, bool unreadOnly = false,
+    private static async Task<IResult> ListInbox(AppDbContext db, ICurrentActor actor, bool unreadOnly = false, bool includeArchived = false,
         int page = 1, int pageSize = 50, CancellationToken ct = default)
     {
         if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
         page = Math.Max(1, page); pageSize = Math.Clamp(pageSize, 1, 100);
         var query = db.NotificationInbox.AsNoTracking()
-            .Where(x => x.TenantId == actor.TenantId && x.UserId == actor.UserId && x.ArchivedAt == null);
+            .Where(x => x.TenantId == actor.TenantId && x.UserId == actor.UserId);
+        if (!includeArchived) query = query.Where(x => x.ArchivedAt == null);
         if (unreadOnly) query = query.Where(x => x.ReadAt == null);
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id)
