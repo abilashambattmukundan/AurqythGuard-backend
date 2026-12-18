@@ -1,6 +1,10 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text.Json;
 using AurqythGuard.Domain.Organization;
+using AurqythGuard.Domain.Employees;
+using AurqythGuard.Domain.Identity;
+using AurqythGuard.Api.Security;
 using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -17,6 +21,7 @@ public static class TenantSubscriptionEndpoints
         platform.MapPost("/subscription-plans", CreatePlan);
         platform.MapPatch("/subscription-plans/{planId:guid}", UpdatePlan);
         platform.MapGet("/tenants", ListTenants);
+        platform.MapPost("/tenants", CreateTenant);
         platform.MapGet("/tenants/{tenantId:guid}", GetTenant);
         platform.MapPost("/tenants/{tenantId:guid}/subscription", CreateSubscription);
         platform.MapPatch("/tenants/{tenantId:guid}/subscription", UpdateSubscription);
@@ -88,6 +93,99 @@ public static class TenantSubscriptionEndpoints
             return Results.Ok(new { plan.Id, plan.Code, plan.Name, plan.IsActive, plan.MaxEmployees, plan.MaxBranches });
         }
         catch (ArgumentException ex) { return Results.BadRequest(new { code = "validation", message = ex.Message }); }
+    }
+
+    private static async Task<IResult> CreateTenant(CreatePlatformTenantRequest request, AppDbContext db,
+        IConfiguration configuration, HttpContext http, CancellationToken ct)
+    {
+        if (!Guid.TryParse(request.OwnerEntraTenantId, out _) || !Guid.TryParse(request.OwnerEntraObjectId, out _))
+            return Results.BadRequest(new { code = "invalid_entra_identity", message = "Owner Entra tenant and object IDs must be GUIDs." });
+        var configuredEntraTenant = configuration["Entra:TenantId"];
+        if (Guid.TryParse(configuredEntraTenant, out _) &&
+            !string.Equals(configuredEntraTenant, request.OwnerEntraTenantId, StringComparison.OrdinalIgnoreCase))
+            return Results.BadRequest(new { code = "entra_tenant_mismatch", message = "The owner must belong to the configured Entra directory." });
+        try { _ = TimeZoneInfo.FindSystemTimeZoneById(request.TimeZoneId); }
+        catch (TimeZoneNotFoundException) { return Results.BadRequest(new { code = "invalid_timezone", message = "Unknown time zone." }); }
+        if (string.IsNullOrWhiteSpace(request.OwnerEmail) || string.IsNullOrWhiteSpace(request.OwnerFirstName) ||
+            string.IsNullOrWhiteSpace(request.OwnerLastName) || string.IsNullOrWhiteSpace(request.EmployeeCode))
+            return Results.BadRequest(new { code = "owner_details_required", message = "Owner name, email and employee code are required." });
+
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(7412381)", ct);
+        if (await db.Tenants.AnyAsync(x => x.Code == request.TenantCode.Trim().ToUpperInvariant(), ct))
+            return Results.Conflict(new { code = "tenant_code_exists" });
+        if (await db.Users.AnyAsync(x => x.EntraTenantId == request.OwnerEntraTenantId && x.EntraObjectId == request.OwnerEntraObjectId, ct))
+            return Results.Conflict(new { code = "entra_identity_linked", message = "This Entra identity is already linked to an application user." });
+
+        var trialPlan = await db.SubscriptionPlans.FirstOrDefaultAsync(x => x.Code == "TRIAL", ct);
+        if (trialPlan is null)
+        {
+            trialPlan = new SubscriptionPlan("TRIAL", "Trial", "Time-limited evaluation plan", "INR", 0, 0, 10, 1, 14,
+                "{\"reports\":true,\"crm\":true,\"routePlanning\":true,\"payroll\":false}");
+            db.SubscriptionPlans.Add(trialPlan);
+        }
+        else if (!trialPlan.IsActive) trialPlan.Activate();
+
+        var tenant = new Tenant(request.TenantName, request.TenantCode);
+        var branch = new Branch(tenant.Id, request.BranchName, request.BranchCode, request.TimeZoneId);
+        var employee = new Employee(tenant.Id, branch.Id, request.EmployeeCode, request.OwnerFirstName,
+            request.OwnerLastName, request.OwnerEmail, request.OwnerPhone ?? string.Empty);
+        employee.Activate(DateOnly.FromDateTime(DateTime.UtcNow));
+        var unusableRandomPassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
+        var owner = new User(tenant.Id, employee.Id, request.OwnerEmail, PasswordHashing.Hash(unusableRandomPassword),
+            (request.OwnerFirstName + " " + request.OwnerLastName).Trim());
+        owner.LinkEntraIdentity(request.OwnerEntraObjectId, request.OwnerEntraTenantId);
+        var ownerRole = new Role(tenant.Id, "Owner", "OWNER", "Tenant owner authenticated through Microsoft Entra ID.");
+        db.Tenants.Add(tenant);
+        db.Branches.Add(branch);
+        db.Employees.Add(employee);
+        db.Users.Add(owner);
+        db.Roles.Add(ownerRole);
+        db.EmployeeEmploymentEvents.Add(new EmployeeEmploymentEvent(tenant.Id, employee.Id,
+            EmploymentEventType.Hired, DateOnly.FromDateTime(DateTime.UtcNow), string.Empty, owner.Id));
+
+        var permissionCodes = new[]
+        {
+            "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record",
+            "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage",
+            "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage",
+            "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read",
+            "route.manage", "route.read", "hr.manage", "hr.read", "documents.manage", "documents.read",
+            "support.read", "support.manage", "support.investigate", "notifications.read",
+            "notifications.manage", "reports.read", "reports.export"
+        };
+        var knownPermissions = await db.Permissions.Where(x => permissionCodes.Contains(x.Code)).ToListAsync(ct);
+        var knownCodes = knownPermissions.Select(x => x.Code).ToHashSet(StringComparer.Ordinal);
+        var missingPermissions = permissionCodes.Where(x => !knownCodes.Contains(x))
+            .Select(x => new Permission(x, "Permission: " + x)).ToList();
+        db.Permissions.AddRange(missingPermissions);
+        var allPermissions = knownPermissions.Concat(missingPermissions).ToList();
+        db.UserRoles.Add(new UserRole(tenant.Id, owner.Id, ownerRole.Id));
+        db.RolePermissions.AddRange(allPermissions.Select(x => new RolePermission(ownerRole.Id, x.Id)));
+
+        var start = DateTimeOffset.UtcNow;
+        var trialEnd = start.AddDays(trialPlan.TrialDays);
+        var subscriptionEnd = trialPlan.TrialDays > 0 ? trialEnd : start.AddMonths(1);
+        db.TenantSubscriptions.Add(new TenantSubscription(tenant.Id, trialPlan.Id,
+            SubscriptionBillingCycle.Monthly, start, subscriptionEnd, trialPlan.TrialDays > 0 ? trialEnd : null));
+        AddAudit(db, http, "tenant.created", "tenant", tenant.Id.ToString(),
+            new { tenant.Code, ownerEntraTenantId = request.OwnerEntraTenantId, ownerEntraObjectId = request.OwnerEntraObjectId });
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            await transaction.RollbackAsync(ct);
+            return Results.Conflict(new { code = "tenant_creation_conflict", message = "Tenant creation conflicted with an existing tenant code, email or Entra identity." });
+        }
+        return Results.Created($"/api/v1/platform/tenants/{tenant.Id}", new
+        {
+            tenantId = tenant.Id, branchId = branch.Id, ownerEmployeeId = employee.Id,
+            ownerUserId = owner.Id, subscriptionStatus = TenantSubscriptionStatus.Trial.ToString(),
+            trialEndsAt = trialPlan.TrialDays > 0 ? trialEnd : (DateTimeOffset?)null
+        });
     }
 
     private static async Task<IResult> ListTenants(string? search, int? page, int? pageSize,
@@ -236,7 +334,7 @@ public static class TenantSubscriptionEndpoints
         cycle == SubscriptionBillingCycle.Annual ? start.AddYears(1) : start.AddMonths(1);
 }
 
-public sealed record CreateSubscriptionPlanRequest(string Code, string Name, string Description, string Currency,
+public sealed record CreatePlatformTenantRequest(string TenantName, string TenantCode, string BranchName, string BranchCode, string TimeZoneId, string EmployeeCode, string OwnerFirstName, string OwnerLastName, string OwnerEmail, string? OwnerPhone, string OwnerEntraTenantId, string OwnerEntraObjectId);\npublic sealed record CreateSubscriptionPlanRequest(string Code, string Name, string Description, string Currency,
     decimal MonthlyPrice, decimal AnnualPrice, int MaxEmployees, int MaxBranches, int TrialDays, string FeaturesJson);
 public sealed record UpdateSubscriptionPlanRequest(string Name, string Description, decimal MonthlyPrice,
     decimal AnnualPrice, int MaxEmployees, int MaxBranches, int TrialDays, string FeaturesJson, bool IsActive);
