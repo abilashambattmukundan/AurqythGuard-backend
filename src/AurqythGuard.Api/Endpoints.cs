@@ -32,7 +32,6 @@ public static class Endpoints
         api.MapPost("/identity/mfa/disable", DisableMfa).RequireAuthorization();
         api.MapPost("/identity/mfa/recovery-codes", RegenerateRecoveryCodes).RequireAuthorization();
         api.MapGet("/identity/me", GetCurrentIdentity).RequireAuthorization();
-        api.MapPost("/tenants", CreateTenant).RequireAuthorization("permission:tenant.manage");
         api.MapPost("/branches", CreateBranch).RequireAuthorization("permission:branch.manage");
         api.MapPost("/employees", CreateEmployee).RequireAuthorization("permission:employee.manage");
         api.MapGet("/employees", ListEmployees).RequireAuthorization("permission:employee.read");
@@ -438,8 +437,12 @@ public static class Endpoints
             !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(configuredKey), Encoding.UTF8.GetBytes(suppliedKey)))
             return Results.Unauthorized();
 
-        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 12)
-            return Results.BadRequest(new ApiError("weak_password", "Owner password must contain at least 12 characters.", null));
+        if (!Guid.TryParse(request.EntraTenantId, out _) || !Guid.TryParse(request.EntraObjectId, out _))
+            return Results.BadRequest(new ApiError("invalid_entra_identity", "Owner Entra tenant and object IDs must be GUIDs.", null));
+        var configuredEntraTenant = configuration["Entra:TenantId"];
+        if (Guid.TryParse(configuredEntraTenant, out _) &&
+            !string.Equals(configuredEntraTenant, request.EntraTenantId, StringComparison.OrdinalIgnoreCase))
+            return Results.BadRequest(new ApiError("entra_tenant_mismatch", "Owner must belong to the configured Entra directory.", null));
         try { _ = TimeZoneInfo.FindSystemTimeZoneById(request.TimeZoneId); }
         catch (TimeZoneNotFoundException) { return Results.BadRequest(new ApiError("invalid_timezone", "Unknown time zone.", null)); }
 
@@ -467,8 +470,10 @@ public static class Endpoints
             request.LastName, request.Email, request.Phone);
         employee.Activate(DateOnly.FromDateTime(DateTime.UtcNow));
         db.Employees.Add(employee);
-        var user = new User(tenant.Id, employee.Id, request.Email, PasswordHashing.Hash(request.Password),
+        var unusableRandomPassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
+        var user = new User(tenant.Id, employee.Id, request.Email, PasswordHashing.Hash(unusableRandomPassword),
             $"{request.FirstName} {request.LastName}".Trim());
+        user.LinkEntraIdentity(request.EntraObjectId, request.EntraTenantId);
         db.Users.Add(user);
         db.EmployeeEmploymentEvents.Add(new EmployeeEmploymentEvent(
             tenant.Id, employee.Id, EmploymentEventType.Hired,
