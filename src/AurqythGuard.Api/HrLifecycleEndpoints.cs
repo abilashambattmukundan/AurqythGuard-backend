@@ -17,7 +17,7 @@ public static class HrLifecycleEndpoints
         return app;
     }
 
-    private static async Task<IResult> GetEmployee(Guid employeeId, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    private static async Task<IResult> GetEmployee(Guid employeeId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null) return Results.Forbid();
         var employee = await (from item in db.Employees.AsNoTracking()
@@ -39,13 +39,19 @@ public static class HrLifecycleEndpoints
                                   item.CreatedAt,
                                   item.UpdatedAt
                               }).FirstOrDefaultAsync(ct);
-        return employee is null ? Results.NotFound() : Results.Ok(employee);
+        if (employee is null) return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, employee.BranchId, ct)).Allowed)
+            return Results.NotFound();
+        return Results.Ok(employee);
     }
 
-    private static async Task<IResult> GetEmploymentHistory(Guid employeeId, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    private static async Task<IResult> GetEmploymentHistory(Guid employeeId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null) return Results.Forbid();
-        if (!await db.Employees.AnyAsync(x => x.Id == employeeId && x.TenantId == actor.TenantId, ct))
+        var employeeBranchId = await db.Employees.AsNoTracking()
+            .Where(x => x.Id == employeeId && x.TenantId == actor.TenantId)
+            .Select(x => (Guid?)x.BranchId).FirstOrDefaultAsync(ct);
+        if (employeeBranchId is null || !(await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, employeeBranchId, ct)).Allowed)
             return Results.NotFound();
 
         var events = await db.EmployeeEmploymentEvents.AsNoTracking()
@@ -81,6 +87,8 @@ public static class HrLifecycleEndpoints
         var employee = await db.Employees.FirstOrDefaultAsync(
             x => x.Id == employeeId && x.TenantId == actor.TenantId, ct);
         if (employee is null) return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, employee.BranchId, ct)).Allowed)
+            return Results.NotFound();
 
         var action = request.Action.Trim().ToLowerInvariant();
         var effectiveDate = request.EffectiveDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
