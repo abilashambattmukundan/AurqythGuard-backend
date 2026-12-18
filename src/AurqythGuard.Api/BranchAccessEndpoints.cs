@@ -44,7 +44,7 @@ public static class BranchAccessEndpoints
         if (target is null || !await db.Employees.AnyAsync(x => x.Id == target.EmployeeId &&
             x.TenantId == actor.TenantId && x.Status == AurqythGuard.Domain.Employees.EmploymentStatus.Active, ct))
             return Results.NotFound();
-        if (!await db.Branches.AnyAsync(x => x.Id == request.BranchId && x.TenantId == actor.TenantId, ct))
+        if (!await db.Branches.AnyAsync(x => x.Id == request.BranchId && x.TenantId == actor.TenantId && x.IsActive, ct))
             return Results.NotFound();
         if (await db.UserBranchAccesses.AnyAsync(x => x.TenantId == actor.TenantId &&
             x.UserId == userId && x.BranchId == request.BranchId && x.RevokedAt == null, ct))
