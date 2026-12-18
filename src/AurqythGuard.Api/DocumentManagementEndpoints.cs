@@ -145,7 +145,12 @@ public static class DocumentManagementEndpoints
         foreach (var assignment in due) assignment.Archive(now);
         await db.SaveChangesAsync(ct);
         await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "document.retention.executed", "document_assignment_batch", due.Count.ToString(), http.TraceIdentifier, ct);
-        return Results.Ok(new { archived = due.Count, executedAt = now, remainingDue = await db.DocumentAssignments.CountAsync(x => x.TenantId == actor.TenantId && x.State != "Archived" && x.RetentionUntil <= now, ct) });
+        var remainingQuery = db.DocumentAssignments.AsNoTracking().Where(x => x.TenantId == actor.TenantId &&
+            x.State != "Archived" && x.RetentionUntil <= now);
+        if (branchScope.AllowedBranchIds is not null)
+            remainingQuery = remainingQuery.Where(x => branchScope.AllowedBranchIds.Contains(x.BranchId));
+        var remainingDue = await remainingQuery.CountAsync(ct);
+        return Results.Ok(new { archived = due.Count, executedAt = now, remainingDue });
     }
 }
 
