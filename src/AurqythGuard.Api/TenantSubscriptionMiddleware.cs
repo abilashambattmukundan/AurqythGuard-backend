@@ -12,7 +12,8 @@ public sealed class TenantSubscriptionMiddleware(RequestDelegate next)
         var tenantClaim = context.User.FindFirstValue("tenant_id");
         if (context.User.Identity?.IsAuthenticated != true ||
             !Guid.TryParse(tenantClaim, out var tenantId) ||
-            context.Request.Path.StartsWithSegments("/api/v1/identity/logout"))
+            context.Request.Path.StartsWithSegments("/api/v1/identity/logout") ||
+            context.Request.Path.StartsWithSegments("/api/v1/subscription/me"))
         {
             await next(context);
             return;
