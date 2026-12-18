@@ -12,6 +12,7 @@ services:
       - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/002_work_mode_policies.sql:/docker-entrypoint-initdb.d/002_work_mode_policies.sql:ro
       - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/003_crm_leads_followups.sql:/docker-entrypoint-initdb.d/003_crm_leads_followups.sql:ro
       - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/004_customer_verification.sql:/docker-entrypoint-initdb.d/004_customer_verification.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/005_crm_campaigns.sql:/docker-entrypoint-initdb.d/005_crm_campaigns.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U aurqythguard -d aurqythguard"]
       interval: 5s
