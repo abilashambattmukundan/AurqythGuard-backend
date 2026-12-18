@@ -28,6 +28,7 @@ public sealed class CsvExportFormatterTests
         var csv = Encoding.UTF8.GetString(CsvExportFormatter.Format(
             new[] { "value" }, new[] { new object?[] { value } }));
 
-        Assert.Contains("'"+value, csv);
+        var expectedCsvValue = "'"+value.Replace("\"", "\"\"");
+        Assert.Contains(expectedCsvValue, csv);
     }
 }
