@@ -40,7 +40,7 @@ public static class DocumentManagementEndpoints
         if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
         var code = request.Code?.Trim().ToUpperInvariant() ?? "";
         if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(request.Title) ||
-            string.IsNullOrWhiteSpace(request.Content) || request.RetentionDays is < 1 or > 36500 || request.Version < 1)
+            string.IsNullOrWhiteSpace(request.Content) || request.RetentionDays is < 1 or > 36500 || request.Version < 1 || code.Length > 64 || request.Title.Trim().Length > 200 || request.Content.Length > 100_000)
             return Results.BadRequest(new ApiError("invalid_document_template", "Code, title, content, positive version and retention days are required.", null));
         if (await db.DocumentTemplates.AnyAsync(x => x.TenantId == actor.TenantId && x.Code == code && x.VersionNumber == request.Version, ct))
             return Results.Conflict(new ApiError("document_version_exists", "This template version already exists. Create a new version instead of modifying an existing one.", null));
@@ -73,7 +73,7 @@ public static class DocumentManagementEndpoints
             new { assignment.Id, assignment.EmployeeId, assignment.TemplateId, assignment.Title, version = assignment.TemplateVersion, assignment.AssignedAt, assignment.DueAt, assignment.RetentionUntil, assignment.State });
     }
 
-    private static async Task<IResult> ListAssignments(AppDbContext db, ICurrentActor actor, string? state, int page, int pageSize, CancellationToken ct)
+    private static async Task<IResult> ListAssignments(AppDbContext db, ICurrentActor actor, string? state, int page = 1, int pageSize = 50, CancellationToken ct = default)
     {
         if (actor.TenantId is null) return Results.Forbid();
         page = Math.Max(1, page); pageSize = Math.Clamp(pageSize, 1, 100);
