@@ -617,7 +617,7 @@ public static class Endpoints
         if (user is null) return Results.Unauthorized();
         var employee = await db.Employees.AsNoTracking().FirstOrDefaultAsync(
             x => x.Id == user.EmployeeId && x.TenantId == user.TenantId, ct);
-        if (employee is null) return Results.Unauthorized();
+        if (employee is null || employee.Status != EmploymentStatus.Active) return Results.Unauthorized();
         var branch = await db.Branches.AsNoTracking().FirstOrDefaultAsync(
             x => x.Id == employee.BranchId && x.TenantId == user.TenantId, ct);
         var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
