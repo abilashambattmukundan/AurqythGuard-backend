@@ -64,7 +64,7 @@ public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, INotif
                 await sender.SendAsync(message.Id, message.Channel, message.Template, payload, ct);
                 var deliveredAt = DateTimeOffset.UtcNow;
                 message.MarkDelivered();
-                receipt.MarkDelivered(deliveredAt);
+                receipt.MarkAccepted(deliveredAt);
                 if (message.UserId is not null && TryCreateInboxItem(message, out var inboxItem))
                 {
                     var exists = await db.NotificationInbox.AnyAsync(x => x.OutboxId == message.Id, ct);
