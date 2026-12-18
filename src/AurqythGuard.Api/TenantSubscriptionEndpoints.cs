@@ -100,9 +100,11 @@ public static class TenantSubscriptionEndpoints
     {
         if (!Guid.TryParse(request.OwnerEntraTenantId, out _) || !Guid.TryParse(request.OwnerEntraObjectId, out _))
             return Results.BadRequest(new { code = "invalid_entra_identity", message = "Owner Entra tenant and object IDs must be GUIDs." });
+        var ownerEntraTenantId = Guid.Parse(request.OwnerEntraTenantId).ToString("D");
+        var ownerEntraObjectId = Guid.Parse(request.OwnerEntraObjectId).ToString("D");
         var configuredEntraTenant = configuration["Entra:TenantId"];
         if (Guid.TryParse(configuredEntraTenant, out _) &&
-            !string.Equals(configuredEntraTenant, request.OwnerEntraTenantId, StringComparison.OrdinalIgnoreCase))
+            !string.Equals(configuredEntraTenant, ownerEntraTenantId, StringComparison.OrdinalIgnoreCase))
             return Results.BadRequest(new { code = "entra_tenant_mismatch", message = "The owner must belong to the configured Entra directory." });
         try { _ = TimeZoneInfo.FindSystemTimeZoneById(request.TimeZoneId); }
         catch (TimeZoneNotFoundException) { return Results.BadRequest(new { code = "invalid_timezone", message = "Unknown time zone." }); }
@@ -114,7 +116,7 @@ public static class TenantSubscriptionEndpoints
         await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(7412381)", ct);
         if (await db.Tenants.AnyAsync(x => x.Code == request.TenantCode.Trim().ToUpperInvariant(), ct))
             return Results.Conflict(new { code = "tenant_code_exists" });
-        if (await db.Users.AnyAsync(x => x.EntraTenantId == request.OwnerEntraTenantId && x.EntraObjectId == request.OwnerEntraObjectId, ct))
+        if (await db.Users.AnyAsync(x => x.EntraTenantId == ownerEntraTenantId && x.EntraObjectId == ownerEntraObjectId, ct))
             return Results.Conflict(new { code = "entra_identity_linked", message = "This Entra identity is already linked to an application user." });
 
         var trialPlan = await db.SubscriptionPlans.FirstOrDefaultAsync(x => x.Code == "TRIAL", ct);
@@ -134,7 +136,7 @@ public static class TenantSubscriptionEndpoints
         var unusableRandomPassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
         var owner = new User(tenant.Id, employee.Id, request.OwnerEmail, PasswordHashing.Hash(unusableRandomPassword),
             (request.OwnerFirstName + " " + request.OwnerLastName).Trim());
-        owner.LinkEntraIdentity(request.OwnerEntraObjectId, request.OwnerEntraTenantId);
+        owner.LinkEntraIdentity(ownerEntraObjectId, ownerEntraTenantId);
         var ownerRole = new Role(tenant.Id, "Owner", "OWNER", "Tenant owner authenticated through Microsoft Entra ID.");
         db.Tenants.Add(tenant);
         db.Branches.Add(branch);
@@ -166,10 +168,11 @@ public static class TenantSubscriptionEndpoints
         var start = DateTimeOffset.UtcNow;
         var trialEnd = start.AddDays(trialPlan.TrialDays);
         var subscriptionEnd = trialPlan.TrialDays > 0 ? trialEnd : start.AddMonths(1);
-        db.TenantSubscriptions.Add(new TenantSubscription(tenant.Id, trialPlan.Id,
-            SubscriptionBillingCycle.Monthly, start, subscriptionEnd, trialPlan.TrialDays > 0 ? trialEnd : null));
+        var tenantSubscription = new TenantSubscription(tenant.Id, trialPlan.Id,
+            SubscriptionBillingCycle.Monthly, start, subscriptionEnd, trialPlan.TrialDays > 0 ? trialEnd : null);
+        db.TenantSubscriptions.Add(tenantSubscription);
         AddAudit(db, http, "tenant.created", "tenant", tenant.Id.ToString(),
-            new { tenant.Code, ownerEntraTenantId = request.OwnerEntraTenantId, ownerEntraObjectId = request.OwnerEntraObjectId });
+            new { tenant.Code, ownerEntraTenantId, ownerEntraObjectId });
         try
         {
             await db.SaveChangesAsync(ct);
@@ -183,7 +186,7 @@ public static class TenantSubscriptionEndpoints
         return Results.Created($"/api/v1/platform/tenants/{tenant.Id}", new
         {
             tenantId = tenant.Id, branchId = branch.Id, ownerEmployeeId = employee.Id,
-            ownerUserId = owner.Id, subscriptionStatus = TenantSubscriptionStatus.Trial.ToString(),
+            ownerUserId = owner.Id, subscriptionStatus = tenantSubscription.Status.ToString(),
             trialEndsAt = trialPlan.TrialDays > 0 ? trialEnd : (DateTimeOffset?)null
         });
     }
