@@ -449,12 +449,13 @@ public static class Endpoints
             return Results.Conflict(new ApiError("bootstrap_closed", "Tenant bootstrap is already closed.", null));
         var tenant = new Tenant(request.TenantName, request.TenantCode);
         db.Tenants.Add(tenant);
-        var trialPlan = await db.SubscriptionPlans.FirstOrDefaultAsync(x => x.Code == "TRIAL" && x.IsActive, ct);
+        var trialPlan = await db.SubscriptionPlans.FirstOrDefaultAsync(x => x.Code == "TRIAL", ct);
         if (trialPlan is null)
         {
             trialPlan = new SubscriptionPlan("TRIAL", "Trial", "Time-limited evaluation plan", "INR", 0, 0, 10, 1, 14, "{\"reports\":true,\"crm\":true,\"routePlanning\":true,\"payroll\":false}");
             db.SubscriptionPlans.Add(trialPlan);
         }
+        else if (!trialPlan.IsActive) trialPlan.Activate();
         var subscriptionStart = DateTimeOffset.UtcNow;
         var trialEnd = subscriptionStart.AddDays(trialPlan.TrialDays);
         db.TenantSubscriptions.Add(new TenantSubscription(tenant.Id, trialPlan.Id, SubscriptionBillingCycle.Monthly,
