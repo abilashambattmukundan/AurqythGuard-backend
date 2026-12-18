@@ -88,9 +88,17 @@ public static class NotificationEndpoints
         ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
-        if (request.UserId == Guid.Empty || !await db.Users.AsNoTracking()
-            .AnyAsync(x => x.Id == request.UserId && x.TenantId == actor.TenantId && x.IsActive, ct))
+        var recipient = await db.Users.AsNoTracking()
+            .Where(x => x.Id == request.UserId && x.TenantId == actor.TenantId && x.IsActive)
+            .Select(x => new { x.Id, x.EmployeeId }).FirstOrDefaultAsync(ct);
+        if (request.UserId == Guid.Empty || recipient is null)
             return Results.BadRequest(new ApiError("invalid_recipient", "Recipient must be an active user in this tenant.", null));
+        var recipientBranchId = await db.Employees.AsNoTracking()
+            .Where(x => x.Id == recipient.EmployeeId && x.TenantId == actor.TenantId)
+            .Select(x => (Guid?)x.BranchId).FirstOrDefaultAsync(ct);
+        if (recipientBranchId is null ||
+            !(await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, recipientBranchId, ct)).Allowed)
+            return Results.NotFound();
         NotificationInboxItem item;
         try { item = new NotificationInboxItem(actor.TenantId.Value, request.UserId, null, request.Category, request.Title, request.Body); }
         catch (ArgumentException ex) { return Results.BadRequest(new ApiError("invalid_notification", ex.Message, null)); }
@@ -147,12 +155,22 @@ public static class NotificationEndpoints
         return Results.Ok(new { receipt.Id, receipt.OutboxId, receipt.Status, receipt.DeliveredAt });
     }
 
-    private static async Task<IResult> ListDeliveryReceipts(AppDbContext db, ICurrentActor actor, string? status,
+    private static async Task<IResult> ListDeliveryReceipts(AppDbContext db, ICurrentActor actor, HttpContext http, string? status,
         int page = 1, int pageSize = 50, CancellationToken ct = default)
     {
         if (actor.TenantId is null) return Results.Forbid();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, null, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         page = Math.Max(1, page); pageSize = Math.Clamp(pageSize, 1, 100);
         var query = db.NotificationDeliveryReceipts.AsNoTracking().Where(x => x.TenantId == actor.TenantId);
+        if (branchScope.AllowedBranchIds is not null)
+        {
+            var accessibleUserIds = from user in db.Users.AsNoTracking()
+                join employee in db.Employees.AsNoTracking() on new { user.TenantId, EmployeeId = user.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                where user.TenantId == actor.TenantId && branchScope.AllowedBranchIds.Contains(employee.BranchId)
+                select user.Id;
+            query = query.Where(x => x.UserId != null && accessibleUserIds.Contains(x.UserId.Value));
+        }
         if (!string.IsNullOrWhiteSpace(status)) query = query.Where(x => x.Status == status);
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(x => x.LastAttemptAt).ThenByDescending(x => x.CreatedAt)
