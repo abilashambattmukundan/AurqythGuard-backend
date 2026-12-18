@@ -32,8 +32,8 @@ public static class SupportEndpoints
         if (actor.TenantId is null || actor.UserId is null || request.BranchId == Guid.Empty) return Results.Forbid();
         var branch = await db.Branches.AsNoTracking().AnyAsync(x => x.Id == request.BranchId && x.TenantId == actor.TenantId && x.IsActive, ct);
         if (!branch) return Results.NotFound();
-        if (actor.EmployeeId is not null && !await db.Employees.AsNoTracking().AnyAsync(x => x.Id == actor.EmployeeId && x.TenantId == actor.TenantId && x.BranchId == request.BranchId, ct))
-            return Results.Forbid();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, request.BranchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         SupportTicket ticket;
         try { ticket = new SupportTicket(actor.TenantId.Value, request.BranchId, actor.UserId.Value, actor.EmployeeId, request.Subject, request.Description, request.Category, request.Priority ?? "Normal"); }
         catch (ArgumentException ex) { return Results.BadRequest(new ApiError("invalid_ticket", ex.Message, null)); }
@@ -55,14 +55,16 @@ public static class SupportEndpoints
         return Results.Ok(new { page, pageSize, total, items });
     }
 
-    private static async Task<IResult> ListTickets(AppDbContext db, ICurrentActor actor, string? status, string? priority, Guid? branchId, int page = 1, int pageSize = 50, CancellationToken ct = default)
+    private static async Task<IResult> ListTickets(AppDbContext db, ICurrentActor actor, HttpContext http, string? status, string? priority, Guid? branchId, int page = 1, int pageSize = 50, CancellationToken ct = default)
     {
         if (actor.TenantId is null) return Results.Forbid();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, branchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         page = Math.Max(1, page); pageSize = Math.Clamp(pageSize, 1, 100);
         var query = db.SupportTickets.AsNoTracking().Where(x => x.TenantId == actor.TenantId);
+        if (branchScope.AllowedBranchIds is not null) query = query.Where(x => branchScope.AllowedBranchIds.Contains(x.BranchId));
         if (!string.IsNullOrWhiteSpace(status)) query = query.Where(x => x.Status == status);
         if (!string.IsNullOrWhiteSpace(priority)) query = query.Where(x => x.Priority == priority);
-        if (branchId is not null) query = query.Where(x => x.BranchId == branchId);
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(x => x.UpdatedAt).Skip((page - 1) * pageSize).Take(pageSize)
             .Select(x => new { x.Id, x.BranchId, x.RequesterUserId, x.RequesterEmployeeId, x.AssignedToUserId, x.Subject, x.Category, x.Priority, x.Status, x.CreatedAt, x.UpdatedAt })
@@ -70,7 +72,7 @@ public static class SupportEndpoints
         return Results.Ok(new { page, pageSize, total, items });
     }
 
-    private static async Task<IResult> GetTicket(Guid ticketId, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    private static async Task<IResult> GetTicket(Guid ticketId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
         var ticket = await db.SupportTickets.AsNoTracking().FirstOrDefaultAsync(x => x.Id == ticketId && x.TenantId == actor.TenantId, ct);
@@ -78,6 +80,16 @@ public static class SupportEndpoints
         var canManage = actor.IsAuthenticated && await db.UserRoles.Join(db.RolePermissions, ur => ur.RoleId, rp => rp.RoleId, (ur, rp) => new { ur, rp })
             .Join(db.Permissions, x => x.rp.PermissionId, p => p.Id, (x, p) => new { x.ur, p.Code })
             .AnyAsync(x => x.ur.TenantId == actor.TenantId && x.ur.UserId == actor.UserId && x.Code == "support.read", ct);
+        if (canManage)
+        {
+            var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, ticket.TenantId, ticket.BranchId, ct);
+            if (!branchScope.Allowed) return Results.NotFound();
+        }
+        if (canManage)
+        {
+            var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, ticket.TenantId, ticket.BranchId, ct);
+            if (!branchScope.Allowed) return Results.NotFound();
+        }
         if (!canManage && ticket.RequesterUserId != actor.UserId) return Results.NotFound();
         var messages = await db.SupportTicketMessages.AsNoTracking().Where(x => x.TenantId == actor.TenantId && x.TicketId == ticketId && (canManage || !x.IsInternal))
             .OrderBy(x => x.CreatedAt).Select(x => new { x.Id, x.AuthorUserId, x.Body, x.IsInternal, x.CreatedAt }).ToListAsync(ct);
@@ -115,6 +127,8 @@ public static class SupportEndpoints
         if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
         var ticket = await db.SupportTickets.FirstOrDefaultAsync(x => x.Id == ticketId && x.TenantId == actor.TenantId, ct);
         if (ticket is null) return Results.NotFound();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, ticket.TenantId, ticket.BranchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         try
         {
             ticket.Transition(request.Action);
@@ -132,6 +146,8 @@ public static class SupportEndpoints
         if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
         var ticket = await db.SupportTickets.FirstOrDefaultAsync(x => x.Id == ticketId && x.TenantId == actor.TenantId, ct);
         if (ticket is null) return Results.NotFound();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, ticket.TenantId, ticket.BranchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         if (request.UserId is not null && !await db.Users.AnyAsync(x => x.Id == request.UserId && x.TenantId == actor.TenantId && x.IsActive, ct)) return Results.BadRequest(new ApiError("invalid_assignee", "Assignee must be an active user in this tenant.", null));
         ticket.Assign(request.UserId);
         if (request.UserId is not null && request.UserId != actor.UserId)
@@ -147,6 +163,8 @@ public static class SupportEndpoints
         if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
         var ticket = await db.SupportTickets.AsNoTracking().FirstOrDefaultAsync(x => x.Id == ticketId && x.TenantId == actor.TenantId, ct);
         if (ticket is null) return Results.NotFound();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, ticket.TenantId, ticket.BranchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         SupportInvestigation investigation;
         try { investigation = new SupportInvestigation(ticket.TenantId, ticket.BranchId, ticket.Id, actor.UserId.Value, request.Title, request.Summary); }
         catch (ArgumentException ex) { return Results.BadRequest(new ApiError("invalid_investigation", ex.Message, null)); }
