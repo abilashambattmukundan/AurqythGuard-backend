@@ -16,6 +16,7 @@ public sealed class User : Entity
     public string NormalizedEmail { get; private set; } = "";
     public string PasswordHash { get; private set; } = "";
     public string DisplayName { get; private set; } = "";
+    public string SecurityStamp { get; private set; } = Guid.NewGuid().ToString("N");
     public string? EntraObjectId { get; private set; }
     public string? EntraTenantId { get; private set; }
     public void LinkEntraIdentity(string objectId, string entraTenantId)
@@ -23,23 +24,24 @@ public sealed class User : Entity
         if (string.IsNullOrWhiteSpace(objectId) || string.IsNullOrWhiteSpace(entraTenantId)) throw new ArgumentException("Entra object and tenant identifiers are required.");
         if (EntraObjectId is not null && (!string.Equals(EntraObjectId, objectId, StringComparison.Ordinal) || !string.Equals(EntraTenantId, entraTenantId, StringComparison.Ordinal)))
             throw new InvalidOperationException("An Entra identity is already linked to this user.");
-        EntraObjectId = objectId.Trim(); EntraTenantId = entraTenantId.Trim(); Touch();
+        EntraObjectId = objectId.Trim(); EntraTenantId = entraTenantId.Trim(); RotateSecurityStamp(); Touch();
     }
     public bool IsActive { get; private set; }
     public bool MfaEnabled { get; private set; }
     public string? MfaSecretProtected { get; private set; }
-    public void SetMfaSecret(string protectedSecret) { MfaSecretProtected = protectedSecret; Touch(); }
-    public void EnableMfa() { if (string.IsNullOrWhiteSpace(MfaSecretProtected)) throw new InvalidOperationException("MFA secret must be enrolled first."); MfaEnabled = true; Touch(); }
-    public void DisableMfa() { MfaEnabled = false; MfaSecretProtected = null; Touch(); }
+    public void SetMfaSecret(string protectedSecret) { MfaSecretProtected = protectedSecret; RotateSecurityStamp(); Touch(); }
+    public void EnableMfa() { if (string.IsNullOrWhiteSpace(MfaSecretProtected)) throw new InvalidOperationException("MFA secret must be enrolled first."); MfaEnabled = true; RotateSecurityStamp(); Touch(); }
+    public void DisableMfa() { MfaEnabled = false; MfaSecretProtected = null; RotateSecurityStamp(); Touch(); }
     public DateTimeOffset? LastLoginAt { get; private set; }
     public int FailedLoginAttempts { get; private set; }
     public DateTimeOffset? LockedUntil { get; private set; }
     public bool IsLocked(DateTimeOffset now) => LockedUntil is not null && LockedUntil > now;
     public void RecordFailedLogin(DateTimeOffset now) { FailedLoginAttempts=Math.Min(FailedLoginAttempts+1,5); if(FailedLoginAttempts>=5) LockedUntil=now.AddMinutes(15); Touch(); }
     public void ClearLoginFailures() { FailedLoginAttempts=0; LockedUntil=null; Touch(); }
-    public void ChangePasswordHash(string hash) { PasswordHash = hash; FailedLoginAttempts=0; LockedUntil=null; Touch(); }
-    public void SetMfa(bool enabled) { MfaEnabled = enabled; Touch(); }
+    public void ChangePasswordHash(string hash) { if (string.IsNullOrWhiteSpace(hash)) throw new ArgumentException("Password hash is required.", nameof(hash)); PasswordHash = hash; FailedLoginAttempts=0; LockedUntil=null; RotateSecurityStamp(); Touch(); }
+    public void SetMfa(bool enabled) { MfaEnabled = enabled; RotateSecurityStamp(); Touch(); }
     public void RecordLogin() { LastLoginAt = DateTimeOffset.UtcNow; FailedLoginAttempts=0; LockedUntil=null; Touch(); }
-    public void Deactivate() { IsActive = false; Touch(); }
-    public void Activate() { IsActive = true; Touch(); }
+    public void Deactivate() { if (!IsActive) return; IsActive = false; RotateSecurityStamp(); Touch(); }
+    public void Activate() { if (IsActive) return; IsActive = true; RotateSecurityStamp(); Touch(); }
+    private void RotateSecurityStamp() => SecurityStamp = Guid.NewGuid().ToString("N");
 }
