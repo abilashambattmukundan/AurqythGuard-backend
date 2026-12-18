@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS document_templates (
 CREATE TABLE IF NOT EXISTS employee_document_assignments (
     id uuid PRIMARY KEY,
     tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+    branch_id uuid NOT NULL REFERENCES branches(id) ON DELETE RESTRICT,
     employee_id uuid NOT NULL REFERENCES employees(id) ON DELETE RESTRICT,
     template_id uuid NOT NULL REFERENCES document_templates(id) ON DELETE RESTRICT,
     template_code varchar(64) NOT NULL,
