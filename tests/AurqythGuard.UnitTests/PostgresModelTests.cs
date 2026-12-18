@@ -48,5 +48,6 @@ public sealed class PostgresModelTests
         Assert.Equal(0, await db.Territories.CountAsync());
         Assert.Equal(0, await db.RoutePlans.CountAsync());
         Assert.Equal(0, await db.RouteStops.CountAsync());
+        Assert.Equal(0, await db.EmployeeEmploymentEvents.CountAsync());
     }
 }
