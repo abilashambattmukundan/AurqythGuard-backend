@@ -1205,10 +1205,12 @@ public static class Endpoints
         return Results.Ok(records);
     }
 
-    private static async Task<IResult> CreateQrChallenge(CreateQrChallengeRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    private static async Task<IResult> CreateQrChallenge(CreateQrChallengeRequest request, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null) return Results.Forbid();
         if (!await db.Branches.AnyAsync(x => x.Id == request.BranchId && x.TenantId == actor.TenantId && x.IsActive, ct))
+            return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, request.BranchId, ct)).Allowed)
             return Results.NotFound();
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
