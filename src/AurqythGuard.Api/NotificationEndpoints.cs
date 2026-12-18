@@ -10,11 +10,11 @@ public static class NotificationEndpoints
     public static IEndpointRouteBuilder MapNotificationEndpoints(this IEndpointRouteBuilder app)
     {
         var api = app.MapGroup("/api/v1");
-        api.MapGet("/notifications/inbox", ListInbox).RequireAuthorization("permission:notifications.read");
-        api.MapGet("/notifications/inbox/unread-count", GetUnreadCount).RequireAuthorization("permission:notifications.read");
-        api.MapPatch("/notifications/inbox/{notificationId:guid}/read", MarkRead).RequireAuthorization("permission:notifications.read");
-        api.MapPost("/notifications/inbox/read-all", MarkAllRead).RequireAuthorization("permission:notifications.read");
-        api.MapPost("/notifications/inbox/{notificationId:guid}/archive", Archive).RequireAuthorization("permission:notifications.read");
+        api.MapGet("/notifications/inbox", ListInbox).RequireAuthorization();
+        api.MapGet("/notifications/inbox/unread-count", GetUnreadCount).RequireAuthorization();
+        api.MapPatch("/notifications/inbox/{notificationId:guid}/read", MarkRead).RequireAuthorization();
+        api.MapPost("/notifications/inbox/read-all", MarkAllRead).RequireAuthorization();
+        api.MapPost("/notifications/inbox/{notificationId:guid}/archive", Archive).RequireAuthorization();
         api.MapGet("/notifications/delivery-receipts", ListDeliveryReceipts).RequireAuthorization("permission:notifications.manage");
         return app;
     }
