@@ -64,6 +64,15 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 | Devices | DELETE | /devices/{deviceId} | Authenticated self |
 | Audit | GET | /audit | audit.read |
 | Dashboard | GET | /dashboard/overview | Authenticated; employee-read or own-employee scope |
+| Reports | GET | /reports/overview | reports.read; optional from/to/branchId |
+| Reports | GET | /reports/attendance | reports.read; daily and event/status aggregates |
+| Reports | GET | /reports/crm | reports.read; lead status, source and consent aggregates |
+| Reports | GET | /reports/visits | reports.read; visit-state aggregates |
+| CSV exports | GET | /exports/attendance.csv | reports.export; audited; maximum 50,000 rows |
+| CSV exports | GET | /exports/employees.csv | reports.export; audited; excludes email and phone |
+| CSV exports | GET | /exports/crm-leads.csv | reports.export; audited; excludes contact email and phone |
+| CSV exports | GET | /exports/visits.csv | reports.export; audited |
+| CSV exports | GET | /exports/expenses.csv | reports.export; audited |
 
 ## Important behavior
 
@@ -79,3 +88,6 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 - All self-service data routes filter by authenticated tenant and employee. PostgreSQL RLS is not yet enabled.
 
 This is a hand-maintained route list, not a generated OpenAPI document. Request/response schemas are defined in `src/AurqythGuard.Api/Api/Contracts.cs`.
+
+- Reporting and CSV export date filters use UTC calendar dates, default to the current month, and reject ranges longer than 366 calendar days. An optional branchId must belong to the authenticated tenant.
+- Reporting and export access is separated: reports.read permits aggregates; reports.export permits row-level CSV exports. CSV exports are capped at 50,000 rows, include spreadsheet-formula injection protection, and create an audit entry. Employee and CRM exports intentionally omit direct contact email and phone fields.
