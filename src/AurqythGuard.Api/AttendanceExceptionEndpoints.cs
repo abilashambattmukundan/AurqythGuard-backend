@@ -16,10 +16,13 @@ public static class AttendanceExceptionEndpoints
     private static async Task<IResult> ListExceptions(
         AppDbContext db,
         ICurrentActor actor,
+        HttpContext http,
         int? limit,
         CancellationToken cancellationToken)
     {
         if (actor.TenantId is not Guid tenantId) return Results.Forbid();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, null, cancellationToken);
+        if (!branchScope.Allowed) return Results.NotFound();
 
         var take = Math.Clamp(limit ?? 200, 1, 500);
         var items = await (
@@ -31,6 +34,7 @@ public static class AttendanceExceptionEndpoints
                 on new { record.TenantId, record.BranchId }
                 equals new { branch.TenantId, BranchId = branch.Id }
             where record.TenantId == tenantId &&
+                  (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(record.BranchId)) &&
                   (record.Status == AurqythGuard.Domain.Attendance.AttendanceStatus.PendingReview ||
                    record.Status == AurqythGuard.Domain.Attendance.AttendanceStatus.Rejected)
             orderby record.OccurredAt descending
