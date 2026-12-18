@@ -32,17 +32,28 @@ public sealed class UserSecurityStampTests
     }
 
     [Fact]
-    public void MfaChangesRotateSecurityStamp()
+    public void PendingMfaEnrollmentPreservesCurrentSessionUntilConfirmation()
     {
         var user = CreateUser();
         var initial = user.SecurityStamp;
 
         user.SetMfaSecret("protected-secret");
-        var enrolled = user.SecurityStamp;
+
+        Assert.Equal(initial, user.SecurityStamp);
+        Assert.False(user.MfaEnabled);
+    }
+
+    [Fact]
+    public void EnablingMfaRotatesSecurityStamp()
+    {
+        var user = CreateUser();
+        user.SetMfaSecret("protected-secret");
+        var beforeEnable = user.SecurityStamp;
+
         user.EnableMfa();
 
-        Assert.NotEqual(initial, enrolled);
-        Assert.NotEqual(enrolled, user.SecurityStamp);
+        Assert.NotEqual(beforeEnable, user.SecurityStamp);
+        Assert.True(user.MfaEnabled);
     }
 
     private static User CreateUser() =>
