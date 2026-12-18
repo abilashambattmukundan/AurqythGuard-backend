@@ -6,6 +6,7 @@ using AurqythGuard.Domain.Customers;
 using AurqythGuard.Domain.Notifications;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 
@@ -94,7 +95,7 @@ public static class CustomerVerificationEndpoints
 
     private static async Task<IResult> RequestOtp(
         Guid customerId, RequestCustomerOtpRequest request, AppDbContext db, ICurrentActor actor,
-        IConfiguration configuration, AuditWriter audit, HttpContext http, CancellationToken ct)
+        IConfiguration configuration, IDataProtectionProvider dataProtection, AuditWriter audit, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null)
             return Results.Forbid();
@@ -155,8 +156,9 @@ public static class CustomerVerificationEndpoints
             message = $"Your AurqythGuard verification code is {code}. It expires in 10 minutes."
         });
         db.CustomerVerificationChallenges.Add(challenge);
+        var protectedPayload = dataProtection.CreateProtector("AurqythGuard.CustomerVerificationOtp.v1").Protect(payload);
         db.NotificationOutbox.Add(new NotificationOutbox(actor.TenantId.Value, null, channel,
-            "customer-verification-otp", payload));
+            "customer-verification-otp", protectedPayload));
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.SaveChangesAsync(ct);
         await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "CustomerVerificationOtpRequested",
@@ -302,7 +304,7 @@ public static class CustomerVerificationEndpoints
         if (channel == "email")
         {
             var at = destination.IndexOf('@');
-            if (at <= 1) return $"***{destination[at..]}";
+            if (at <= 1) return "***";
             return $"{destination[0]}***{destination[(at - 1)..]}";
         }
         var digits = new string(destination.Where(char.IsDigit).ToArray());
