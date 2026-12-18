@@ -85,11 +85,6 @@ public static class SupportEndpoints
             var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, ticket.TenantId, ticket.BranchId, ct);
             if (!branchScope.Allowed) return Results.NotFound();
         }
-        if (canManage)
-        {
-            var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, ticket.TenantId, ticket.BranchId, ct);
-            if (!branchScope.Allowed) return Results.NotFound();
-        }
         if (!canManage && ticket.RequesterUserId != actor.UserId) return Results.NotFound();
         var messages = await db.SupportTicketMessages.AsNoTracking().Where(x => x.TenantId == actor.TenantId && x.TicketId == ticketId && (canManage || !x.IsInternal))
             .OrderBy(x => x.CreatedAt).Select(x => new { x.Id, x.AuthorUserId, x.Body, x.IsInternal, x.CreatedAt }).ToListAsync(ct);
@@ -106,6 +101,11 @@ public static class SupportEndpoints
         var canManage = await db.UserRoles.Join(db.RolePermissions, ur => ur.RoleId, rp => rp.RoleId, (ur, rp) => new { ur, rp })
             .Join(db.Permissions, x => x.rp.PermissionId, p => p.Id, (x, p) => new { x.ur, p.Code })
             .AnyAsync(x => x.ur.TenantId == actor.TenantId && x.ur.UserId == actor.UserId && x.Code == "support.manage", ct);
+        if (canManage)
+        {
+            var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, ticket.TenantId, ticket.BranchId, ct);
+            if (!branchScope.Allowed) return Results.NotFound();
+        }
         if (!canManage && ticket.RequesterUserId != actor.UserId) return Results.NotFound();
         if (request.IsInternal && !canManage) return Results.Forbid();
         if (ticket.Status is "Closed" && !canManage) return Results.Conflict(new ApiError("ticket_closed", "A closed ticket cannot receive a requester reply.", null));
