@@ -1,14 +1,13 @@
 using AurqythGuard.Domain.Notifications;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace AurqythGuard.Infrastructure.Notifications;
 
-public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, IDataProtectionProvider dataProtection, ILogger<NotificationOutboxWorker> logger) : BackgroundService
+public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, INotificationPayloadProtector payloadProtector, ILogger<NotificationOutboxWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -50,7 +49,7 @@ public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, IDataP
             try
             {
                 var payload = message.Template == "customer-verification-otp"
-                    ? dataProtection.CreateProtector("AurqythGuard.CustomerVerificationOtp.v1").Unprotect(message.Payload)
+                    ? payloadProtector.Unprotect(message.Payload)
                     : message.Payload;
                 await sender.SendAsync(message.Id, message.Channel, message.Template, payload, ct);
                 message.MarkDelivered();
