@@ -29,9 +29,11 @@ public static class TenantSubscriptionEndpoints
         return app;
     }
 
-    private static async Task<IResult> GetMySubscription(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    private static async Task<IResult> GetMySubscription(AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null) return Results.Forbid();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, null, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         var subscription = await db.TenantSubscriptions.AsNoTracking().Where(x => x.TenantId == actor.TenantId)
             .Join(db.SubscriptionPlans.AsNoTracking(), s => s.PlanId, p => p.Id, (s, p) => new
             {
@@ -43,8 +45,15 @@ public static class TenantSubscriptionEndpoints
                 }
             }).FirstOrDefaultAsync(ct);
         if (subscription is null) return Results.Problem("No subscription is assigned to this tenant.", statusCode: StatusCodes.Status402PaymentRequired);
-        var activeEmployees = await db.Employees.CountAsync(x => x.TenantId == actor.TenantId && x.Status == AurqythGuard.Domain.Employees.EmploymentStatus.Active, ct);
-        var activeBranches = await db.Branches.CountAsync(x => x.TenantId == actor.TenantId && x.IsActive, ct);
+        var employeeQuery = db.Employees.AsNoTracking().Where(x => x.TenantId == actor.TenantId && x.Status == AurqythGuard.Domain.Employees.EmploymentStatus.Active);
+        var branchQuery = db.Branches.AsNoTracking().Where(x => x.TenantId == actor.TenantId && x.IsActive);
+        if (branchScope.AllowedBranchIds is not null)
+        {
+            employeeQuery = employeeQuery.Where(x => branchScope.AllowedBranchIds.Contains(x.BranchId));
+            branchQuery = branchQuery.Where(x => branchScope.AllowedBranchIds.Contains(x.Id));
+        }
+        var activeEmployees = await employeeQuery.CountAsync(ct);
+        var activeBranches = await branchQuery.CountAsync(ct);
         return Results.Ok(new { subscription, usage = new { activeEmployees, activeBranches } });
     }
 
