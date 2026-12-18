@@ -117,8 +117,12 @@ builder.Services.AddAuthorization(options =>
         platformAdminIds.Contains(context.User.FindFirst("oid")?.Value ?? string.Empty, StringComparer.OrdinalIgnoreCase)));
     options.AddPolicy("branch.directory.read", policy => policy.RequireAuthenticatedUser()
         .RequireAssertion(context => context.User.HasClaim("permission", "branch.manage") ||
-            context.User.HasClaim("permission", "branch.access.manage")));
-    foreach (var permission in new[] { "branch.access.manage", "branch.access.all", "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage", "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read", "route.manage", "route.read", "hr.manage", "hr.read", "documents.manage", "documents.read", "support.read", "support.manage", "support.investigate", "notifications.read", "notifications.manage", "reports.read", "reports.export" })
+            context.User.HasClaim("permission", "branch.access.manage") ||
+            context.User.HasClaim("permission", "branch.access.all")));
+    options.AddPolicy("permission:audit.read", policy => policy.RequireAuthenticatedUser()
+        .RequireClaim("permission", "audit.read")
+        .RequireClaim("permission", "branch.access.all"));
+    foreach (var permission in new[] { "branch.access.manage", "branch.access.all", "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "payroll.manage", "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read", "route.manage", "route.read", "hr.manage", "hr.read", "documents.manage", "documents.read", "support.read", "support.manage", "support.investigate", "notifications.read", "notifications.manage", "reports.read", "reports.export" })
     {
         var code = permission;
         options.AddPolicy("permission:" + code, policy => policy.RequireAuthenticatedUser().RequireClaim("permission", code));
