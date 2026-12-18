@@ -65,12 +65,12 @@ public static class DocumentManagementEndpoints
         if (template is null) return Results.NotFound();
         if (request.DueAt is not null && request.DueAt <= DateTimeOffset.UtcNow)
             return Results.BadRequest(new ApiError("invalid_due_date", "Due date must be in the future.", null));
-        var assignment = new EmployeeDocumentAssignment(actor.TenantId.Value, employeeId, template, request.DueAt);
+        var assignment = new EmployeeDocumentAssignment(actor.TenantId.Value, employee.BranchId, employeeId, template, request.DueAt);
         db.DocumentAssignments.Add(assignment);
         await db.SaveChangesAsync(ct);
         await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "document.assigned", "document_assignment", assignment.Id.ToString(), http.TraceIdentifier, ct);
         return Results.Created($"/api/v1/document-assignments/{assignment.Id}",
-            new { assignment.Id, assignment.EmployeeId, assignment.TemplateId, assignment.Title, version = assignment.TemplateVersion, assignment.AssignedAt, assignment.DueAt, assignment.RetentionUntil, assignment.State });
+            new { assignment.Id, assignment.BranchId, assignment.EmployeeId, assignment.TemplateId, assignment.Title, version = assignment.TemplateVersion, assignment.AssignedAt, assignment.DueAt, assignment.RetentionUntil, assignment.State });
     }
 
     private static async Task<IResult> ListAssignments(AppDbContext db, ICurrentActor actor, string? state, int page = 1, int pageSize = 50, CancellationToken ct = default)
@@ -81,7 +81,7 @@ public static class DocumentManagementEndpoints
         if (!string.IsNullOrWhiteSpace(state)) query = query.Where(x => x.State == state);
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(x => x.AssignedAt).Skip((page - 1) * pageSize).Take(pageSize)
-            .Select(x => new { x.Id, x.EmployeeId, x.Title, x.TemplateCode, version = x.TemplateVersion, x.AssignedAt, x.DueAt, x.RetentionUntil, x.State, x.AcknowledgedAt, x.ArchivedAt })
+            .Select(x => new { x.Id, x.BranchId, x.EmployeeId, x.Title, x.TemplateCode, version = x.TemplateVersion, x.AssignedAt, x.DueAt, x.RetentionUntil, x.State, x.AcknowledgedAt, x.ArchivedAt })
             .ToListAsync(ct);
         return Results.Ok(new { page, pageSize, total, items });
     }
