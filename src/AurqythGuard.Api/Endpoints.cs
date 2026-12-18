@@ -880,6 +880,13 @@ public static class Endpoints
         if (actor.TenantId is null) return Results.Forbid();
         try { _ = TimeZoneInfo.FindSystemTimeZoneById(request.TimeZoneId); }
         catch (TimeZoneNotFoundException) { return Results.BadRequest(new ApiError("invalid_timezone", "Unknown time zone.", null)); }
+        var branchLimit = await db.TenantSubscriptions.Where(x => x.TenantId == actor.TenantId.Value)
+            .Join(db.SubscriptionPlans, s => s.PlanId, p => p.Id, (s, p) => p.MaxBranches)
+            .FirstOrDefaultAsync(ct);
+        if (branchLimit == 0) return Results.Problem("The tenant has no active subscription plan.", statusCode: StatusCodes.Status402PaymentRequired);
+        var branchCount = await db.Branches.CountAsync(x => x.TenantId == actor.TenantId.Value && x.IsActive, ct);
+        if (branchCount >= branchLimit)
+            return Results.Conflict(new ApiError("subscription_limit_reached", "The current subscription plan branch limit has been reached.", null));
         var branch = new Branch(actor.TenantId.Value, request.Name, request.Code, request.TimeZoneId);
         db.Branches.Add(branch);
         await db.SaveChangesAsync(ct);
@@ -892,6 +899,13 @@ public static class Endpoints
         var branch = await db.Branches.AsNoTracking().FirstOrDefaultAsync(
             x => x.Id == request.BranchId && x.TenantId == actor.TenantId && x.IsActive, ct);
         if (branch is null) return Results.BadRequest(new ApiError("invalid_branch", "Select an active branch within your tenant.", null));
+        var employeeLimit = await db.TenantSubscriptions.Where(x => x.TenantId == actor.TenantId.Value)
+            .Join(db.SubscriptionPlans, s => s.PlanId, p => p.Id, (s, p) => p.MaxEmployees)
+            .FirstOrDefaultAsync(ct);
+        if (employeeLimit == 0) return Results.Problem("The tenant has no active subscription plan.", statusCode: StatusCodes.Status402PaymentRequired);
+        var employeeCount = await db.Employees.CountAsync(x => x.TenantId == actor.TenantId.Value && x.Status == EmploymentStatus.Active, ct);
+        if (employeeCount >= employeeLimit)
+            return Results.Conflict(new ApiError("subscription_limit_reached", "The current subscription plan active employee limit has been reached.", null));
         var employee = new Employee(actor.TenantId.Value, branch.Id, request.EmployeeCode,
             request.FirstName, request.LastName, request.Email, request.Phone);
         db.Employees.Add(employee);
