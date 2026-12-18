@@ -35,6 +35,8 @@ public sealed class PostgresModelTests
         Assert.Equal(0, await db.LeaveRequests.CountAsync());
         Assert.Equal(0, await db.DeviceRegistrations.CountAsync());
         Assert.Equal(0, await db.NotificationOutbox.CountAsync());
+        Assert.Equal(0, await db.NotificationInbox.CountAsync());
+        Assert.Equal(0, await db.NotificationDeliveryReceipts.CountAsync());
         Assert.Equal(0, await db.AuditEntries.CountAsync());
         Assert.Equal(0, await db.PasswordResetTokens.CountAsync());
         Assert.Equal(0, await db.EmployeeInvitations.CountAsync());
@@ -49,5 +51,9 @@ public sealed class PostgresModelTests
         Assert.Equal(0, await db.RoutePlans.CountAsync());
         Assert.Equal(0, await db.RouteStops.CountAsync());
         Assert.Equal(0, await db.EmployeeEmploymentEvents.CountAsync());
+        Assert.Equal(0, await db.SupportTickets.CountAsync());
+        Assert.Equal(0, await db.SupportTicketMessages.CountAsync());
+        Assert.Equal(0, await db.SupportInvestigations.CountAsync());
+        Assert.Equal(0, await db.SupportInvestigationEntries.CountAsync());
     }
 }
