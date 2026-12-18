@@ -18,6 +18,8 @@ var builder = WebApplication.CreateBuilder(args);
 if(builder.Environment.IsProduction())
 {
     if(string.IsNullOrWhiteSpace(builder.Configuration["Entra:TenantId"])||string.IsNullOrWhiteSpace(builder.Configuration["Entra:ApiClientId"])) throw new InvalidOperationException("Entra:TenantId and Entra:ApiClientId are required in production.");
+    var platformAdmins=builder.Configuration.GetSection("PlatformAdmin:EntraObjectIds").Get<string[]>() ?? Array.Empty<string>();
+    if(platformAdmins.Length==0||platformAdmins.Any(x=>!Guid.TryParse(x,out _))) throw new InvalidOperationException("Configure at least one valid Entra object ID in PlatformAdmin:EntraObjectIds for platform administration.");
     var connectionString=builder.Configuration.GetConnectionString("Default") ?? "";
     if(string.IsNullOrWhiteSpace(connectionString)||connectionString.Contains("replace",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("A real ConnectionStrings:Default value is required in production.");
     var configuredSigningKey=builder.Configuration["Jwt:SigningKey"] ?? "";
@@ -109,6 +111,10 @@ builder.Services.AddCors(options =>
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("entra-admin", policy => policy.AddAuthenticationSchemes("Entra").RequireAuthenticatedUser().RequireClaim("oid").RequireClaim("tid").RequireAssertion(context => context.User.FindFirst("scp")?.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("access_as_user", StringComparer.Ordinal) == true));
+    var platformAdminIds = builder.Configuration.GetSection("PlatformAdmin:EntraObjectIds").Get<string[]>() ?? Array.Empty<string>();
+    options.AddPolicy("platform-admin", policy => policy.AddAuthenticationSchemes("Entra").RequireAuthenticatedUser().RequireClaim("oid").RequireClaim("tid").RequireAssertion(context =>
+        context.User.FindFirst("scp")?.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("access_as_user", StringComparer.Ordinal) == true &&
+        platformAdminIds.Contains(context.User.FindFirst("oid")?.Value ?? string.Empty, StringComparer.OrdinalIgnoreCase)));
     foreach (var permission in new[] { "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage", "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read", "route.manage", "route.read", "hr.manage", "hr.read", "documents.manage", "documents.read", "support.read", "support.manage", "support.investigate", "notifications.read", "notifications.manage", "reports.read", "reports.export" })
     {
         var code = permission;
@@ -195,6 +201,7 @@ app.MapDocumentManagementEndpoints();
 app.MapSupportEndpoints();
 app.MapNotificationEndpoints();
 app.MapReportingEndpoints();
+app.MapTenantSubscriptionEndpoints();
 app.MapAttendanceExceptionEndpoints();
 app.Run();
 
