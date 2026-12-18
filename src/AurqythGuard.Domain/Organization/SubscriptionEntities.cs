@@ -132,9 +132,20 @@ public sealed class TenantSubscription : Entity
 
     public void Expire(DateTimeOffset now)
     {
-        if (Status == TenantSubscriptionStatus.Cancelled) return;
-        if (CurrentPeriodEndsAt > now && (GracePeriodEndsAt is null || GracePeriodEndsAt > now)) return;
-        Status = TenantSubscriptionStatus.Expired; CancelledAt ??= now; Touch();
+        if (Status is TenantSubscriptionStatus.Cancelled or TenantSubscriptionStatus.Expired) return;
+        var accessWindowEndsAt = GracePeriodEndsAt ?? CurrentPeriodEndsAt;
+        if (accessWindowEndsAt > now) return;
+        if (CancelAtPeriodEnd)
+        {
+            Status = TenantSubscriptionStatus.Cancelled;
+            CancelledAt = now;
+        }
+        else
+        {
+            Status = TenantSubscriptionStatus.Expired;
+            CancelledAt ??= now;
+        }
+        Touch();
     }
 
     public void SetExternalReferences(string? customerReference, string? subscriptionReference)
