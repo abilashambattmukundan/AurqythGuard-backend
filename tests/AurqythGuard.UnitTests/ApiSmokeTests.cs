@@ -62,6 +62,21 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
     }
 
     [Fact]
+    public async Task CustomerDirectory_RequiresAuthentication()
+    {
+        var response = await _client.GetAsync("/api/v1/customers");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task CustomerOtpConfirmation_RejectsUnknownChallenge()
+    {
+        var response = await _client.PostAsJsonAsync("/api/v1/customer-verification/confirm-otp",
+            new { challengeId = Guid.NewGuid(), code = "123456" });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
     public async Task SecurityHeaders_ArePresent()
     {
         var response = await _client.GetAsync("/api/v1/health");
