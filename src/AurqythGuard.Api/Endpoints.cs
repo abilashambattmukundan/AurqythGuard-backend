@@ -107,6 +107,8 @@ public static class Endpoints
         if(!allowed.TryGetValue(file.ContentType,out var signature))return Results.BadRequest(new ApiError("unsupported_file","Only PDF, PNG and JPEG documents are accepted.",null));
         var employee=await db.Employees.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==employeeId&&x.TenantId==actor.TenantId,ct);
         if(employee is null)return Results.NotFound();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, employee.BranchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         await using var buffer=new MemoryStream();
         await file.CopyToAsync(buffer,ct);
         var bytes=buffer.ToArray();
@@ -152,6 +154,11 @@ public static class Endpoints
         var document=await db.EmployeeDocuments.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==documentId&&x.TenantId==actor.TenantId&&x.DeletedAt==null,ct);
         if(document is null)return Results.NotFound();
         if(actor.EmployeeId!=document.EmployeeId&&!http.User.HasClaim("permission","employee.read"))return Results.Forbid();
+        var documentBranchId = await db.Employees.AsNoTracking().Where(x => x.Id == document.EmployeeId && x.TenantId == actor.TenantId)
+            .Select(x => (Guid?)x.BranchId).FirstOrDefaultAsync(ct);
+        if (documentBranchId is null) return Results.NotFound();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, documentBranchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         var stream=await storage.OpenReadAsync(document.StorageKey,ct);
         return stream is null?Results.NotFound():Results.File(stream,document.ContentType,document.Name);
     }
@@ -162,6 +169,11 @@ public static class Endpoints
         if(actor.TenantId is null||actor.UserId is null)return Results.Forbid();
         var document=await db.EmployeeDocuments.FirstOrDefaultAsync(x=>x.Id==documentId&&x.TenantId==actor.TenantId&&x.DeletedAt==null,ct);
         if(document is null)return Results.NotFound();
+        var documentBranchId = await db.Employees.AsNoTracking().Where(x => x.Id == document.EmployeeId && x.TenantId == actor.TenantId)
+            .Select(x => (Guid?)x.BranchId).FirstOrDefaultAsync(ct);
+        if (documentBranchId is null) return Results.NotFound();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, documentBranchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         document.SoftDelete();
         await db.SaveChangesAsync(ct);
         await storage.DeleteAsync(document.StorageKey,ct);
