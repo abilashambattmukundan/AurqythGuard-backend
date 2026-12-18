@@ -46,27 +46,9 @@ public static class ReportingEndpoints
     private static DateTimeOffset EndExclusiveUtc(DateOnly date) =>
         new(date.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
 
-    private static async Task<(bool Allowed, Guid? BranchId)> ResolveBranchScope(
-        AppDbContext db, ICurrentActor actor, HttpContext http, Guid tenantId, Guid? requestedBranchId, CancellationToken ct)
-    {
-        // branch.manage is the explicit tenant-wide branch administration capability.
-        if (http.User.HasClaim("permission", "branch.manage"))
-        {
-            var valid = requestedBranchId is null || await db.Branches.AsNoTracking()
-                .AnyAsync(x => x.Id == requestedBranchId && x.TenantId == tenantId, ct);
-            return (valid, requestedBranchId);
-        }
-
-        // Ordinary employees and report readers are restricted to their own home branch.
-        if (actor.EmployeeId is null) return (false, null);
-        var homeBranchId = await db.Employees.AsNoTracking()
-            .Where(x => x.Id == actor.EmployeeId && x.TenantId == tenantId)
-            .Select(x => (Guid?)x.BranchId)
-            .FirstOrDefaultAsync(ct);
-        if (!BranchScopePolicy.TryResolve(requestedBranchId, homeBranchId, tenantWideAccess: false, out var effectiveBranchId))
-            return (false, null);
-        return (true, effectiveBranchId);
-    }
+    private static Task<BranchAccessScope> ResolveBranchScope(
+        AppDbContext db, ICurrentActor actor, HttpContext http, Guid tenantId, Guid? requestedBranchId, CancellationToken ct) =>
+        BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, requestedBranchId, ct);
 
     private static IResult InvalidRange() =>
         Results.BadRequest(new ApiError("invalid_date_range", "Date range must be valid and cannot exceed 366 calendar days.", null));
@@ -81,21 +63,21 @@ public static class ReportingEndpoints
         var tenantId = actor.TenantId.Value;
         var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
         if (!branchScope.Allowed) return Results.NotFound();
-        branchId = branchScope.BranchId;
+        branchId = branchScope.SelectedBranchId;
 
         var employees = db.Employees.AsNoTracking().Where(x => x.TenantId == tenantId && x.Status == EmploymentStatus.Active);
-        if (branchId is not null) employees = employees.Where(x => x.BranchId == branchId);
+        if (branchScope.AllowedBranchIds is not null) employees = employees.Where(x => branchScope.AllowedBranchIds.Contains(x.BranchId));
         var employeeCount = await employees.CountAsync(ct);
 
         var attendance = db.AttendanceRecords.AsNoTracking().Where(x => x.TenantId == tenantId &&
             x.OccurredAt >= StartUtc(start) && x.OccurredAt < EndExclusiveUtc(end));
-        if (branchId is not null) attendance = attendance.Where(x => x.BranchId == branchId);
+        if (branchScope.AllowedBranchIds is not null) attendance = attendance.Where(x => branchScope.AllowedBranchIds.Contains(x.BranchId));
         var attendanceEvents = await attendance.CountAsync(ct);
         var attendanceReview = await attendance.CountAsync(x => x.Status == AttendanceStatus.PendingReview, ct);
 
         var leads = db.Leads.AsNoTracking().Where(x => x.TenantId == tenantId &&
             x.CreatedAt >= StartUtc(start) && x.CreatedAt < EndExclusiveUtc(end));
-        if (branchId is not null) leads = leads.Where(x => x.BranchId == branchId);
+        if (branchScope.AllowedBranchIds is not null) leads = leads.Where(x => branchScope.AllowedBranchIds.Contains(x.BranchId));
         var leadCounts = await leads.GroupBy(x => x.Status).Select(g => new { status = g.Key.ToString(), count = g.Count() }).ToListAsync(ct);
 
         var visits = db.Visits.AsNoTracking().Where(x => x.TenantId == tenantId &&
@@ -103,7 +85,7 @@ public static class ReportingEndpoints
         if (branchId is not null)
             visits = from visit in visits
                      join employee in db.Employees.AsNoTracking() on new { visit.TenantId, visit.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
-                     where employee.BranchId == branchId
+                     where branchScope.AllowedBranchIds.Contains(employee.BranchId)
                      select visit;
         var visitCounts = await visits.GroupBy(x => x.State).Select(g => new { status = g.Key.ToString(), count = g.Count() }).ToListAsync(ct);
 
@@ -112,7 +94,7 @@ public static class ReportingEndpoints
         if (branchId is not null)
             expenses = from expense in expenses
                        join employee in db.Employees.AsNoTracking() on new { expense.TenantId, expense.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
-                       where employee.BranchId == branchId
+                       where branchScope.AllowedBranchIds.Contains(employee.BranchId)
                        select expense;
         var pendingExpenses = await expenses.CountAsync(x => x.State == WorkflowState.Submitted, ct);
 
@@ -138,11 +120,11 @@ public static class ReportingEndpoints
         var tenantId = actor.TenantId.Value;
         var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
         if (!branchScope.Allowed) return Results.NotFound();
-        branchId = branchScope.BranchId;
+        branchId = branchScope.SelectedBranchId;
         var (start, end) = range.Value;
         var query = db.AttendanceRecords.AsNoTracking().Where(x => x.TenantId == tenantId &&
             x.OccurredAt >= StartUtc(start) && x.OccurredAt < EndExclusiveUtc(end));
-        if (branchId is not null) query = query.Where(x => x.BranchId == branchId);
+        if (branchScope.AllowedBranchIds is not null) query = query.Where(x => branchScope.AllowedBranchIds.Contains(x.BranchId));
         var totals = await query.GroupBy(x => new { x.EventType, x.Status })
             .Select(g => new { eventType = g.Key.EventType.ToString(), status = g.Key.Status.ToString(), count = g.Count() })
             .OrderBy(x => x.eventType).ThenBy(x => x.status).ToListAsync(ct);
@@ -162,11 +144,11 @@ public static class ReportingEndpoints
         var tenantId = actor.TenantId.Value;
         var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
         if (!branchScope.Allowed) return Results.NotFound();
-        branchId = branchScope.BranchId;
+        branchId = branchScope.SelectedBranchId;
         var (start, end) = range.Value;
         var query = db.Leads.AsNoTracking().Where(x => x.TenantId == tenantId &&
             x.CreatedAt >= StartUtc(start) && x.CreatedAt < EndExclusiveUtc(end));
-        if (branchId is not null) query = query.Where(x => x.BranchId == branchId);
+        if (branchScope.AllowedBranchIds is not null) query = query.Where(x => branchScope.AllowedBranchIds.Contains(x.BranchId));
         var statuses = await query.GroupBy(x => x.Status)
             .Select(g => new { status = g.Key.ToString(), count = g.Count() })
             .OrderBy(x => x.status).ToListAsync(ct);
@@ -186,14 +168,14 @@ public static class ReportingEndpoints
         var tenantId = actor.TenantId.Value;
         var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
         if (!branchScope.Allowed) return Results.NotFound();
-        branchId = branchScope.BranchId;
+        branchId = branchScope.SelectedBranchId;
         var (start, end) = range.Value;
         var query = db.Visits.AsNoTracking().Where(x => x.TenantId == tenantId &&
             x.PlannedAt >= StartUtc(start) && x.PlannedAt < EndExclusiveUtc(end));
         if (branchId is not null)
             query = from visit in query
                     join employee in db.Employees.AsNoTracking() on new { visit.TenantId, visit.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
-                    where employee.BranchId == branchId
+                    where branchScope.AllowedBranchIds.Contains(employee.BranchId)
                     select visit;
         var statuses = await query.GroupBy(x => x.State)
             .Select(g => new { status = g.Key.ToString(), count = g.Count() })
@@ -210,13 +192,13 @@ public static class ReportingEndpoints
         var tenantId = actor.TenantId.Value;
         var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
         if (!branchScope.Allowed) return Results.NotFound();
-        branchId = branchScope.BranchId;
+        branchId = branchScope.SelectedBranchId;
         var (start, end) = range.Value;
         var rows = await (from record in db.AttendanceRecords.AsNoTracking()
                           join employee in db.Employees.AsNoTracking() on new { record.TenantId, record.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
                           join branch in db.Branches.AsNoTracking() on new { record.TenantId, record.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
                           where record.TenantId == tenantId && record.OccurredAt >= StartUtc(start) && record.OccurredAt < EndExclusiveUtc(end)
-                                && (branchId == null || record.BranchId == branchId)
+                                && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(record.BranchId))
                           orderby record.OccurredAt
                           select new object?[] { record.OccurredAt, employee.EmployeeCode, employee.FirstName + " " + employee.LastName,
                               branch.Code, record.EventType.ToString(), record.Source.ToString(), record.Status.ToString(), record.ReviewReason })
@@ -234,12 +216,12 @@ public static class ReportingEndpoints
         var tenantId = actor.TenantId.Value;
         var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
         if (!branchScope.Allowed) return Results.NotFound();
-        branchId = branchScope.BranchId;
+        branchId = branchScope.SelectedBranchId;
         var (start, end) = range.Value;
         var rows = await (from employee in db.Employees.AsNoTracking()
                           join branch in db.Branches.AsNoTracking() on new { employee.TenantId, employee.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
                           where employee.TenantId == tenantId && employee.CreatedAt >= StartUtc(start) && employee.CreatedAt < EndExclusiveUtc(end)
-                                && (branchId == null || employee.BranchId == branchId)
+                                && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(employee.BranchId))
                           orderby employee.CreatedAt
                           select new object?[] { employee.EmployeeCode, employee.FirstName + " " + employee.LastName,
                               branch.Code, employee.Status.ToString(), employee.JoiningDate, employee.CreatedAt })
@@ -257,12 +239,12 @@ public static class ReportingEndpoints
         var tenantId = actor.TenantId.Value;
         var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
         if (!branchScope.Allowed) return Results.NotFound();
-        branchId = branchScope.BranchId;
+        branchId = branchScope.SelectedBranchId;
         var (start, end) = range.Value;
         var rows = await (from lead in db.Leads.AsNoTracking()
                           join branch in db.Branches.AsNoTracking() on new { lead.TenantId, lead.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
                           where lead.TenantId == tenantId && lead.CreatedAt >= StartUtc(start) && lead.CreatedAt < EndExclusiveUtc(end)
-                                && (branchId == null || lead.BranchId == branchId)
+                                && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(lead.BranchId))
                           orderby lead.CreatedAt
                           select new object?[] { lead.CompanyName, lead.ContactName, branch.Code, lead.Source, lead.Status.ToString(),
                               lead.MarketingConsent, lead.CreatedAt })
@@ -280,12 +262,12 @@ public static class ReportingEndpoints
         var tenantId = actor.TenantId.Value;
         var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
         if (!branchScope.Allowed) return Results.NotFound();
-        branchId = branchScope.BranchId;
+        branchId = branchScope.SelectedBranchId;
         var (start, end) = range.Value;
         var rows = await (from visit in db.Visits.AsNoTracking()
                           join employee in db.Employees.AsNoTracking() on new { visit.TenantId, visit.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
                           where visit.TenantId == tenantId && visit.PlannedAt >= StartUtc(start) && visit.PlannedAt < EndExclusiveUtc(end)
-                                && (branchId == null || employee.BranchId == branchId)
+                                && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(employee.BranchId))
                           orderby visit.PlannedAt
                           select new object?[] { employee.EmployeeCode, employee.FirstName + " " + employee.LastName,
                               visit.Title, visit.State.ToString(), visit.PlannedAt })
@@ -303,12 +285,12 @@ public static class ReportingEndpoints
         var tenantId = actor.TenantId.Value;
         var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
         if (!branchScope.Allowed) return Results.NotFound();
-        branchId = branchScope.BranchId;
+        branchId = branchScope.SelectedBranchId;
         var (start, end) = range.Value;
         var rows = await (from expense in db.ExpenseClaims.AsNoTracking()
                           join employee in db.Employees.AsNoTracking() on new { expense.TenantId, expense.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
                           where expense.TenantId == tenantId && expense.CreatedAt >= StartUtc(start) && expense.CreatedAt < EndExclusiveUtc(end)
-                                && (branchId == null || employee.BranchId == branchId)
+                                && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(employee.BranchId))
                           orderby expense.CreatedAt
                           select new object?[] { employee.EmployeeCode, employee.FirstName + " " + employee.LastName,
                               expense.Amount, expense.Currency, expense.Description, expense.State.ToString(), expense.CreatedAt, expense.ReviewedAt })
