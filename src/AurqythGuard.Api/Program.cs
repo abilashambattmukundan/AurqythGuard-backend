@@ -186,6 +186,7 @@ app.UseRouting();
 app.UseCors("ApiCors");
 app.UseRateLimiter();
 app.UseAuthentication();
+app.UseMiddleware<TenantSubscriptionMiddleware>();
 app.UseAuthorization();
 app.MapHealthChecks("/health/ready");
 app.MapAurqythGuardEndpoints();
