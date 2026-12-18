@@ -1,0 +1,53 @@
+using AurqythGuard.Domain.Notifications;
+using Xunit;
+
+namespace AurqythGuard.UnitTests;
+
+public sealed class NotificationInboxTests
+{
+    [Fact]
+    public void Inbox_item_records_read_state_idempotently()
+    {
+        var item = CreateInboxItem();
+        var firstRead = DateTimeOffset.UtcNow;
+        item.MarkRead(firstRead);
+        item.MarkRead(firstRead.AddMinutes(1));
+        Assert.Equal(firstRead, item.ReadAt);
+        Assert.True(item.IsRead);
+    }
+
+    [Fact]
+    public void Archived_inbox_item_cannot_be_marked_read()
+    {
+        var item = CreateInboxItem();
+        item.Archive(DateTimeOffset.UtcNow);
+        Assert.Throws<InvalidOperationException>(() => item.MarkRead(DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
+    public void Delivery_receipt_tracks_attempts_and_success()
+    {
+        var receipt = new NotificationDeliveryReceipt(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "email");
+        receipt.BeginAttempt(DateTimeOffset.UtcNow);
+        receipt.MarkFailed("Temporary provider error");
+        Assert.Equal("Failed", receipt.Status);
+        Assert.Equal(1, receipt.AttemptCount);
+        Assert.Equal("Temporary provider error", receipt.LastError);
+        receipt.BeginAttempt(DateTimeOffset.UtcNow.AddMinutes(1));
+        receipt.MarkDelivered(DateTimeOffset.UtcNow.AddMinutes(1));
+        Assert.Equal("Delivered", receipt.Status);
+        Assert.Equal(2, receipt.AttemptCount);
+        Assert.NotNull(receipt.DeliveredAt);
+        Assert.Null(receipt.LastError);
+    }
+
+    [Fact]
+    public void Delivery_receipt_validates_required_identifiers_and_channel()
+    {
+        Assert.Throws<ArgumentException>(() => new NotificationDeliveryReceipt(Guid.Empty, Guid.NewGuid(), null, "email"));
+        Assert.Throws<ArgumentException>(() => new NotificationDeliveryReceipt(Guid.NewGuid(), Guid.NewGuid(), null, ""));
+    }
+
+    private static NotificationInboxItem CreateInboxItem() =>
+        new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "General", "Account update", "Your account was updated.");
+}
