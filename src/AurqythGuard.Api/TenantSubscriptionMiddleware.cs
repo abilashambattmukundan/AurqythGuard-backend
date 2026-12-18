@@ -1,4 +1,7 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using AurqythGuard.Domain.Employees;
 using AurqythGuard.Domain.Organization;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -9,10 +12,60 @@ public sealed class TenantSubscriptionMiddleware(RequestDelegate next)
 {
     public async Task InvokeAsync(HttpContext context, AppDbContext db)
     {
+        if (context.User.Identity?.IsAuthenticated != true)
+        {
+            await next(context);
+            return;
+        }
+
         var tenantClaim = context.User.FindFirstValue("tenant_id");
-        if (context.User.Identity?.IsAuthenticated != true ||
-            !Guid.TryParse(tenantClaim, out var tenantId) ||
-            context.Request.Path.StartsWithSegments("/api/v1/identity/logout") ||
+        // Entra-authenticated platform administrators have no application tenant claim.
+        if (tenantClaim is null)
+        {
+            await next(context);
+            return;
+        }
+
+        if (!Guid.TryParse(tenantClaim, out var tenantId))
+        {
+            await Reject(context, StatusCodes.Status401Unauthorized, "invalid_tenant_claim",
+                "The authenticated identity is invalid.");
+            return;
+        }
+
+        // Every application access token must carry the current per-user security stamp.
+        // This makes password resets, MFA changes, suspension and termination effective
+        // immediately instead of waiting for the JWT expiry.
+        var userIdClaim = context.User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? context.User.FindFirstValue("sub");
+        var suppliedStamp = context.User.FindFirstValue("security_stamp");
+        if (!Guid.TryParse(userIdClaim, out var userId) || string.IsNullOrWhiteSpace(suppliedStamp))
+        {
+            await Reject(context, StatusCodes.Status401Unauthorized, "invalid_session",
+                "The access token is no longer valid. Sign in again.");
+            return;
+        }
+
+        var currentStamp = await (
+            from user in db.Users.AsNoTracking()
+            join employee in db.Employees.AsNoTracking()
+                on new { user.TenantId, user.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+            where user.Id == userId && user.TenantId == tenantId &&
+                  user.IsActive && employee.Status == EmploymentStatus.Active
+            select user.SecurityStamp)
+            .FirstOrDefaultAsync(context.RequestAborted);
+
+        var suppliedBytes = Encoding.UTF8.GetBytes(suppliedStamp);
+        var currentBytes = currentStamp is null ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(currentStamp);
+        if (currentStamp is null || suppliedBytes.Length != currentBytes.Length ||
+            !CryptographicOperations.FixedTimeEquals(suppliedBytes, currentBytes))
+        {
+            await Reject(context, StatusCodes.Status401Unauthorized, "session_revoked",
+                "The account or session has changed. Sign in again.");
+            return;
+        }
+
+        if (context.Request.Path.StartsWithSegments("/api/v1/identity/logout") ||
             context.Request.Path.StartsWithSegments("/api/v1/subscription/me"))
         {
             await next(context);
@@ -35,23 +88,31 @@ public sealed class TenantSubscriptionMiddleware(RequestDelegate next)
 
         if (!allowed)
         {
-            context.Response.StatusCode = subscription?.Status == TenantSubscriptionStatus.Suspended
+            var statusCode = subscription?.Status == TenantSubscriptionStatus.Suspended
                 ? StatusCodes.Status403Forbidden
                 : StatusCodes.Status402PaymentRequired;
-            context.Response.ContentType = "application/problem+json";
-            await context.Response.WriteAsJsonAsync(new
-            {
-                type = "https://httpstatuses.com/" + context.Response.StatusCode,
-                title = subscription?.Status == TenantSubscriptionStatus.Suspended
+            await Reject(context, statusCode,
+                subscription is null ? "subscription_missing" : "subscription_inactive",
+                subscription?.Status == TenantSubscriptionStatus.Suspended
                     ? "Tenant subscription suspended"
-                    : "Active subscription required",
-                status = context.Response.StatusCode,
-                code = subscription is null ? "subscription_missing" : "subscription_inactive",
-                traceId = context.TraceIdentifier
-            }, context.RequestAborted);
+                    : "Active subscription required");
             return;
         }
 
         await next(context);
+    }
+
+    private static async Task Reject(HttpContext context, int statusCode, string code, string title)
+    {
+        context.Response.StatusCode = statusCode;
+        context.Response.ContentType = "application/problem+json";
+        await context.Response.WriteAsJsonAsync(new
+        {
+            type = "https://httpstatuses.com/" + statusCode,
+            title,
+            status = statusCode,
+            code,
+            traceId = context.TraceIdentifier
+        }, context.RequestAborted);
     }
 }
