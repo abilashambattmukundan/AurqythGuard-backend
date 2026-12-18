@@ -30,11 +30,15 @@ public static class CrmCampaignEndpoints
         return app;
     }
 
-    private static async Task<IResult> List(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    private static async Task<IResult> List(AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is not Guid tenantId) return Results.Forbid();
-        var items = await db.CrmCampaigns.AsNoTracking().Where(x => x.TenantId == tenantId)
-            .OrderByDescending(x => x.CreatedAt)
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, null, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
+        var query = db.CrmCampaigns.AsNoTracking().Where(x => x.TenantId == tenantId);
+        if (branchScope.AllowedBranchIds is not null)
+            query = query.Where(x => x.BranchId != null && branchScope.AllowedBranchIds.Contains(x.BranchId.Value));
+        var items = await query.OrderByDescending(x => x.CreatedAt)
             .Select(x => new { x.Id, x.Name, channel = x.Channel.ToString(), x.Subject,
                 status = x.Status.ToString(), x.BranchId, targetLeadStatus = x.TargetLeadStatus.ToString(),
                 x.ScheduledAt, x.ActivatedAt, x.CompletedAt, x.CreatedAt })
@@ -55,9 +59,15 @@ public static class CrmCampaignEndpoints
                 return Results.BadRequest(new { code = "invalid_target_status", message = "Target lead status is invalid." });
             targetStatus = parsed;
         }
-        if (request.BranchId is Guid branchId &&
-            !await db.Branches.AnyAsync(x => x.Id == branchId && x.TenantId == tenantId && x.IsActive, ct))
-            return Results.NotFound();
+        if (request.BranchId is Guid branchId)
+        {
+            if (!await db.Branches.AnyAsync(x => x.Id == branchId && x.TenantId == tenantId && x.IsActive, ct))
+                return Results.NotFound();
+            if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, branchId, ct)).Allowed)
+                return Results.NotFound();
+        }
+        else if (!http.User.HasClaim("permission", "branch.access.all"))
+            return Results.Forbid();
         try
         {
             var campaign = new CrmCampaign(tenantId, request.Name, channel, request.Subject, request.Body,
@@ -72,7 +82,7 @@ public static class CrmCampaignEndpoints
         catch (ArgumentException ex) { return Results.BadRequest(new { code = "validation", message = ex.Message }); }
     }
 
-    private static async Task<IResult> Get(Guid campaignId, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    private static async Task<IResult> Get(Guid campaignId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is not Guid tenantId) return Results.Forbid();
         var campaign = await db.CrmCampaigns.AsNoTracking()
@@ -80,15 +90,20 @@ public static class CrmCampaignEndpoints
             .Select(x => new { x.Id, x.Name, channel = x.Channel.ToString(), x.Subject, x.Body,
                 x.BranchId, targetLeadStatus = x.TargetLeadStatus.ToString(), status = x.Status.ToString(),
                 x.ScheduledAt, x.ActivatedAt, x.CompletedAt, x.CreatedAt }).FirstOrDefaultAsync(ct);
-        return campaign is null ? Results.NotFound() : Results.Ok(campaign);
+        if (campaign is null) return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, campaign.BranchId, ct)).Allowed ||
+            (campaign.BranchId is null && !http.User.HasClaim("permission", "branch.access.all"))) return Results.NotFound();
+        return Results.Ok(campaign);
     }
 
-    private static async Task<IResult> Preview(Guid campaignId, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    private static async Task<IResult> Preview(Guid campaignId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is not Guid tenantId) return Results.Forbid();
         var campaign = await db.CrmCampaigns.AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == campaignId && x.TenantId == tenantId, ct);
         if (campaign is null) return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, campaign.BranchId, ct)).Allowed ||
+            (campaign.BranchId is null && !http.User.HasClaim("permission", "branch.access.all"))) return Results.NotFound();
         var leads = db.Leads.AsNoTracking().Where(x => x.TenantId == tenantId && x.MarketingConsent);
         if (campaign.BranchId is Guid branchId) leads = leads.Where(x => x.BranchId == branchId);
         if (campaign.TargetLeadStatus is LeadStatus status) leads = leads.Where(x => x.Status == status);
@@ -108,6 +123,8 @@ public static class CrmCampaignEndpoints
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var campaign = await db.CrmCampaigns.FirstOrDefaultAsync(x => x.Id == campaignId && x.TenantId == tenantId, ct);
         if (campaign is null) return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, campaign.BranchId, ct)).Allowed ||
+            (campaign.BranchId is null && !http.User.HasClaim("permission", "branch.access.all"))) return Results.NotFound();
         var existing = await db.CrmCampaignRecipients.AnyAsync(x => x.TenantId == tenantId && x.CampaignId == campaignId, ct);
         if (existing) return Results.Conflict(new { code = "audience_already_snapshotted", message = "Campaign audience has already been snapshotted." });
         var leads = db.Leads.AsNoTracking().Where(x => x.TenantId == tenantId && x.MarketingConsent);
@@ -137,6 +154,8 @@ public static class CrmCampaignEndpoints
         if (string.IsNullOrWhiteSpace(request.Action)) return Results.BadRequest(new { code = "invalid_action", message = "A campaign action is required." });
         var campaign = await db.CrmCampaigns.FirstOrDefaultAsync(x => x.Id == campaignId && x.TenantId == tenantId, ct);
         if (campaign is null) return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, campaign.BranchId, ct)).Allowed ||
+            (campaign.BranchId is null && !http.User.HasClaim("permission", "branch.access.all"))) return Results.NotFound();
         try
         {
             switch (request.Action.Trim().ToLowerInvariant())
@@ -155,10 +174,12 @@ public static class CrmCampaignEndpoints
         return Results.Ok(new { campaign.Id, status = campaign.Status.ToString() });
     }
 
-    private static async Task<IResult> ListRecipients(Guid campaignId, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    private static async Task<IResult> ListRecipients(Guid campaignId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is not Guid tenantId) return Results.Forbid();
-        if (!await db.CrmCampaigns.AnyAsync(x => x.Id == campaignId && x.TenantId == tenantId, ct)) return Results.NotFound();
+        var campaign = await db.CrmCampaigns.AsNoTracking().FirstOrDefaultAsync(x => x.Id == campaignId && x.TenantId == tenantId, ct);
+        if (campaign is null || !(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, campaign.BranchId, ct)).Allowed ||
+            (campaign.BranchId is null && !http.User.HasClaim("permission", "branch.access.all"))) return Results.NotFound();
         var items = await db.CrmCampaignRecipients.AsNoTracking()
             .Where(x => x.TenantId == tenantId && x.CampaignId == campaignId)
             .OrderBy(x => x.CreatedAt).Select(x => new { x.Id, x.LeadId, x.Destination,
@@ -173,6 +194,9 @@ public static class CrmCampaignEndpoints
     {
         if (actor.TenantId is not Guid tenantId || actor.UserId is not Guid userId) return Results.Forbid();
         if (string.IsNullOrWhiteSpace(request.Status)) return Results.BadRequest(new { code = "invalid_status", message = "A recipient status is required." });
+        var campaign = await db.CrmCampaigns.AsNoTracking().FirstOrDefaultAsync(x => x.Id == campaignId && x.TenantId == tenantId, ct);
+        if (campaign is null || !(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, campaign.BranchId, ct)).Allowed ||
+            (campaign.BranchId is null && !http.User.HasClaim("permission", "branch.access.all"))) return Results.NotFound();
         var recipient = await db.CrmCampaignRecipients.FirstOrDefaultAsync(x =>
             x.Id == recipientId && x.CampaignId == campaignId && x.TenantId == tenantId, ct);
         if (recipient is null) return Results.NotFound();
@@ -200,6 +224,7 @@ public static class CrmCampaignEndpoints
         if (actor.TenantId is not Guid tenantId || actor.UserId is not Guid userId) return Results.Forbid();
         var lead = await db.Leads.FirstOrDefaultAsync(x => x.Id == leadId && x.TenantId == tenantId, ct);
         if (lead is null) return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, lead.BranchId, ct)).Allowed) return Results.NotFound();
         try { lead.RecordMarketingConsent(request.Granted, request.Source, DateTimeOffset.UtcNow); }
         catch (ArgumentException ex) { return Results.BadRequest(new { code = "validation", message = ex.Message }); }
         await db.SaveChangesAsync(ct);
