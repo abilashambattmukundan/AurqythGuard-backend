@@ -140,7 +140,7 @@ public static class PayrollEndpoints
             payroll.Id, payroll.Year, payroll.Month, payroll.GrossAmount,
             payroll.DeductionAmount, payroll.NetAmount, payroll.Currency,
             payroll.Reference, payroll.PublishedAt,
-            breakdown = payroll.BreakdownJson is null ? null : JsonDocument.Parse(payroll.BreakdownJson).RootElement
+            breakdown = payroll.BreakdownJson is null ? (JsonElement?)null : JsonDocument.Parse(payroll.BreakdownJson).RootElement
         });
     }
 }
