@@ -136,7 +136,7 @@ public sealed class TenantSubscription : Entity
     public void Expire(DateTimeOffset now)
     {
         if (Status is TenantSubscriptionStatus.Cancelled or TenantSubscriptionStatus.Expired) return;
-        var accessWindowEndsAt = GracePeriodEndsAt ?? CurrentPeriodEndsAt;
+        var accessWindowEndsAt = GracePeriodEndsAt is { } grace && grace > CurrentPeriodEndsAt ? grace : CurrentPeriodEndsAt;
         if (accessWindowEndsAt > now) return;
         if (CancelAtPeriodEnd)
         {
