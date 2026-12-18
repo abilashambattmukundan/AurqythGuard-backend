@@ -439,9 +439,11 @@ public static class Endpoints
 
         if (!Guid.TryParse(request.EntraTenantId, out _) || !Guid.TryParse(request.EntraObjectId, out _))
             return Results.BadRequest(new ApiError("invalid_entra_identity", "Owner Entra tenant and object IDs must be GUIDs.", null));
+        var ownerEntraTenantId = Guid.Parse(request.EntraTenantId).ToString("D");
+        var ownerEntraObjectId = Guid.Parse(request.EntraObjectId).ToString("D");
         var configuredEntraTenant = configuration["Entra:TenantId"];
         if (Guid.TryParse(configuredEntraTenant, out _) &&
-            !string.Equals(configuredEntraTenant, request.EntraTenantId, StringComparison.OrdinalIgnoreCase))
+            !string.Equals(configuredEntraTenant, ownerEntraTenantId, StringComparison.OrdinalIgnoreCase))
             return Results.BadRequest(new ApiError("entra_tenant_mismatch", "Owner must belong to the configured Entra directory.", null));
         try { _ = TimeZoneInfo.FindSystemTimeZoneById(request.TimeZoneId); }
         catch (TimeZoneNotFoundException) { return Results.BadRequest(new ApiError("invalid_timezone", "Unknown time zone.", null)); }
@@ -473,7 +475,7 @@ public static class Endpoints
         var unusableRandomPassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
         var user = new User(tenant.Id, employee.Id, request.Email, PasswordHashing.Hash(unusableRandomPassword),
             $"{request.FirstName} {request.LastName}".Trim());
-        user.LinkEntraIdentity(request.EntraObjectId, request.EntraTenantId);
+        user.LinkEntraIdentity(ownerEntraObjectId, ownerEntraTenantId);
         db.Users.Add(user);
         db.EmployeeEmploymentEvents.Add(new EmployeeEmploymentEvent(
             tenant.Id, employee.Id, EmploymentEventType.Hired,
@@ -509,7 +511,7 @@ public static class Endpoints
             branchId = branch.Id,
             employeeId = employee.Id,
             userId = user.Id,
-            message = "Owner account created. Sign in using tenant code, email and password."
+            message = "Owner account created. Sign in using Microsoft Entra ID."
         });
     }
 
