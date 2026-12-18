@@ -1,8 +1,11 @@
 using AurqythGuard.Domain.Common;
+using System.Text.Json.Serialization;
 
 namespace AurqythGuard.Domain.Organization;
 
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum SubscriptionBillingCycle { Monthly, Annual }
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum TenantSubscriptionStatus { Trial, Active, PastDue, Suspended, Cancelled, Expired }
 
 public sealed class SubscriptionPlan : Entity
