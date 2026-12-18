@@ -60,6 +60,8 @@ public static class DocumentManagementEndpoints
         var employee = await db.Employees.AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == employeeId && x.TenantId == actor.TenantId, ct);
         if (employee is null) return Results.NotFound();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, employee.BranchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         var template = await db.DocumentTemplates.AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == request.TemplateId && x.TenantId == actor.TenantId && x.IsActive, ct);
         if (template is null) return Results.NotFound();
@@ -73,11 +75,14 @@ public static class DocumentManagementEndpoints
             new { assignment.Id, assignment.BranchId, assignment.EmployeeId, assignment.TemplateId, assignment.Title, version = assignment.TemplateVersion, assignment.AssignedAt, assignment.DueAt, assignment.RetentionUntil, assignment.State });
     }
 
-    private static async Task<IResult> ListAssignments(AppDbContext db, ICurrentActor actor, string? state, int page = 1, int pageSize = 50, CancellationToken ct = default)
+    private static async Task<IResult> ListAssignments(AppDbContext db, ICurrentActor actor, HttpContext http, string? state, int page = 1, int pageSize = 50, CancellationToken ct = default)
     {
         if (actor.TenantId is null) return Results.Forbid();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, null, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         page = Math.Max(1, page); pageSize = Math.Clamp(pageSize, 1, 100);
         var query = db.DocumentAssignments.AsNoTracking().Where(x => x.TenantId == actor.TenantId);
+        if (branchScope.AllowedBranchIds is not null) query = query.Where(x => branchScope.AllowedBranchIds.Contains(x.BranchId));
         if (!string.IsNullOrWhiteSpace(state)) query = query.Where(x => x.State == state);
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(x => x.AssignedAt).Skip((page - 1) * pageSize).Take(pageSize)
@@ -117,6 +122,8 @@ public static class DocumentManagementEndpoints
         if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
         var assignment = await db.DocumentAssignments.FirstOrDefaultAsync(x => x.Id == assignmentId && x.TenantId == actor.TenantId, ct);
         if (assignment is null) return Results.NotFound();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, assignment.TenantId, assignment.BranchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         try { assignment.Archive(DateTimeOffset.UtcNow); await db.SaveChangesAsync(ct); }
         catch (InvalidOperationException) { return Results.Conflict(new ApiError("retention_not_expired", "The document cannot be archived before its retention period expires.", null)); }
         await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "document.archived", "document_assignment", assignment.Id.ToString(), http.TraceIdentifier, ct);
@@ -127,9 +134,14 @@ public static class DocumentManagementEndpoints
         AuditWriter audit, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, null, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         var now = DateTimeOffset.UtcNow;
-        var due = await db.DocumentAssignments.Where(x => x.TenantId == actor.TenantId &&
-            x.State != "Archived" && x.RetentionUntil <= now).OrderBy(x => x.RetentionUntil).Take(500).ToListAsync(ct);
+        var dueQuery = db.DocumentAssignments.Where(x => x.TenantId == actor.TenantId &&
+            x.State != "Archived" && x.RetentionUntil <= now);
+        if (branchScope.AllowedBranchIds is not null)
+            dueQuery = dueQuery.Where(x => branchScope.AllowedBranchIds.Contains(x.BranchId));
+        var due = await dueQuery.OrderBy(x => x.RetentionUntil).Take(500).ToListAsync(ct);
         foreach (var assignment in due) assignment.Archive(now);
         await db.SaveChangesAsync(ct);
         await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "document.retention.executed", "document_assignment_batch", due.Count.ToString(), http.TraceIdentifier, ct);
