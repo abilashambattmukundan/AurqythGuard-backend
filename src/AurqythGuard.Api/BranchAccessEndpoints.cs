@@ -52,7 +52,11 @@ public static class BranchAccessEndpoints
 
         var assignment = new UserBranchAccess(actor.TenantId.Value, userId, request.BranchId, actor.UserId.Value);
         db.UserBranchAccesses.Add(assignment);
-        await db.SaveChangesAsync(ct);
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateException)
+        {
+            return Results.Conflict(new ApiError("branch_access_exists", "User already has active access to this branch.", null));
+        }
         await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "branch.access.granted", "user_branch_access",
             assignment.Id.ToString(), http.TraceIdentifier, ct);
         return Results.Created($"/api/v1/users/{userId}/branch-access/{request.BranchId}",
