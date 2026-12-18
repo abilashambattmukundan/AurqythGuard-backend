@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
 using AurqythGuard.Domain.Organization;
+using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -10,6 +11,7 @@ public static class TenantSubscriptionEndpoints
 {
     public static IEndpointRouteBuilder MapTenantSubscriptionEndpoints(this IEndpointRouteBuilder app)
     {
+        app.MapGet("/api/v1/subscription/me", GetMySubscription).RequireAuthorization();
         var platform = app.MapGroup("/api/v1/platform").RequireAuthorization("platform-admin");
         platform.MapGet("/subscription-plans", ListPlans);
         platform.MapPost("/subscription-plans", CreatePlan);
@@ -20,6 +22,25 @@ public static class TenantSubscriptionEndpoints
         platform.MapPatch("/tenants/{tenantId:guid}/subscription", UpdateSubscription);
         platform.MapGet("/audit", ListAudit);
         return app;
+    }
+
+    private static async Task<IResult> GetMySubscription(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var subscription = await db.TenantSubscriptions.AsNoTracking().Where(x => x.TenantId == actor.TenantId)
+            .Join(db.SubscriptionPlans.AsNoTracking(), s => s.PlanId, p => p.Id, (s, p) => new
+            {
+                s.Id, s.Status, s.BillingCycle, s.StartsAt, s.CurrentPeriodEndsAt, s.TrialEndsAt,
+                s.GracePeriodEndsAt, s.CancelAtPeriodEnd, plan = new
+                {
+                    p.Code, p.Name, p.Currency, p.MonthlyPrice, p.AnnualPrice,
+                    p.MaxEmployees, p.MaxBranches, features = p.FeaturesJson
+                }
+            }).FirstOrDefaultAsync(ct);
+        if (subscription is null) return Results.Problem("No subscription is assigned to this tenant.", statusCode: StatusCodes.Status402PaymentRequired);
+        var activeEmployees = await db.Employees.CountAsync(x => x.TenantId == actor.TenantId && x.Status == AurqythGuard.Domain.Employees.EmploymentStatus.Active, ct);
+        var activeBranches = await db.Branches.CountAsync(x => x.TenantId == actor.TenantId && x.IsActive, ct);
+        return Results.Ok(new { subscription, usage = new { activeEmployees, activeBranches } });
     }
 
     private static async Task<IResult> ListPlans(AppDbContext db, CancellationToken ct)
@@ -138,6 +159,7 @@ public static class TenantSubscriptionEndpoints
     private static async Task<IResult> UpdateSubscription(Guid tenantId, UpdateTenantSubscriptionRequest request,
         AppDbContext db, HttpContext http, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(request.Action)) return Results.BadRequest(new { code = "action_required" });
         var subscription = await db.TenantSubscriptions.FirstOrDefaultAsync(x => x.TenantId == tenantId, ct);
         if (subscription is null) return Results.NotFound(new { code = "subscription_not_found" });
         try
