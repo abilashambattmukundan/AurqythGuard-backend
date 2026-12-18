@@ -29,7 +29,7 @@ public sealed class User : Entity
     public bool IsActive { get; private set; }
     public bool MfaEnabled { get; private set; }
     public string? MfaSecretProtected { get; private set; }
-    public void SetMfaSecret(string protectedSecret) { MfaSecretProtected = protectedSecret; RotateSecurityStamp(); Touch(); }
+    public void SetMfaSecret(string protectedSecret) { if (string.IsNullOrWhiteSpace(protectedSecret)) throw new ArgumentException("Protected MFA secret is required.", nameof(protectedSecret)); MfaSecretProtected = protectedSecret; Touch(); }
     public void EnableMfa() { if (string.IsNullOrWhiteSpace(MfaSecretProtected)) throw new InvalidOperationException("MFA secret must be enrolled first."); MfaEnabled = true; RotateSecurityStamp(); Touch(); }
     public void DisableMfa() { MfaEnabled = false; MfaSecretProtected = null; RotateSecurityStamp(); Touch(); }
     public DateTimeOffset? LastLoginAt { get; private set; }
