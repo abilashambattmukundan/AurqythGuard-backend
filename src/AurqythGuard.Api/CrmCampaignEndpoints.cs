@@ -134,6 +134,7 @@ public static class CrmCampaignEndpoints
         ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is not Guid tenantId || actor.UserId is not Guid userId) return Results.Forbid();
+        if (string.IsNullOrWhiteSpace(request.Action)) return Results.BadRequest(new { code = "invalid_action", message = "A campaign action is required." });
         var campaign = await db.CrmCampaigns.FirstOrDefaultAsync(x => x.Id == campaignId && x.TenantId == tenantId, ct);
         if (campaign is null) return Results.NotFound();
         try
@@ -171,6 +172,7 @@ public static class CrmCampaignEndpoints
         HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is not Guid tenantId || actor.UserId is not Guid userId) return Results.Forbid();
+        if (string.IsNullOrWhiteSpace(request.Status)) return Results.BadRequest(new { code = "invalid_status", message = "A recipient status is required." });
         var recipient = await db.CrmCampaignRecipients.FirstOrDefaultAsync(x =>
             x.Id == recipientId && x.CampaignId == campaignId && x.TenantId == tenantId, ct);
         if (recipient is null) return Results.NotFound();
