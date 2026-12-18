@@ -16,6 +16,14 @@ public sealed class PayrollRecord : Entity
     public decimal GrossAmount {get;private set;} public decimal DeductionAmount {get;private set;} public decimal NetAmount {get;private set;}
     public string Currency {get;private set;}="INR"; public string Reference {get;private set;}="";
     public string State {get;private set;}="Draft"; public DateTimeOffset? PublishedAt {get;private set;}
+    public string? BreakdownJson { get; private set; }
+    public PayrollRecord(Guid tenantId, Guid employeeId, int year, int month, decimal gross, decimal deductions, string currency, string reference, string breakdownJson)
+        : this(tenantId, employeeId, year, month, gross, deductions, currency, reference)
+    {
+        if (string.IsNullOrWhiteSpace(breakdownJson)) throw new ArgumentException("Payroll breakdown is required.", nameof(breakdownJson));
+        using var document = System.Text.Json.JsonDocument.Parse(breakdownJson);
+        BreakdownJson = breakdownJson;
+    }
     public void Publish(){if(State!="Draft")throw new InvalidOperationException("Only draft payroll can be published.");State="Published";PublishedAt=DateTimeOffset.UtcNow;Touch();}
 }
 
