@@ -33,14 +33,10 @@ public static class BranchAccessResolver
             .Where(x => x.TenantId == tenantId && x.UserId == actor.UserId && x.RevokedAt == null)
             .Select(x => x.BranchId)
             .ToListAsync(ct);
-        var allowed = assignedBranchIds.Append(homeBranchId.Value).Distinct().ToArray();
+        if (!BranchScopePolicy.TryResolve(requestedBranchId, homeBranchId.Value, assignedBranchIds,
+            tenantWideAccess: false, out var allowedBranchIds))
+            return new BranchAccessScope(false, null, Array.Empty<Guid>());
 
-        if (requestedBranchId is not null)
-        {
-            var permitted = allowed.Contains(requestedBranchId.Value);
-            return new BranchAccessScope(permitted, requestedBranchId, permitted ? new[] { requestedBranchId.Value } : Array.Empty<Guid>());
-        }
-
-        return new BranchAccessScope(true, null, allowed);
+        return new BranchAccessScope(true, requestedBranchId, allowedBranchIds);
     }
 }
