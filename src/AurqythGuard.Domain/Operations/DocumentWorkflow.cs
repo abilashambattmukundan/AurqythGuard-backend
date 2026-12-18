@@ -37,11 +37,11 @@ public sealed class EmployeeDocumentAssignment : Entity
 {
     private EmployeeDocumentAssignment() { }
 
-    public EmployeeDocumentAssignment(Guid tenantId, Guid employeeId, DocumentTemplate template, DateTimeOffset? dueAt)
+    public EmployeeDocumentAssignment(Guid tenantId, Guid branchId, Guid employeeId, DocumentTemplate template, DateTimeOffset? dueAt)
     {
-        if (tenantId == Guid.Empty || employeeId == Guid.Empty) throw new ArgumentException("Tenant and employee are required.");
+        if (tenantId == Guid.Empty || branchId == Guid.Empty || employeeId == Guid.Empty) throw new ArgumentException("Tenant and employee are required.");
         if (template.TenantId != tenantId || !template.IsActive) throw new InvalidOperationException("The document template is unavailable for this tenant.");
-        TenantId = tenantId; EmployeeId = employeeId; TemplateId = template.Id;
+        TenantId = tenantId; BranchId = branchId; EmployeeId = employeeId; TemplateId = template.Id;
         TemplateCode = template.Code; Title = template.Title; TemplateVersion = template.VersionNumber;
         ContentSnapshot = template.Content; RequiresSignature = template.RequiresSignature;
         AssignedAt = DateTimeOffset.UtcNow; DueAt = dueAt;
@@ -50,6 +50,7 @@ public sealed class EmployeeDocumentAssignment : Entity
     }
 
     public Guid TenantId { get; private set; }
+    public Guid BranchId { get; private set; }
     public Guid EmployeeId { get; private set; }
     public Guid TemplateId { get; private set; }
     public string TemplateCode { get; private set; } = "";
