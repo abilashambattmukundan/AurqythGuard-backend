@@ -280,6 +280,8 @@ public static class Endpoints
         if(invite is null||!invite.IsUsable(DateTimeOffset.UtcNow))return Results.Unauthorized();
         var employee=await db.Employees.FirstOrDefaultAsync(x=>x.Id==invite.EmployeeId&&x.TenantId==invite.TenantId&&x.Email.ToUpper()==invite.Email.ToUpper(),ct);
         if(employee is null)return Results.Unauthorized();
+        if(employee.Status is EmploymentStatus.Suspended or EmploymentStatus.Terminated)
+            return Results.Conflict(new ApiError("employee_not_eligible","Suspended or terminated employees cannot accept an outstanding invitation. Contact an administrator.",null));
         if(await db.Users.AnyAsync(x=>x.TenantId==invite.TenantId&&x.EmployeeId==employee.Id,ct))return Results.Conflict(new ApiError("account_exists","Employee already has an account.",null));
 
         invite.Accept(DateTimeOffset.UtcNow);
