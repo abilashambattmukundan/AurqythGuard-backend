@@ -37,7 +37,6 @@ public static class SupportEndpoints
         try { ticket = new SupportTicket(actor.TenantId.Value, request.BranchId, actor.UserId.Value, actor.EmployeeId, request.Subject, request.Description, request.Category, request.Priority ?? "Normal"); }
         catch (ArgumentException ex) { return Results.BadRequest(new ApiError("invalid_ticket", ex.Message, null)); }
         db.SupportTickets.Add(ticket);
-        db.SupportTicketMessages.Add(new SupportTicketMessage(ticket.TenantId, ticket.Id, actor.UserId.Value, request.Description, false));
         await db.SaveChangesAsync(ct);
         await audit.WriteAsync(ticket.TenantId, actor.UserId, "support.ticket.created", "support_ticket", ticket.Id.ToString(), http.TraceIdentifier, ct);
         return Results.Created($"/api/v1/support/tickets/{ticket.Id}", new { ticket.Id, ticket.BranchId, ticket.Subject, ticket.Category, ticket.Priority, ticket.Status, ticket.CreatedAt });
