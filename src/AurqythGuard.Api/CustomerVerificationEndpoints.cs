@@ -57,11 +57,23 @@ public static class CustomerVerificationEndpoints
         if (duplicate)
             return Results.Conflict(new { code = "customer_code_exists", message = "A customer with this code already exists." });
 
-        var customer = new Customer(actor.TenantId.Value, request.BranchId, code,
-            request.FullName, request.Email, request.Phone);
+        Customer customer;
+        try
+        {
+            customer = new Customer(actor.TenantId.Value, request.BranchId, code,
+                request.FullName, request.Email, request.Phone);
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.BadRequest(new { code = "invalid_customer", message = ex.Message });
+        }
+
         db.Customers.Add(customer);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.SaveChangesAsync(ct);
-        await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "CustomerCreated", "Customer", customer.Id.ToString(), http.TraceIdentifier, ct);
+        await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "CustomerCreated",
+            "Customer", customer.Id.ToString(), http.TraceIdentifier, ct);
+        await transaction.CommitAsync(ct);
         return Results.Created($"/api/v1/customers/{customer.Id}", new
         {
             id = customer.Id, customerCode = customer.CustomerCode, fullName = customer.FullName,
