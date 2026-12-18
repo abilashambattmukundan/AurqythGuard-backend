@@ -27,7 +27,9 @@ public sealed class EmployeeEmploymentEvent : Entity
         if (effectiveDate == default || effectiveDate > DateOnly.FromDateTime(DateTime.UtcNow))
             throw new ArgumentException("Effective date must be today or in the past.");
         var normalizedReason = (reason ?? string.Empty).Trim();
-        if (eventType is EmploymentEventType.Suspended or EmploymentEventType.Terminated &&
+        if (!Enum.IsDefined(eventType))
+            throw new ArgumentException("Unknown employment event type.");
+        if ((eventType is EmploymentEventType.Suspended or EmploymentEventType.Terminated) &&
             string.IsNullOrWhiteSpace(normalizedReason))
             throw new ArgumentException("A reason is required for suspension or termination.");
         if (normalizedReason.Length > 1000)
