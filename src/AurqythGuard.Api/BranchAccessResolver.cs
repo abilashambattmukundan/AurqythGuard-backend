@@ -15,7 +15,7 @@ public static class BranchAccessResolver
         if (http.User.HasClaim("permission", "branch.access.all"))
         {
             var valid = requestedBranchId is null || await db.Branches.AsNoTracking()
-                .AnyAsync(x => x.Id == requestedBranchId && x.TenantId == tenantId && x.IsActive, ct);
+                .AnyAsync(x => x.Id == requestedBranchId && x.TenantId == tenantId, ct);
             return new BranchAccessScope(valid, requestedBranchId, null);
         }
 
