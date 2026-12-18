@@ -51,6 +51,18 @@ public sealed class NotificationInboxTests
     }
 
     [Fact]
+    public void Delivered_receipt_cannot_regress_to_failed()
+    {
+        var receipt = new NotificationDeliveryReceipt(Guid.NewGuid(), Guid.NewGuid(), null, "sms");
+        receipt.BeginAttempt(DateTimeOffset.UtcNow);
+        receipt.MarkAccepted(DateTimeOffset.UtcNow);
+        receipt.MarkDelivered(DateTimeOffset.UtcNow);
+        receipt.MarkFailed("Late failure callback");
+        Assert.Equal("Delivered", receipt.Status);
+        Assert.Null(receipt.LastError);
+    }
+
+    [Fact]
     public void Delivery_receipt_validates_required_identifiers_and_channel()
     {
         Assert.Throws<ArgumentException>(() => new NotificationDeliveryReceipt(Guid.Empty, Guid.NewGuid(), null, "email"));
