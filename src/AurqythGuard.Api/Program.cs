@@ -181,6 +181,7 @@ app.MapCustomerVerificationEndpoints();
 app.MapCrmCampaignEndpoints();
 app.MapRoutePlanningEndpoints();
 app.MapHrLifecycleEndpoints();
+app.MapPayrollEndpoints();
 app.MapAttendanceExceptionEndpoints();
 app.Run();
 
