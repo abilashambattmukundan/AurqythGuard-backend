@@ -856,8 +856,14 @@ public static class Endpoints
         if (employee is null) return Results.NotFound();
         var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, employee.BranchId, ct);
         if (!branchScope.Allowed) return Results.NotFound();
-        try { _ = TimeZoneInfo.FindSystemTimeZoneById(request.TimeZoneId);
-        catch (TimeZoneNotFoundException) { return Results.BadRequest(new ApiError("invalid_timezone", "Unknown time zone.", null)); }
+        try
+        {
+            _ = TimeZoneInfo.FindSystemTimeZoneById(request.TimeZoneId);
+        }
+        catch (TimeZoneNotFoundException)
+        {
+            return Results.BadRequest(new ApiError("invalid_timezone", "Unknown time zone.", null));
+        }
         var schedule = new WorkSchedule(actor.TenantId.Value, request.BranchId, request.EmployeeId,
             (DayOfWeek)request.DayOfWeek, request.StartTime, request.EndTime, request.TimeZoneId, request.CrossesMidnight);
         db.WorkSchedules.Add(schedule);
