@@ -1,6 +1,7 @@
 using AurqythGuard.Api.Api;
 using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Domain.Support;
+using AurqythGuard.Domain.Notifications;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -100,6 +101,10 @@ public static class SupportEndpoints
         try { message = new SupportTicketMessage(ticket.TenantId, ticket.Id, actor.UserId.Value, request.Body, request.IsInternal); }
         catch (ArgumentException ex) { return Results.BadRequest(new ApiError("invalid_message", ex.Message, null)); }
         db.SupportTicketMessages.Add(message);
+        var notifyUserId = ticket.RequesterUserId == actor.UserId ? ticket.AssignedToUserId : ticket.RequesterUserId;
+        if (notifyUserId is not null && notifyUserId != actor.UserId)
+            db.NotificationInbox.Add(new NotificationInboxItem(ticket.TenantId, notifyUserId.Value, null, "Support",
+                "New support ticket reply", $"There is a new reply on: {ticket.Subject}"));
         await db.SaveChangesAsync(ct);
         await audit.WriteAsync(ticket.TenantId, actor.UserId, "support.ticket.message_added", "support_ticket", ticket.Id.ToString(), http.TraceIdentifier, ct);
         return Results.Created($"/api/v1/support/tickets/{ticket.Id}", new { message.Id, message.AuthorUserId, message.Body, message.IsInternal, message.CreatedAt });
@@ -110,7 +115,13 @@ public static class SupportEndpoints
         if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
         var ticket = await db.SupportTickets.FirstOrDefaultAsync(x => x.Id == ticketId && x.TenantId == actor.TenantId, ct);
         if (ticket is null) return Results.NotFound();
-        try { ticket.Transition(request.Action); await db.SaveChangesAsync(ct); }
+        try
+        {
+            ticket.Transition(request.Action);
+            db.NotificationInbox.Add(new NotificationInboxItem(ticket.TenantId, ticket.RequesterUserId, null, "Support",
+                "Support ticket updated", $"Your ticket '{ticket.Subject}' is now {ticket.Status}."));
+            await db.SaveChangesAsync(ct);
+        }
         catch (InvalidOperationException ex) { return Results.Conflict(new ApiError("invalid_ticket_transition", ex.Message, null)); }
         await audit.WriteAsync(ticket.TenantId, actor.UserId, "support.ticket.state_changed", "support_ticket", ticket.Id.ToString(), http.TraceIdentifier, ct);
         return Results.Ok(new { ticket.Id, ticket.Status, ticket.ResolvedAt, ticket.ClosedAt });
@@ -122,7 +133,11 @@ public static class SupportEndpoints
         var ticket = await db.SupportTickets.FirstOrDefaultAsync(x => x.Id == ticketId && x.TenantId == actor.TenantId, ct);
         if (ticket is null) return Results.NotFound();
         if (request.UserId is not null && !await db.Users.AnyAsync(x => x.Id == request.UserId && x.TenantId == actor.TenantId && x.IsActive, ct)) return Results.BadRequest(new ApiError("invalid_assignee", "Assignee must be an active user in this tenant.", null));
-        ticket.Assign(request.UserId); await db.SaveChangesAsync(ct);
+        ticket.Assign(request.UserId);
+        if (request.UserId is not null && request.UserId != actor.UserId)
+            db.NotificationInbox.Add(new NotificationInboxItem(ticket.TenantId, request.UserId.Value, null, "Support",
+                "Support ticket assigned", $"A support ticket has been assigned to you: {ticket.Subject}"));
+        await db.SaveChangesAsync(ct);
         await audit.WriteAsync(ticket.TenantId, actor.UserId, "support.ticket.assigned", "support_ticket", ticket.Id.ToString(), http.TraceIdentifier, ct);
         return Results.Ok(new { ticket.Id, ticket.AssignedToUserId });
     }
