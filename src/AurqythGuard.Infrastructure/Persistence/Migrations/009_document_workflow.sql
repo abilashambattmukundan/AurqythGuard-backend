@@ -47,3 +47,22 @@ CREATE TABLE IF NOT EXISTS employee_document_assignments (
 CREATE INDEX IF NOT EXISTS ix_document_templates_tenant_active ON document_templates(tenant_id, is_active, code);
 CREATE INDEX IF NOT EXISTS ix_document_assignments_tenant_employee_state ON employee_document_assignments(tenant_id, employee_id, state, assigned_at DESC);
 CREATE INDEX IF NOT EXISTS ix_document_assignments_retention ON employee_document_assignments(tenant_id, retention_until) WHERE state <> 'Archived';
+
+-- Add document permissions to already-bootstrapped tenants and their owner roles.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM tenants) THEN
+        INSERT INTO permissions (id, created_at, updated_at, version, code, description)
+        VALUES
+            (gen_random_uuid(), now(), now(), 1, 'documents.read', 'Read document templates and employee document assignments.'),
+            (gen_random_uuid(), now(), now(), 1, 'documents.manage', 'Manage document templates, assignments and retention.')
+        ON CONFLICT (code) DO NOTHING;
+
+        INSERT INTO role_permissions (id, created_at, updated_at, version, role_id, permission_id)
+        SELECT gen_random_uuid(), now(), now(), 1, role.id, permission.id
+        FROM roles AS role
+        JOIN permissions AS permission ON permission.code IN ('documents.read', 'documents.manage')
+        WHERE role.normalized_name = 'OWNER'
+        ON CONFLICT (role_id, permission_id) DO NOTHING;
+    END IF;
+END $$;
