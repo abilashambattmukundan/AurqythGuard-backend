@@ -2,7 +2,7 @@ CREATE TABLE IF NOT EXISTS notification_inbox (
     id uuid PRIMARY KEY,
     tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
     user_id uuid NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-    outbox_id uuid NOT NULL UNIQUE REFERENCES notification_outbox(id) ON DELETE RESTRICT,
+    outbox_id uuid NULL REFERENCES notification_outbox(id) ON DELETE RESTRICT,
     category varchar(64) NOT NULL,
     title varchar(160) NOT NULL,
     body varchar(1000) NOT NULL,
@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS notification_inbox (
     updated_at timestamptz NOT NULL,
     version bigint NOT NULL DEFAULT 1
 );
+CREATE UNIQUE INDEX IF NOT EXISTS ux_notification_inbox_outbox ON notification_inbox(outbox_id) WHERE outbox_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_notification_inbox_user_feed
     ON notification_inbox(tenant_id,user_id,archived_at,created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_notification_inbox_unread
