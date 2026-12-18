@@ -2,6 +2,7 @@ using System.Text.Json;
 using AurqythGuard.Api.Api;
 using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Domain.Operations;
+using AurqythGuard.Domain.Employees;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -36,7 +37,7 @@ public static class PayrollEndpoints
         var employee = await db.Employees.AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == request.EmployeeId && x.TenantId == actor.TenantId, ct);
         if (employee is null) return Results.NotFound();
-        if (employee.Status != Domain.Employees.EmploymentStatus.Active)
+        if (employee.Status != EmploymentStatus.Active)
             return Results.Conflict(new ApiError("employee_inactive", "Payroll can only be calculated for an active employee.", null));
 
         PayrollCalculationResult calculation;
