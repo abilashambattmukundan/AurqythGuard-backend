@@ -109,7 +109,7 @@ public static class NotificationEndpoints
         var chunk = new byte[4096];
         while (true)
         {
-            var read = await http.Request.Body.ReadAsync(chunk, ct);
+            var read = await http.Request.Body.ReadAsync(chunk.AsMemory(), ct);
             if (read == 0) break;
             if (buffer.Length + read > 16384) return Results.BadRequest(new ApiError("receipt_too_large", "Receipt payload exceeds 16 KB.", null));
             await buffer.WriteAsync(chunk.AsMemory(0, read), ct);
@@ -133,6 +133,8 @@ public static class NotificationEndpoints
 
         var receipt = await db.NotificationDeliveryReceipts.FirstOrDefaultAsync(x => x.OutboxId == request.OutboxId, ct);
         if (receipt is null) return Results.NotFound();
+        if (receipt.Status is "Pending" or "Processing")
+            return Results.Conflict(new ApiError("receipt_not_ready", "Retry this callback after the outbound webhook has been accepted.", null));
         var now = DateTimeOffset.UtcNow;
         if (string.Equals(request.Status, "delivered", StringComparison.OrdinalIgnoreCase))
             receipt.MarkDelivered(now);
