@@ -29,7 +29,7 @@ public sealed class TenantSubscriptionMiddleware(RequestDelegate next)
         {
             TenantSubscriptionStatus.Trial => subscription.TrialEndsAt is not null && subscription.TrialEndsAt > now,
             TenantSubscriptionStatus.Active => subscription.CurrentPeriodEndsAt > now,
-            TenantSubscriptionStatus.PastDue => subscription.GracePeriodEndsAt is not null && subscription.GracePeriodEndsAt > now,
+            TenantSubscriptionStatus.PastDue => (subscription.GracePeriodEndsAt is { } grace && grace > subscription.CurrentPeriodEndsAt ? grace : subscription.CurrentPeriodEndsAt) > now,
             _ => false
         });
 
