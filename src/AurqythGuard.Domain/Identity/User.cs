@@ -41,4 +41,5 @@ public sealed class User : Entity
     public void SetMfa(bool enabled) { MfaEnabled = enabled; Touch(); }
     public void RecordLogin() { LastLoginAt = DateTimeOffset.UtcNow; FailedLoginAttempts=0; LockedUntil=null; Touch(); }
     public void Deactivate() { IsActive = false; Touch(); }
+    public void Activate() { IsActive = true; Touch(); }
 }
