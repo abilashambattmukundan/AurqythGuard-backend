@@ -109,7 +109,7 @@ builder.Services.AddCors(options =>
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("entra-admin", policy => policy.AddAuthenticationSchemes("Entra").RequireAuthenticatedUser().RequireClaim("oid").RequireClaim("tid").RequireAssertion(context => context.User.FindFirst("scp")?.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("access_as_user", StringComparer.Ordinal) == true));
-    foreach (var permission in new[] { "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage", "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read", "route.manage", "route.read" })
+    foreach (var permission in new[] { "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage", "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read", "route.manage", "route.read", "hr.manage", "hr.read" })
     {
         var code = permission;
         options.AddPolicy("permission:" + code, policy => policy.RequireAuthenticatedUser().RequireClaim("permission", code));
@@ -180,6 +180,7 @@ app.MapCrmLeadEndpoints();
 app.MapCustomerVerificationEndpoints();
 app.MapCrmCampaignEndpoints();
 app.MapRoutePlanningEndpoints();
+app.MapHrLifecycleEndpoints();
 app.MapAttendanceExceptionEndpoints();
 app.Run();
 
