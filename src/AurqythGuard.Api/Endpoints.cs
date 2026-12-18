@@ -384,6 +384,10 @@ public static class Endpoints
         string secret;try{secret=protection.CreateProtector("AurqythGuard.UserMfa.v1").Unprotect(user.MfaSecretProtected);}catch(CryptographicException){return Results.Problem("MFA enrollment secret could not be decrypted.");}
         if(!Totp.Verify(secret,request.Code,DateTimeOffset.UtcNow))return Results.Unauthorized();
         user.EnableMfa();
+        var activeSessions=await db.RefreshTokens
+            .Where(x=>x.TenantId==user.TenantId&&x.UserId==user.Id&&x.RevokedAt==null)
+            .ToListAsync(ct);
+        foreach(var session in activeSessions)session.Revoke(null,DateTimeOffset.UtcNow);
         var recovery=Enumerable.Range(0,10).Select(_=>Convert.ToHexString(RandomNumberGenerator.GetBytes(6))).ToArray();
         db.MfaRecoveryCodes.AddRange(recovery.Select(code=>new MfaRecoveryCode(user.TenantId,user.Id,SessionService.Hash(code))));
         await db.SaveChangesAsync(ct);
@@ -399,6 +403,10 @@ public static class Endpoints
         user.DisableMfa();
         var codes=await db.MfaRecoveryCodes.Where(x=>x.TenantId==user.TenantId&&x.UserId==user.Id&&x.UsedAt==null).ToListAsync(ct);
         foreach(var code in codes)code.Consume(DateTimeOffset.UtcNow);
+        var activeSessions=await db.RefreshTokens
+            .Where(x=>x.TenantId==user.TenantId&&x.UserId==user.Id&&x.RevokedAt==null)
+            .ToListAsync(ct);
+        foreach(var session in activeSessions)session.Revoke(null,DateTimeOffset.UtcNow);
         await db.SaveChangesAsync(ct);
         return Results.NoContent();
     }
