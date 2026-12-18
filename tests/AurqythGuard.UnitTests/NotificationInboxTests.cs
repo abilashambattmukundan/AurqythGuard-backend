@@ -6,6 +6,13 @@ namespace AurqythGuard.UnitTests;
 public sealed class NotificationInboxTests
 {
     [Fact]
+    public void Inbox_item_can_be_created_without_an_outbound_delivery()
+    {
+        var item = new NotificationInboxItem(Guid.NewGuid(), Guid.NewGuid(), null, "Support", "Ticket update", "A ticket was assigned to you.");
+        Assert.Null(item.OutboxId);
+    }
+
+    [Fact]
     public void Inbox_item_records_read_state_idempotently()
     {
         var item = CreateInboxItem();
