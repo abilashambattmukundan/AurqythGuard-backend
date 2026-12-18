@@ -941,6 +941,7 @@ public static class Endpoints
         if (!branchScope.Allowed) return Results.NotFound();
         page = Math.Max(1, page); pageSize = Math.Clamp(pageSize, 1, 100);
         var query = db.Employees.AsNoTracking().Where(x => x.TenantId == actor.TenantId);
+        if (branchScope.AllowedBranchIds is not null) query = query.Where(x => branchScope.AllowedBranchIds.Contains(x.BranchId));
         var total = await query.CountAsync(ct);
         var items = await query.OrderBy(x => x.EmployeeCode).Skip((page - 1) * pageSize).Take(pageSize)
             .Select(x => new { x.Id, x.EmployeeCode, x.FirstName, x.LastName, x.Email, status = x.Status.ToString(), x.BranchId })
@@ -1210,7 +1211,7 @@ public static class Endpoints
         var rows = await (from record in db.AttendanceRecords.AsNoTracking()
                           join employee in db.Employees.AsNoTracking() on new { record.TenantId, record.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
                           join branch in db.Branches.AsNoTracking() on new { record.TenantId, record.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
-                          where record.TenantId == actor.TenantId
+                          where record.TenantId == actor.TenantId && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(record.BranchId))
                           orderby record.OccurredAt descending
                           select new
                           {
@@ -1236,7 +1237,7 @@ public static class Endpoints
         if (!branchScope.Allowed) return Results.NotFound();
         var rows = await (from correction in db.AttendanceCorrectionRequests.AsNoTracking()
                           join employee in db.Employees.AsNoTracking() on new { correction.TenantId, correction.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
-                          where correction.TenantId == actor.TenantId
+                          where correction.TenantId == actor.TenantId && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(employee.BranchId))
                           orderby correction.CreatedAt descending
                           select new
                           {
@@ -1262,7 +1263,7 @@ public static class Endpoints
         var rows = await (from schedule in db.WorkSchedules.AsNoTracking()
                           join employee in db.Employees.AsNoTracking() on new { schedule.TenantId, schedule.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
                           join branch in db.Branches.AsNoTracking() on new { schedule.TenantId, schedule.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
-                          where schedule.TenantId == actor.TenantId
+                          where schedule.TenantId == actor.TenantId && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(schedule.BranchId))
                           orderby schedule.DayOfWeek, schedule.StartTime
                           select new
                           {
@@ -1373,7 +1374,7 @@ public static class Endpoints
         if (!branchScope.Allowed) return Results.NotFound();
         var rows = await (from visit in db.Visits.AsNoTracking()
                           join employee in db.Employees.AsNoTracking() on new { visit.TenantId, visit.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
-                          where visit.TenantId == actor.TenantId
+                          where visit.TenantId == actor.TenantId && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(employee.BranchId))
                           orderby visit.PlannedAt descending
                           select new { id = visit.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, title = visit.Title, plannedAt = visit.PlannedAt, status = visit.State.ToString() }).Take(500).ToListAsync(ct);
         return Results.Ok(new { items = rows });
@@ -1386,7 +1387,7 @@ public static class Endpoints
         if (!branchScope.Allowed) return Results.NotFound();
         var rows = await (from claim in db.ExpenseClaims.AsNoTracking()
                           join employee in db.Employees.AsNoTracking() on new { claim.TenantId, claim.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
-                          where claim.TenantId == actor.TenantId
+                          where claim.TenantId == actor.TenantId && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(employee.BranchId))
                           orderby claim.CreatedAt descending
                           select new { id = claim.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, amount = claim.Amount, currency = claim.Currency, description = claim.Description, status = claim.State.ToString(), createdAt = claim.CreatedAt, reviewedAt = claim.ReviewedAt, reviewNote = claim.ReviewNote }).Take(500).ToListAsync(ct);
         return Results.Ok(new { items = rows });
@@ -1399,7 +1400,7 @@ public static class Endpoints
         if (!branchScope.Allowed) return Results.NotFound();
         var rows = await (from leave in db.LeaveRequests.AsNoTracking()
                           join employee in db.Employees.AsNoTracking() on new { leave.TenantId, leave.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
-                          where leave.TenantId == actor.TenantId
+                          where leave.TenantId == actor.TenantId && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(employee.BranchId))
                           orderby leave.CreatedAt descending
                           select new { id = leave.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, startDate = leave.StartDate, endDate = leave.EndDate, leaveType = leave.LeaveType, reason = leave.Reason, status = leave.State.ToString(), createdAt = leave.CreatedAt, reviewedAt = leave.ReviewedAt }).Take(500).ToListAsync(ct);
         return Results.Ok(new { items = rows });
@@ -1412,7 +1413,7 @@ public static class Endpoints
         if (!branchScope.Allowed) return Results.NotFound();
         var rows = await (from payroll in db.PayrollRecords.AsNoTracking()
                           join employee in db.Employees.AsNoTracking() on new { payroll.TenantId, payroll.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
-                          where payroll.TenantId == actor.TenantId
+                          where payroll.TenantId == actor.TenantId && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(employee.BranchId))
                           orderby payroll.Year descending, payroll.Month descending
                           select new { id = payroll.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, year = payroll.Year, month = payroll.Month, grossAmount = payroll.GrossAmount, deductionAmount = payroll.DeductionAmount, netAmount = payroll.NetAmount, currency = payroll.Currency, reference = payroll.Reference, state = payroll.State, publishedAt = payroll.PublishedAt }).Take(500).ToListAsync(ct);
         return Results.Ok(new { items = rows });
@@ -1425,7 +1426,7 @@ public static class Endpoints
         if (!branchScope.Allowed) return Results.NotFound();
         var rows = await (from task in db.TaskAssignments.AsNoTracking()
                           join employee in db.Employees.AsNoTracking() on new { task.TenantId, task.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
-                          where task.TenantId == actor.TenantId
+                          where task.TenantId == actor.TenantId && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(employee.BranchId))
                           orderby task.DueAt
                           select new { id = task.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, title = task.Title, description = task.Description, dueAt = task.DueAt, status = task.Status.ToString() }).Take(500).ToListAsync(ct);
         return Results.Ok(new { items = rows });
@@ -1438,7 +1439,7 @@ public static class Endpoints
         if (!branchScope.Allowed) return Results.NotFound();
         var rows = await (from device in db.DeviceRegistrations.AsNoTracking()
                           join employee in db.Employees.AsNoTracking() on new { device.TenantId, device.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
-                          where device.TenantId == actor.TenantId
+                          where device.TenantId == actor.TenantId && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(employee.BranchId))
                           orderby device.CreatedAt descending
                           select new { id = device.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, deviceId = device.DeviceId, platform = device.Platform.ToString(), status = device.IsActive ? "Active" : "Revoked", lastSeenAt = device.LastSeenAt, createdAt = device.CreatedAt }).Take(500).ToListAsync(ct);
         return Results.Ok(new { items = rows });
@@ -1451,7 +1452,7 @@ public static class Endpoints
         if (!branchScope.Allowed) return Results.NotFound();
         var rows = await (from fence in db.Geofences.AsNoTracking()
                           join branch in db.Branches.AsNoTracking() on new { fence.TenantId, fence.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
-                          where fence.TenantId == actor.TenantId
+                          where fence.TenantId == actor.TenantId && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(branch.Id))
                           select new { id = fence.Id, branchId = branch.Id, branchName = branch.Name, latitude = fence.Latitude, longitude = fence.Longitude, radiusMeters = fence.RadiusMeters, maxAccuracyMeters = fence.MaxAccuracyMeters, status = fence.IsEnabled ? "Enabled" : "Disabled" }).ToListAsync(ct);
         return Results.Ok(new { items = rows });
     }
@@ -1466,7 +1467,7 @@ public static class Endpoints
         var records = await (from record in db.AttendanceRecords.AsNoTracking()
                              join employee in db.Employees.AsNoTracking() on new { record.TenantId, record.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
                              join branch in db.Branches.AsNoTracking() on new { record.TenantId, record.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
-                             where record.TenantId == actor.TenantId && record.OccurredAt >= since && record.Latitude != null && record.Longitude != null
+                             where record.TenantId == actor.TenantId && record.OccurredAt >= since && record.Latitude != null && record.Longitude != null && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(record.BranchId))
                              orderby record.OccurredAt descending
                              select new { employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, branchName = branch.Name, latitude = record.Latitude, longitude = record.Longitude, status = record.Status.ToString(), lastUpdatedAt = record.OccurredAt, accuracyMeters = record.AccuracyMeters }).Take(2000).ToListAsync(ct);
         var latest = records.GroupBy(x => x.employeeId).Select(group => group.First()).ToList();
@@ -1481,7 +1482,7 @@ public static class Endpoints
         var window = Math.Clamp(windowMinutes ?? 60, 5, 1440);
         var since = DateTimeOffset.UtcNow.AddMinutes(-window);
         var records = await db.AttendanceRecords.AsNoTracking()
-            .Where(x => x.TenantId == actor.TenantId && x.OccurredAt >= since && x.Latitude != null && x.Longitude != null)
+            .Where(x => x.TenantId == actor.TenantId && x.OccurredAt >= since && x.Latitude != null && x.Longitude != null && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(x.BranchId)))
             .Select(x => new { x.Latitude, x.Longitude, EventType = x.EventType.ToString(), Status = x.Status.ToString() })
             .Take(10000).ToListAsync(ct);
         var points = records.GroupBy(x => new
