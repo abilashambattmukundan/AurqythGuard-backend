@@ -127,7 +127,7 @@ public static class CrmCampaignEndpoints
             campaign.Id.ToString(), http.TraceIdentifier, ct);
         await transaction.CommitAsync(ct);
         return Results.Ok(new { campaign.Id, status = campaign.Status.ToString(), recipientCount = eligible.Count,
-            delivery = "queued_for_provider_integration" });
+            delivery = "provider_integration_required" });
     }
 
     private static async Task<IResult> ChangeState(Guid campaignId, CampaignStateRequest request, AppDbContext db,
