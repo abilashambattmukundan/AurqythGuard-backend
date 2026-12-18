@@ -117,17 +117,19 @@ public static class HrLifecycleEndpoints
                 actor.TenantId.Value, employee.Id, eventType, effectiveDate, request.Reason ?? string.Empty, actor.UserId.Value);
             db.EmployeeEmploymentEvents.Add(employmentEvent);
 
-            // Revoke refresh sessions immediately whenever an employee leaves active employment.
-            if (employee.Status is EmploymentStatus.Suspended or EmploymentStatus.Terminated)
+            var linkedUser = await db.Users.FirstOrDefaultAsync(
+                x => x.TenantId == actor.TenantId && x.EmployeeId == employee.Id, ct);
+
+            if (eventType == EmploymentEventType.Reinstated && linkedUser is not null)
+                linkedUser.Activate();
+
+            // Deactivate the account and revoke all refresh sessions when employment is suspended or terminated.
+            if (employee.Status is EmploymentStatus.Suspended or EmploymentStatus.Terminated && linkedUser is not null)
             {
-                var user = await db.Users.FirstOrDefaultAsync(
-                    x => x.TenantId == actor.TenantId && x.EmployeeId == employee.Id, ct);
-                if (user is not null)
-                {
-                    var sessions = await db.RefreshTokens.Where(
-                        x => x.TenantId == actor.TenantId && x.UserId == user.Id && x.RevokedAt == null).ToListAsync(ct);
-                    foreach (var session in sessions) session.Revoke(null, DateTimeOffset.UtcNow);
-                }
+                linkedUser.Deactivate();
+                var sessions = await db.RefreshTokens.Where(
+                    x => x.TenantId == actor.TenantId && x.UserId == linkedUser.Id && x.RevokedAt == null).ToListAsync(ct);
+                foreach (var session in sessions) session.Revoke(null, DateTimeOffset.UtcNow);
             }
 
             await db.SaveChangesAsync(ct);
