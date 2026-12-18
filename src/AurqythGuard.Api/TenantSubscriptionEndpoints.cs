@@ -337,7 +337,8 @@ public static class TenantSubscriptionEndpoints
         cycle == SubscriptionBillingCycle.Annual ? start.AddYears(1) : start.AddMonths(1);
 }
 
-public sealed record CreatePlatformTenantRequest(string TenantName, string TenantCode, string BranchName, string BranchCode, string TimeZoneId, string EmployeeCode, string OwnerFirstName, string OwnerLastName, string OwnerEmail, string? OwnerPhone, string OwnerEntraTenantId, string OwnerEntraObjectId);\npublic sealed record CreateSubscriptionPlanRequest(string Code, string Name, string Description, string Currency,
+public sealed record CreatePlatformTenantRequest(string TenantName, string TenantCode, string BranchName, string BranchCode, string TimeZoneId, string EmployeeCode, string OwnerFirstName, string OwnerLastName, string OwnerEmail, string? OwnerPhone, string OwnerEntraTenantId, string OwnerEntraObjectId);
+public sealed record CreateSubscriptionPlanRequest(string Code, string Name, string Description, string Currency,
     decimal MonthlyPrice, decimal AnnualPrice, int MaxEmployees, int MaxBranches, int TrialDays, string FeaturesJson);
 public sealed record UpdateSubscriptionPlanRequest(string Name, string Description, decimal MonthlyPrice,
     decimal AnnualPrice, int MaxEmployees, int MaxBranches, int TrialDays, string FeaturesJson, bool IsActive);
