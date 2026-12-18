@@ -56,6 +56,6 @@ public sealed class NotificationPayloadProtector(IConfiguration configuration) :
         var bytes = Encoding.UTF8.GetBytes(configured);
         if (bytes.Length < 32)
             throw new InvalidOperationException("A JWT signing key of at least 32 bytes is required to protect notification payloads.");
-        return SHA256.HashData(bytes);
+        return SHA256.HashData(Encoding.UTF8.GetBytes($"AurqythGuard.NotificationPayload.v1:{configured}"));
     }
 }
