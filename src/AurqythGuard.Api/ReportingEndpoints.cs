@@ -63,9 +63,9 @@ public static class ReportingEndpoints
             .Where(x => x.Id == actor.EmployeeId && x.TenantId == tenantId)
             .Select(x => (Guid?)x.BranchId)
             .FirstOrDefaultAsync(ct);
-        if (homeBranchId is null || (requestedBranchId is not null && requestedBranchId != homeBranchId))
+        if (!BranchScopePolicy.TryResolve(requestedBranchId, homeBranchId, tenantWideAccess: false, out var effectiveBranchId))
             return (false, null);
-        return (true, homeBranchId);
+        return (true, effectiveBranchId);
     }
 
     private static IResult InvalidRange() =>
