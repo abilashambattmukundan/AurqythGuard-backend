@@ -1,6 +1,10 @@
+using System.Text.Json.Serialization;
+
 namespace AurqythGuard.Domain.Operations;
 
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum PayrollComponentKind { Earning, Deduction, EmployerContribution }
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum PayrollCalculationMethod { Fixed, PercentageOfBasic, PercentageOfGross }
 
 public sealed record PayrollComponentInput(
