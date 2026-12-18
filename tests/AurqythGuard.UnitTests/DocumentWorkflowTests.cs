@@ -17,7 +17,7 @@ public sealed class DocumentWorkflowTests
     {
         var tenant = Guid.NewGuid();
         var template = new DocumentTemplate(tenant, "CODE", "Policy", 2, "Version two", 365, true);
-        var assignment = new EmployeeDocumentAssignment(tenant, Guid.NewGuid(), template, null);
+        var assignment = new EmployeeDocumentAssignment(tenant, Guid.NewGuid(), Guid.NewGuid(), template, null);
         Assert.Equal(2, assignment.TemplateVersion);
         Assert.Equal("Version two", assignment.ContentSnapshot);
         Assert.True(assignment.RequiresSignature);
@@ -27,7 +27,7 @@ public sealed class DocumentWorkflowTests
     public void Acknowledgement_is_one_time_and_persists_hashed_evidence()
     {
         var template = new DocumentTemplate(Guid.NewGuid(), "CODE", "Policy", 1, "Content", 365, true);
-        var assignment = new EmployeeDocumentAssignment(template.TenantId, Guid.NewGuid(), template, null);
+        var assignment = new EmployeeDocumentAssignment(template.TenantId, Guid.NewGuid(), Guid.NewGuid(), template, null);
         assignment.Acknowledge(Guid.NewGuid(), "Employee Name", "I acknowledge receipt.");
         Assert.Equal("Acknowledged", assignment.State);
         Assert.NotNull(assignment.SignatureEvidenceHash);
