@@ -37,6 +37,8 @@ public static class PayrollEndpoints
         var employee = await db.Employees.AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == request.EmployeeId && x.TenantId == actor.TenantId, ct);
         if (employee is null) return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, employee.BranchId, ct)).Allowed)
+            return Results.NotFound();
         if (employee.Status != EmploymentStatus.Active)
             return Results.Conflict(new ApiError("employee_inactive", "Payroll can only be calculated for an active employee.", null));
 
@@ -108,7 +110,7 @@ public static class PayrollEndpoints
     }
 
     private static async Task<IResult> GetBreakdown(
-        Guid payrollId, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+        Guid payrollId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null) return Results.Forbid();
         var payroll = await db.PayrollRecords.AsNoTracking()
@@ -116,6 +118,10 @@ public static class PayrollEndpoints
             .Select(x => new { x.Id, x.EmployeeId, x.Year, x.Month, x.GrossAmount, x.DeductionAmount, x.NetAmount, x.Currency, x.Reference, x.State, x.PublishedAt, x.BreakdownJson })
             .FirstOrDefaultAsync(ct);
         if (payroll is null) return Results.NotFound();
+        var employeeBranchId = await db.Employees.AsNoTracking().Where(x => x.Id == payroll.EmployeeId && x.TenantId == actor.TenantId)
+            .Select(x => (Guid?)x.BranchId).FirstOrDefaultAsync(ct);
+        if (employeeBranchId is null || !(await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, employeeBranchId, ct)).Allowed)
+            return Results.NotFound();
         return Results.Ok(new
         {
             payroll.Id, payroll.EmployeeId, payroll.Year, payroll.Month, payroll.GrossAmount,
