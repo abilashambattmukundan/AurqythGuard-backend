@@ -115,7 +115,7 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("platform-admin", policy => policy.AddAuthenticationSchemes("Entra").RequireAuthenticatedUser().RequireClaim("oid").RequireClaim("tid").RequireAssertion(context =>
         context.User.FindFirst("scp")?.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("access_as_user", StringComparer.Ordinal) == true &&
         platformAdminIds.Contains(context.User.FindFirst("oid")?.Value ?? string.Empty, StringComparer.OrdinalIgnoreCase)));
-    foreach (var permission in new[] { "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage", "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read", "route.manage", "route.read", "hr.manage", "hr.read", "documents.manage", "documents.read", "support.read", "support.manage", "support.investigate", "notifications.read", "notifications.manage", "reports.read", "reports.export" })
+    foreach (var permission in new[] { "branch.access.manage", "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage", "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read", "route.manage", "route.read", "hr.manage", "hr.read", "documents.manage", "documents.read", "support.read", "support.manage", "support.investigate", "notifications.read", "notifications.manage", "reports.read", "reports.export" })
     {
         var code = permission;
         options.AddPolicy("permission:" + code, policy => policy.RequireAuthenticatedUser().RequireClaim("permission", code));
@@ -202,6 +202,7 @@ app.MapDocumentManagementEndpoints();
 app.MapSupportEndpoints();
 app.MapNotificationEndpoints();
 app.MapReportingEndpoints();
+app.MapBranchAccessEndpoints();
 app.MapTenantSubscriptionEndpoints();
 app.MapAttendanceExceptionEndpoints();
 app.Run();
