@@ -126,9 +126,12 @@ public static class Endpoints
     private static async Task<IResult> ListEmployeeDocuments(Guid employeeId,AppDbContext db,ICurrentActor actor,HttpContext http, CancellationToken ct)
     {
         if(actor.TenantId is null)return Results.Forbid();
-        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, null, ct);
+        var employeeBranchId = await db.Employees.AsNoTracking()
+            .Where(x => x.Id == employeeId && x.TenantId == actor.TenantId)
+            .Select(x => (Guid?)x.BranchId).FirstOrDefaultAsync(ct);
+        if (employeeBranchId is null) return Results.NotFound();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, employeeBranchId, ct);
         if (!branchScope.Allowed) return Results.NotFound();
-        if(!await db.Employees.AnyAsync(x=>x.Id==employeeId&&x.TenantId==actor.TenantId,ct))return Results.NotFound();
         var rows=await db.EmployeeDocuments.AsNoTracking().Where(x=>x.TenantId==actor.TenantId&&x.EmployeeId==employeeId&&x.DeletedAt==null)
             .OrderByDescending(x=>x.CreatedAt).Select(x=>new{x.Id,x.Name,x.ContentType,x.SizeBytes,x.CreatedAt}).ToListAsync(ct);
         return Results.Ok(rows);
@@ -934,7 +937,7 @@ public static class Endpoints
             new { employee.Id, employee.EmployeeCode, employee.FullName, employee.Email, employee.BranchId });
     }
 
-    private static async Task<IResult> ListEmployees(AppDbContext db, ICurrentActor actor, int page = 1, int pageSize = 25, HttpContext http, CancellationToken ct = default)
+    private static async Task<IResult> ListEmployees(AppDbContext db, ICurrentActor actor, HttpContext http, int page = 1, int pageSize = 25, CancellationToken ct = default)
     {
         if (actor.TenantId is null) return Results.Forbid();
         var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, null, ct);
@@ -1301,16 +1304,21 @@ public static class Endpoints
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var startToday = new DateTimeOffset(today.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
         var startWeek = startToday.AddDays(-6);
-        var employeesQuery = db.Employees.AsNoTracking().Where(x => x.TenantId == tenantId && x.Status == EmploymentStatus.Active);
-        if (employeeScope is not null) employeesQuery = employeesQuery.Where(x => x.Id == employeeScope.Value);
+        var scopedEmployeeIds = db.Employees.AsNoTracking()
+            .Where(x => x.TenantId == tenantId &&
+                (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(x.BranchId)))
+            .Select(x => x.Id);
+        if (employeeScope is not null) scopedEmployeeIds = scopedEmployeeIds.Where(x => x == employeeScope.Value);
+        var employeesQuery = db.Employees.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.Status == EmploymentStatus.Active && scopedEmployeeIds.Contains(x.Id));
         var totalEmployees = await employeesQuery.CountAsync(ct);
         var attendanceQuery = db.AttendanceRecords.AsNoTracking().Where(x => x.TenantId == tenantId && x.OccurredAt >= startToday);
-        if (employeeScope is not null) attendanceQuery = attendanceQuery.Where(x => x.EmployeeId == employeeScope.Value);
+        attendanceQuery = attendanceQuery.Where(x => scopedEmployeeIds.Contains(x.EmployeeId));
         var todayEvents = await attendanceQuery.Select(x => new { x.EmployeeId, x.EventType, x.OccurredAt }).ToListAsync(ct);
         var onDuty = todayEvents.GroupBy(x => x.EmployeeId)
             .Count(group => group.OrderByDescending(x => x.OccurredAt).First().EventType == AttendanceEventType.CheckIn);
         var visitsQuery = db.Visits.AsNoTracking().Where(x => x.TenantId == tenantId && x.PlannedAt >= startWeek);
-        if (employeeScope is not null) visitsQuery = visitsQuery.Where(x => x.EmployeeId == employeeScope.Value);
+        visitsQuery = visitsQuery.Where(x => scopedEmployeeIds.Contains(x.EmployeeId));
         var visits = await visitsQuery.Select(x => new { x.PlannedAt, State = x.State.ToString() }).ToListAsync(ct);
         var trend = Enumerable.Range(0, 7).Select(offset =>
         {
@@ -1319,10 +1327,10 @@ public static class Endpoints
             return new { day = day.ToString("ddd"), visits = count, target = 0 };
         }).ToArray();
         var pendingLeaveQuery = db.LeaveRequests.AsNoTracking().Where(x => x.TenantId == tenantId && x.State == LeaveState.Submitted);
-        if (employeeScope is not null) pendingLeaveQuery = pendingLeaveQuery.Where(x => x.EmployeeId == employeeScope.Value);
+        pendingLeaveQuery = pendingLeaveQuery.Where(x => scopedEmployeeIds.Contains(x.EmployeeId));
         var pendingLeave = await pendingLeaveQuery.CountAsync(ct);
         var pendingCorrectionsQuery = db.AttendanceCorrectionRequests.AsNoTracking().Where(x => x.TenantId == tenantId && x.State == CorrectionState.Submitted);
-        if (employeeScope is not null) pendingCorrectionsQuery = pendingCorrectionsQuery.Where(x => x.EmployeeId == employeeScope.Value);
+        pendingCorrectionsQuery = pendingCorrectionsQuery.Where(x => scopedEmployeeIds.Contains(x.EmployeeId));
         var pendingCorrections = await pendingCorrectionsQuery.CountAsync(ct);
         var totalVisits = visits.Count;
         var metrics = new[]
@@ -1362,7 +1370,9 @@ public static class Endpoints
         if (actor.TenantId is null) return Results.Forbid();
         var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, null, ct);
         if (!branchScope.Allowed) return Results.NotFound();
-        var rows = await db.Branches.AsNoTracking().Where(x => x.TenantId == actor.TenantId)
+        var branchQuery = db.Branches.AsNoTracking().Where(x => x.TenantId == actor.TenantId);
+        if (branchScope.AllowedBranchIds is not null) branchQuery = branchQuery.Where(x => branchScope.AllowedBranchIds.Contains(x.Id));
+        var rows = await branchQuery
             .OrderBy(x => x.Name).Select(x => new { id = x.Id, name = x.Name, code = x.Code, timeZoneId = x.TimeZoneId, status = x.IsActive ? "Active" : "Inactive" }).ToListAsync(ct);
         return Results.Ok(new { items = rows });
     }
@@ -1474,7 +1484,7 @@ public static class Endpoints
         return Results.Ok(new { items = latest });
     }
 
-    private static async Task<IResult> LocationHeatmap(AppDbContext db, ICurrentActor actor, int? windowMinutes, HttpContext http, CancellationToken ct)
+    private static async Task<IResult> LocationHeatmap(AppDbContext db, ICurrentActor actor, HttpContext http, int? windowMinutes, CancellationToken ct)
     {
         if (actor.TenantId is null) return Results.Forbid();
         var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, null, ct);
