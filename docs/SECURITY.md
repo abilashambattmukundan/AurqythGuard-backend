@@ -14,6 +14,8 @@
 - TOTP MFA enrollment uses a Data Protection-protected secret, RFC 6238 SHA-1 verification, one-time hashed recovery codes, MFA challenge at login and explicit disable/rotation workflows.
 - First-tenant bootstrap requires a server-side enrollment secret, fixed-time comparison, PostgreSQL transaction advisory lock, rate limiting and permanent closure after a tenant exists.
 - Invitations and password-reset tokens are high entropy, stored only as hashes, expire and can be consumed once. Reset revokes sessions. Account-existence responses are generic.
+- Platform-wide tenant and subscription administration requires a validated Entra API token and an explicit server-side allowlist of administrator object IDs; all platform mutations write a separate platform audit trail.
+- Tenant API requests with a tenant claim are gated by subscription status and period/grace dates. Branch and active-employee creation checks the subscribed plan's limits.
 - Permission claims are resolved from tenant role/permission joins. Workforce and document queries scope by the authenticated tenant; employee self-service endpoints scope by employee ID.
 - Attendance idempotency uses a tenant/employee unique key. QR challenge tokens are high entropy and only token hashes are stored.
 - GPS attendance requires coordinates and accuracy; configured branch geofences are checked. Location is requested only for explicit attendance actions.
