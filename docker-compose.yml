@@ -17,6 +17,7 @@ services:
       - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/007_hr_employment_history.sql:/docker-entrypoint-initdb.d/007_hr_employment_history.sql:ro
       - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/008_payroll_calculations.sql:/docker-entrypoint-initdb.d/008_payroll_calculations.sql:ro
       - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/009_document_workflow.sql:/docker-entrypoint-initdb.d/009_document_workflow.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/010_support_tickets_investigations.sql:/docker-entrypoint-initdb.d/010_support_tickets_investigations.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U aurqythguard -d aurqythguard"]
       interval: 5s
