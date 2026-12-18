@@ -462,7 +462,7 @@ public static class Endpoints
         {
             "tenant.manage", "branch.manage", "employee.manage", "employee.read",
             "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review",
-            "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage", "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read", "route.manage", "route.read"
+            "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage", "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read", "route.manage", "route.read", "hr.manage", "hr.read"
         };
         var permissions = permissionCodes.Select(code => new Permission(code, $"Permission: {code}")).ToList();
         db.Permissions.AddRange(permissions);
@@ -502,7 +502,7 @@ public static class Endpoints
 
         var user = await db.Users.FirstOrDefaultAsync(
             x => x.TenantId == tenant.Id && x.NormalizedEmail == request.Email.Trim().ToUpperInvariant() && x.IsActive, ct);
-        if (user is null) return Results.Unauthorized();
+        if (user is null || !await db.Employees.AnyAsync(x => x.Id == user.EmployeeId && x.TenantId == user.TenantId && x.Status == EmploymentStatus.Active, ct)) return Results.Unauthorized();
         var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
         if (AuthenticationPolicy.RequiresEntra(roles)) return Results.Unauthorized();
         var loginNow=DateTimeOffset.UtcNow;
@@ -541,7 +541,7 @@ public static class Endpoints
         var entraTenantId = context.User.FindFirst("tid")?.Value;
         if (string.IsNullOrWhiteSpace(objectId) || string.IsNullOrWhiteSpace(entraTenantId)) return Results.Unauthorized();
         var user = await db.Users.FirstOrDefaultAsync(x => x.EntraObjectId == objectId && x.EntraTenantId == entraTenantId && x.IsActive, ct);
-        if (user is null) return Results.Unauthorized();
+        if (user is null || !await db.Employees.AnyAsync(x => x.Id == user.EmployeeId && x.TenantId == user.TenantId && x.Status == EmploymentStatus.Active, ct)) return Results.Unauthorized();
         var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
         if (!AuthenticationPolicy.RequiresEntra(roles)) return Results.Forbid();
         var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions);
@@ -570,7 +570,7 @@ public static class Endpoints
 
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(
             x => x.Id == rotated.UserId && x.TenantId == rotated.TenantId && x.IsActive, ct);
-        if (user is null) return Results.Unauthorized();
+        if (user is null || !await db.Employees.AnyAsync(x => x.Id == user.EmployeeId && x.TenantId == user.TenantId && x.Status == EmploymentStatus.Active, ct)) return Results.Unauthorized();
         var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
         var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions);
         var refreshExpiry = now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90));
