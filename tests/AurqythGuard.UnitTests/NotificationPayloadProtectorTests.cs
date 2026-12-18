@@ -32,7 +32,9 @@ public sealed class NotificationPayloadProtectorTests
         bytes[0] ^= 0x01;
         parts[3] = Convert.ToBase64String(bytes);
 
-        Assert.Throws<System.Security.Cryptography.CryptographicException>(
+        // .NET may throw a specific CryptographicException subtype
+        // (AuthenticationTagMismatchException) for AES-GCM tag failures.
+        Assert.ThrowsAny<System.Security.Cryptography.CryptographicException>(
             () => protector.Unprotect(string.Join('.', parts)));
     }
 }
