@@ -40,6 +40,9 @@ services:
       ConnectionStrings__Default: Host=postgres;Port=5432;Database=aurqythguard;Username=aurqythguard;Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       DataProtection__KeysPath: /var/lib/aurqythguard/keyring
       Documents__Root: /var/lib/aurqythguard/documents
+      Entra__TenantId: ${Entra__TenantId:?Set Entra__TenantId in .env}
+      Entra__ApiClientId: ${Entra__ApiClientId:?Set Entra__ApiClientId in .env}
+      PlatformAdmin__EntraObjectIds__0: ${PlatformAdmin__EntraObjectIds__0:?Set PlatformAdmin__EntraObjectIds__0 in .env}
       Jwt__Issuer: ${Jwt__Issuer:?Set Jwt__Issuer in .env}
       Jwt__Audience: ${Jwt__Audience:?Set Jwt__Audience in .env}
       Jwt__SigningKey: ${Jwt__SigningKey:?Set Jwt__SigningKey in .env}
