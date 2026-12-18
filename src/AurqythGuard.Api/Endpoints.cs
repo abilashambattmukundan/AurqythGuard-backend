@@ -545,7 +545,7 @@ public static class Endpoints
             return Results.Unauthorized();
         }
 
-        var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions);
+        var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions, user.SecurityStamp);
         var refreshExpiry = DateTimeOffset.UtcNow.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90));
         var issued = await sessions.CreateAsync(user.TenantId, user.Id, refreshExpiry,
             context.Request.Headers["X-Device-Id"].FirstOrDefault(),
@@ -569,7 +569,7 @@ public static class Endpoints
         if (user is null || !await db.Employees.AnyAsync(x => x.Id == user.EmployeeId && x.TenantId == user.TenantId && x.Status == EmploymentStatus.Active, ct)) return Results.Unauthorized();
         var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
         if (!AuthenticationPolicy.RequiresEntra(roles)) return Results.Forbid();
-        var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions);
+        var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions, user.SecurityStamp);
         var refreshExpiry = DateTimeOffset.UtcNow.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90));
         var issued = await sessions.CreateAsync(user.TenantId, user.Id, refreshExpiry,
             context.Request.Headers["X-Device-Id"].FirstOrDefault(), context.Request.Headers["User-Agent"].ToString(),
@@ -597,7 +597,7 @@ public static class Endpoints
             x => x.Id == rotated.UserId && x.TenantId == rotated.TenantId && x.IsActive, ct);
         if (user is null || !await db.Employees.AnyAsync(x => x.Id == user.EmployeeId && x.TenantId == user.TenantId && x.Status == EmploymentStatus.Active, ct)) return Results.Unauthorized();
         var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
-        var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions);
+        var pair = tokens.Create(user.Id, user.TenantId, user.EmployeeId, roles, permissions, user.SecurityStamp);
         var refreshExpiry = now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90));
         var webClient = IsWebClient(context);
         if (webClient) SetRefreshCookie(context, rotated.ReplacedBy, refreshExpiry);
