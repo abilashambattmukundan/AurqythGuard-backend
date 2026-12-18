@@ -22,6 +22,7 @@ services:
       - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/012_reporting_permissions.sql:/docker-entrypoint-initdb.d/012_reporting_permissions.sql:ro
       - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/013_tenant_subscriptions.sql:/docker-entrypoint-initdb.d/013_tenant_subscriptions.sql:ro
       - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/014_user_security_stamps.sql:/docker-entrypoint-initdb.d/014_user_security_stamps.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/015_user_branch_access.sql:/docker-entrypoint-initdb.d/015_user_branch_access.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U aurqythguard -d aurqythguard"]
       interval: 5s
