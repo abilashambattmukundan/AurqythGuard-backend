@@ -91,3 +91,24 @@ This is a hand-maintained route list, not a generated OpenAPI document. Request/
 
 - Reporting and CSV export date filters use UTC calendar dates, default to the current month, and reject ranges longer than 366 calendar days. An optional branchId must belong to the authenticated tenant.
 - Reporting and export access is separated: reports.read permits aggregates; reports.export permits row-level CSV exports. CSV exports are capped at 50,000 rows, include spreadsheet-formula injection protection, and create an audit entry. Employee and CRM exports intentionally omit direct contact email and phone fields.
+
+
+## Platform tenant and subscription administration
+
+These routes require a Microsoft Entra access token for the API with the `access_as_user` scope. The Entra `oid` must also appear in the server-side `PlatformAdmin:EntraObjectIds` allowlist. An ordinary Entra administrator login is not sufficient.
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1/platform/subscription-plans` | List subscription plans and limits |
+| POST | `/api/v1/platform/subscription-plans` | Create a plan |
+| PATCH | `/api/v1/platform/subscription-plans/{planId}` | Update pricing, limits, features or active state |
+| GET | `/api/v1/platform/tenants` | Search and page through tenants with usage and subscription summary |
+| GET | `/api/v1/platform/tenants/{tenantId}` | Tenant, branch, employee and subscription detail |
+| POST | `/api/v1/platform/tenants/{tenantId}/subscription` | Assign a plan and start a trial or paid period |
+| PATCH | `/api/v1/platform/tenants/{tenantId}/subscription` | Activate, mark past due, suspend, cancel, expire or change plan |
+| GET | `/api/v1/platform/audit` | Read platform-administration audit history |
+| GET | `/api/v1/subscription/me` | Read the authenticated tenant's plan, status and current usage |
+
+Tenant API access is gated by subscription state and period dates. Trial and active subscriptions are allowed until their respective end dates; past-due subscriptions remain allowed only through the configured grace period. Suspended, cancelled, expired or missing subscriptions are blocked. Branch and active-employee creation checks the plan limits.
+
+The included plans are starter defaults and must be reviewed before commercial use. Payment collection, invoicing, tax calculation, provider webhooks and automated recurring billing are not implemented by these endpoints; external billing references can be stored for a future payment-provider integration.
