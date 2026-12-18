@@ -24,11 +24,14 @@ public static class CrmLeadEndpoints
         return app;
     }
 
-    private static async Task<IResult> List(AppDbContext db, ICurrentActor actor, LeadStatus? status,
+    private static async Task<IResult> List(AppDbContext db, ICurrentActor actor, HttpContext http, LeadStatus? status,
         Guid? employeeId, CancellationToken ct)
     {
         if(actor.TenantId is not Guid tenantId) return Results.Forbid();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, null, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         var query=db.Leads.AsNoTracking().Where(x=>x.TenantId==tenantId);
+        if (branchScope.AllowedBranchIds is not null) query=query.Where(x=>branchScope.AllowedBranchIds.Contains(x.BranchId));
         if(status is not null) query=query.Where(x=>x.Status==status);
         if(employeeId is not null) query=query.Where(x=>x.AssignedEmployeeId==employeeId);
         var items=await (from lead in query
@@ -45,6 +48,8 @@ public static class CrmLeadEndpoints
         AuditWriter audit, HttpContext http, CancellationToken ct)
     {
         if(actor.TenantId is not Guid tenantId || actor.UserId is not Guid userId) return Results.Forbid();
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, request.BranchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         var employee=await db.Employees.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==request.AssignedEmployeeId &&
             x.TenantId==tenantId && x.BranchId==request.BranchId && x.Status==EmploymentStatus.Active,ct);
         if(employee is null) return Results.NotFound();
@@ -67,16 +72,18 @@ public static class CrmLeadEndpoints
             return Results.BadRequest(new {code="invalid_status",message="Status must be New, Qualified, Contacted, Converted or Lost."});
         var lead=await db.Leads.FirstOrDefaultAsync(x=>x.Id==leadId&&x.TenantId==tenantId,ct);
         if(lead is null) return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, lead.BranchId, ct)).Allowed) return Results.NotFound();
         try { lead.ChangeStatus(status); await db.SaveChangesAsync(ct); }
         catch(InvalidOperationException) { return Results.Conflict(new {code="closed_lead",message="Converted or lost leads cannot be changed."}); }
         await audit.WriteAsync(tenantId,userId,"crm.lead.status_changed","crm_lead",lead.Id.ToString(),http.TraceIdentifier,ct);
         return Results.Ok(new {lead.Id,status=lead.Status.ToString()});
     }
 
-    private static async Task<IResult> ListFollowUps(Guid leadId, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    private static async Task<IResult> ListFollowUps(Guid leadId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
     {
         if(actor.TenantId is not Guid tenantId) return Results.Forbid();
-        if(!await db.Leads.AnyAsync(x=>x.Id==leadId&&x.TenantId==tenantId,ct)) return Results.NotFound();
+        var lead = await db.Leads.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==leadId&&x.TenantId==tenantId,ct);
+        if(lead is null || !(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, lead.BranchId, ct)).Allowed) return Results.NotFound();
         var items=await db.LeadFollowUps.AsNoTracking().Where(x=>x.TenantId==tenantId&&x.LeadId==leadId)
             .OrderBy(x=>x.ScheduledAt).Select(x=>new{x.Id,x.EmployeeId,x.ScheduledAt,x.Notes,x.Outcome,x.CreatedAt}).ToListAsync(ct);
         return Results.Ok(new {items});
@@ -88,6 +95,7 @@ public static class CrmLeadEndpoints
         if(actor.TenantId is not Guid tenantId || actor.UserId is not Guid userId) return Results.Forbid();
         var lead=await db.Leads.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==leadId&&x.TenantId==tenantId,ct);
         if(lead is null) return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, lead.BranchId, ct)).Allowed) return Results.NotFound();
         var employeeExists=await db.Employees.AnyAsync(x=>x.Id==request.EmployeeId&&x.TenantId==tenantId&&
             x.BranchId==lead.BranchId&&x.Status==EmploymentStatus.Active,ct);
         if(!employeeExists) return Results.NotFound();
