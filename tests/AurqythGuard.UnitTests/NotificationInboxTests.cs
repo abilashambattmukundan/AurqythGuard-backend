@@ -34,7 +34,9 @@ public sealed class NotificationInboxTests
         Assert.Equal(1, receipt.AttemptCount);
         Assert.Equal("Temporary provider error", receipt.LastError);
         receipt.BeginAttempt(DateTimeOffset.UtcNow.AddMinutes(1));
-        receipt.MarkDelivered(DateTimeOffset.UtcNow.AddMinutes(1));
+        receipt.MarkAccepted(DateTimeOffset.UtcNow.AddMinutes(1));
+        Assert.Equal("Accepted", receipt.Status);
+        receipt.MarkDelivered(DateTimeOffset.UtcNow.AddMinutes(2));
         Assert.Equal("Delivered", receipt.Status);
         Assert.Equal(2, receipt.AttemptCount);
         Assert.NotNull(receipt.DeliveredAt);
