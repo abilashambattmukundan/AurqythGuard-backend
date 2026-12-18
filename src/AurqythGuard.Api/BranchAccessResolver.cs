@@ -12,7 +12,7 @@ public static class BranchAccessResolver
     public static async Task<BranchAccessScope> ResolveAsync(AppDbContext db, ICurrentActor actor,
         HttpContext http, Guid tenantId, Guid? requestedBranchId, CancellationToken ct)
     {
-        if (http.User.HasClaim("permission", "branch.manage"))
+        if (http.User.HasClaim("permission", "branch.access.all"))
         {
             var valid = requestedBranchId is null || await db.Branches.AsNoTracking()
                 .AnyAsync(x => x.Id == requestedBranchId && x.TenantId == tenantId, ct);
