@@ -5,9 +5,9 @@ namespace AurqythGuard.Domain.Notifications;
 public sealed class NotificationInboxItem : Entity
 {
     private NotificationInboxItem() { }
-    public NotificationInboxItem(Guid tenantId, Guid userId, Guid outboxId, string category, string title, string body)
+    public NotificationInboxItem(Guid tenantId, Guid userId, Guid? outboxId, string category, string title, string body)
     {
-        if (tenantId == Guid.Empty || userId == Guid.Empty || outboxId == Guid.Empty) throw new ArgumentException("Tenant, user and outbox identifiers are required.");
+        if (tenantId == Guid.Empty || userId == Guid.Empty || outboxId == Guid.Empty) throw new ArgumentException("Tenant and user are required; an optional outbox identifier must not be empty.");
         if (string.IsNullOrWhiteSpace(category) || category.Trim().Length > 64) throw new ArgumentException("A notification category up to 64 characters is required.");
         if (string.IsNullOrWhiteSpace(title) || title.Trim().Length > 160) throw new ArgumentException("A notification title up to 160 characters is required.");
         if (string.IsNullOrWhiteSpace(body) || body.Trim().Length > 1000) throw new ArgumentException("A notification body up to 1000 characters is required.");
@@ -16,7 +16,7 @@ public sealed class NotificationInboxItem : Entity
     }
     public Guid TenantId { get; private set; }
     public Guid UserId { get; private set; }
-    public Guid OutboxId { get; private set; }
+    public Guid? OutboxId { get; private set; }
     public string Category { get; private set; } = "";
     public string Title { get; private set; } = "";
     public string Body { get; private set; } = "";
@@ -48,5 +48,5 @@ public sealed class NotificationDeliveryReceipt : Entity
     public void BeginAttempt(DateTimeOffset now) { Status = "Processing"; AttemptCount++; LastAttemptAt = now; LastError = null; Touch(); }
     public void MarkAccepted(DateTimeOffset now) { Status = "Accepted"; LastAttemptAt = now; LastError = null; Touch(); }
     public void MarkDelivered(DateTimeOffset now) { if (Status == "Delivered") return; Status = "Delivered"; DeliveredAt = now; LastError = null; Touch(); }
-    public void MarkFailed(string error) { Status = "Failed"; LastError = string.IsNullOrWhiteSpace(error) ? "Delivery failed." : error[..Math.Min(error.Length, 1900)]; Touch(); }
+    public void MarkFailed(string error) { if (Status == "Delivered") return; Status = "Failed"; LastError = string.IsNullOrWhiteSpace(error) ? "Delivery failed." : error[..Math.Min(error.Length, 1900)]; Touch(); }
 }
