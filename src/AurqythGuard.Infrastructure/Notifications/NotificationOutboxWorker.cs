@@ -48,6 +48,12 @@ public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, INotif
         foreach (var message in batch)
         {
             var receipt = await db.NotificationDeliveryReceipts.FirstOrDefaultAsync(x => x.OutboxId == message.Id, ct);
+            if (receipt?.Status == "Delivered")
+            {
+                message.MarkDelivered();
+                await db.SaveChangesAsync(ct);
+                continue;
+            }
             if (receipt is null)
             {
                 receipt = new NotificationDeliveryReceipt(message.TenantId, message.Id, message.UserId, message.Channel);
