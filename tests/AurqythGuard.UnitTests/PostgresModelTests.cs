@@ -22,6 +22,9 @@ public sealed class PostgresModelTests
         Assert.True(await db.Database.CanConnectAsync());
 
         Assert.Equal(0, await db.Tenants.CountAsync());
+        Assert.Equal(4, await db.SubscriptionPlans.CountAsync());
+        Assert.Equal(0, await db.TenantSubscriptions.CountAsync());
+        Assert.Equal(0, await db.PlatformAuditEntries.CountAsync());
         Assert.Equal(0, await db.Branches.CountAsync());
         Assert.Equal(0, await db.Employees.CountAsync());
         Assert.Equal(0, await db.Users.CountAsync());
