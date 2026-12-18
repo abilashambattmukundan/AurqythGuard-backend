@@ -1,0 +1,339 @@
+using System.Globalization;
+using System.Text;
+using AurqythGuard.Api.Api;
+using AurqythGuard.Application.Abstractions;
+using AurqythGuard.Domain.Attendance;
+using AurqythGuard.Domain.Crm;
+using AurqythGuard.Domain.Employees;
+using AurqythGuard.Domain.Operations;
+using AurqythGuard.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace AurqythGuard.Api;
+
+public static class ReportingEndpoints
+{
+    private const int MaxExportRows = 50000;
+
+    public static IEndpointRouteBuilder MapReportingEndpoints(this IEndpointRouteBuilder app)
+    {
+        var api = app.MapGroup("/api/v1");
+        api.MapGet("/reports/overview", Overview).RequireAuthorization("permission:reports.read");
+        api.MapGet("/reports/attendance", AttendanceReport).RequireAuthorization("permission:reports.read");
+        api.MapGet("/reports/crm", CrmReport).RequireAuthorization("permission:reports.read");
+        api.MapGet("/reports/visits", VisitReport).RequireAuthorization("permission:reports.read");
+
+        api.MapGet("/exports/attendance.csv", ExportAttendance).RequireAuthorization("permission:reports.export");
+        api.MapGet("/exports/employees.csv", ExportEmployees).RequireAuthorization("permission:reports.export");
+        api.MapGet("/exports/crm-leads.csv", ExportLeads).RequireAuthorization("permission:reports.export");
+        api.MapGet("/exports/visits.csv", ExportVisits).RequireAuthorization("permission:reports.export");
+        api.MapGet("/exports/expenses.csv", ExportExpenses).RequireAuthorization("permission:reports.export");
+        return app;
+    }
+
+    private static (DateOnly From, DateOnly To)? ResolveRange(DateOnly? from, DateOnly? to)
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var end = to ?? today;
+        var start = from ?? new DateOnly(end.Year, end.Month, 1);
+        if (start > end || end.DayNumber - start.DayNumber > 365) return null;
+        return (start, end);
+    }
+
+    private static DateTimeOffset StartUtc(DateOnly date) =>
+        new(date.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+
+    private static DateTimeOffset EndExclusiveUtc(DateOnly date) =>
+        new(date.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+
+    private static async Task<bool> IsValidBranch(AppDbContext db, Guid tenantId, Guid? branchId, CancellationToken ct) =>
+        branchId is null || await db.Branches.AsNoTracking()
+            .AnyAsync(x => x.Id == branchId && x.TenantId == tenantId, ct);
+
+    private static IResult InvalidRange() =>
+        Results.BadRequest(new ApiError("invalid_date_range", "Date range must be valid and cannot exceed 366 calendar days.", null));
+
+    private static async Task<IResult> Overview(AppDbContext db, ICurrentActor actor, DateOnly? from,
+        DateOnly? to, Guid? branchId, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var range = ResolveRange(from, to);
+        if (range is null) return InvalidRange();
+        var (start, end) = range.Value;
+        var tenantId = actor.TenantId.Value;
+        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+
+        var employees = db.Employees.AsNoTracking().Where(x => x.TenantId == tenantId && x.Status == EmploymentStatus.Active);
+        if (branchId is not null) employees = employees.Where(x => x.BranchId == branchId);
+        var employeeCount = await employees.CountAsync(ct);
+
+        var attendance = db.AttendanceRecords.AsNoTracking().Where(x => x.TenantId == tenantId &&
+            x.OccurredAt >= StartUtc(start) && x.OccurredAt < EndExclusiveUtc(end));
+        if (branchId is not null) attendance = attendance.Where(x => x.BranchId == branchId);
+        var attendanceEvents = await attendance.CountAsync(ct);
+        var attendanceReview = await attendance.CountAsync(x => x.Status == AttendanceStatus.PendingReview, ct);
+
+        var leads = db.Leads.AsNoTracking().Where(x => x.TenantId == tenantId &&
+            x.CreatedAt >= StartUtc(start) && x.CreatedAt < EndExclusiveUtc(end));
+        if (branchId is not null) leads = leads.Where(x => x.BranchId == branchId);
+        var leadCounts = await leads.GroupBy(x => x.Status).Select(g => new { status = g.Key.ToString(), count = g.Count() }).ToListAsync(ct);
+
+        var visits = db.Visits.AsNoTracking().Where(x => x.TenantId == tenantId &&
+            x.PlannedAt >= StartUtc(start) && x.PlannedAt < EndExclusiveUtc(end));
+        if (branchId is not null)
+            visits = from visit in visits
+                     join employee in db.Employees.AsNoTracking() on new { visit.TenantId, visit.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                     where employee.BranchId == branchId
+                     select visit;
+        var visitCounts = await visits.GroupBy(x => x.State).Select(g => new { status = g.Key.ToString(), count = g.Count() }).ToListAsync(ct);
+
+        var expenses = db.ExpenseClaims.AsNoTracking().Where(x => x.TenantId == tenantId &&
+            x.CreatedAt >= StartUtc(start) && x.CreatedAt < EndExclusiveUtc(end));
+        if (branchId is not null)
+            expenses = from expense in expenses
+                       join employee in db.Employees.AsNoTracking() on new { expense.TenantId, expense.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                       where employee.BranchId == branchId
+                       select expense;
+        var pendingExpenses = await expenses.CountAsync(x => x.State == WorkflowState.Submitted, ct);
+
+        return Results.Ok(new
+        {
+            period = new { from = start, to = end },
+            branchId,
+            activeEmployees = employeeCount,
+            attendanceEvents,
+            attendanceAwaitingReview = attendanceReview,
+            leads = leadCounts,
+            visits = visitCounts,
+            expensesAwaitingReview = pendingExpenses
+        });
+    }
+
+    private static async Task<IResult> AttendanceReport(AppDbContext db, ICurrentActor actor, DateOnly? from,
+        DateOnly? to, Guid? branchId, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var range = ResolveRange(from, to);
+        if (range is null) return InvalidRange();
+        var tenantId = actor.TenantId.Value;
+        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+        var (start, end) = range.Value;
+        var query = db.AttendanceRecords.AsNoTracking().Where(x => x.TenantId == tenantId &&
+            x.OccurredAt >= StartUtc(start) && x.OccurredAt < EndExclusiveUtc(end));
+        if (branchId is not null) query = query.Where(x => x.BranchId == branchId);
+        var totals = await query.GroupBy(x => new { x.EventType, x.Status })
+            .Select(g => new { eventType = g.Key.EventType.ToString(), status = g.Key.Status.ToString(), count = g.Count() })
+            .OrderBy(x => x.eventType).ThenBy(x => x.status).ToListAsync(ct);
+        var daily = await query.GroupBy(x => x.OccurredAt.Date)
+            .Select(g => new { date = g.Key, total = g.Count(), accepted = g.Count(x => x.Status == AttendanceStatus.Accepted),
+                pendingReview = g.Count(x => x.Status == AttendanceStatus.PendingReview), rejected = g.Count(x => x.Status == AttendanceStatus.Rejected) })
+            .OrderBy(x => x.date).ToListAsync(ct);
+        return Results.Ok(new { period = new { from = start, to = end }, branchId, totals, daily });
+    }
+
+    private static async Task<IResult> CrmReport(AppDbContext db, ICurrentActor actor, DateOnly? from,
+        DateOnly? to, Guid? branchId, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var range = ResolveRange(from, to);
+        if (range is null) return InvalidRange();
+        var tenantId = actor.TenantId.Value;
+        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+        var (start, end) = range.Value;
+        var query = db.Leads.AsNoTracking().Where(x => x.TenantId == tenantId &&
+            x.CreatedAt >= StartUtc(start) && x.CreatedAt < EndExclusiveUtc(end));
+        if (branchId is not null) query = query.Where(x => x.BranchId == branchId);
+        var statuses = await query.GroupBy(x => x.Status)
+            .Select(g => new { status = g.Key.ToString(), count = g.Count() })
+            .OrderBy(x => x.status).ToListAsync(ct);
+        var sources = await query.GroupBy(x => x.Source)
+            .Select(g => new { source = g.Key, count = g.Count() })
+            .OrderByDescending(x => x.count).Take(20).ToListAsync(ct);
+        var consented = await query.CountAsync(x => x.MarketingConsent, ct);
+        return Results.Ok(new { period = new { from = start, to = end }, branchId, total = statuses.Sum(x => x.count), consented, statuses, sources });
+    }
+
+    private static async Task<IResult> VisitReport(AppDbContext db, ICurrentActor actor, DateOnly? from,
+        DateOnly? to, Guid? branchId, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var range = ResolveRange(from, to);
+        if (range is null) return InvalidRange();
+        var tenantId = actor.TenantId.Value;
+        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+        var (start, end) = range.Value;
+        var query = db.Visits.AsNoTracking().Where(x => x.TenantId == tenantId &&
+            x.PlannedAt >= StartUtc(start) && x.PlannedAt < EndExclusiveUtc(end));
+        if (branchId is not null)
+            query = from visit in query
+                    join employee in db.Employees.AsNoTracking() on new { visit.TenantId, visit.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                    where employee.BranchId == branchId
+                    select visit;
+        var statuses = await query.GroupBy(x => x.State)
+            .Select(g => new { status = g.Key.ToString(), count = g.Count() })
+            .OrderBy(x => x.status).ToListAsync(ct);
+        return Results.Ok(new { period = new { from = start, to = end }, branchId, total = statuses.Sum(x => x.count), statuses });
+    }
+
+    private static async Task<IResult> ExportAttendance(AppDbContext db, ICurrentActor actor, AuditWriter audit,
+        HttpContext http, DateOnly? from, DateOnly? to, Guid? branchId, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        var range = ResolveRange(from, to);
+        if (range is null) return InvalidRange();
+        var tenantId = actor.TenantId.Value;
+        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+        var (start, end) = range.Value;
+        var rows = await (from record in db.AttendanceRecords.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { record.TenantId, record.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          join branch in db.Branches.AsNoTracking() on new { record.TenantId, record.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
+                          where record.TenantId == tenantId && record.OccurredAt >= StartUtc(start) && record.OccurredAt < EndExclusiveUtc(end)
+                                && (branchId == null || record.BranchId == branchId)
+                          orderby record.OccurredAt
+                          select new object?[] { record.OccurredAt, employee.EmployeeCode, employee.FirstName + " " + employee.LastName,
+                              branch.Code, record.EventType.ToString(), record.Source.ToString(), record.Status.ToString(), record.ReviewReason })
+            .Take(MaxExportRows + 1).ToListAsync(ct);
+        return await CompleteExport(rows, new[] { "occurredAtUtc", "employeeCode", "employeeName", "branchCode", "eventType", "source", "status", "reviewReason" },
+            "attendance", start, end, tenantId, actor.UserId.Value, audit, http, ct);
+    }
+
+    private static async Task<IResult> ExportEmployees(AppDbContext db, ICurrentActor actor, AuditWriter audit,
+        HttpContext http, DateOnly? from, DateOnly? to, Guid? branchId, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        var range = ResolveRange(from, to);
+        if (range is null) return InvalidRange();
+        var tenantId = actor.TenantId.Value;
+        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+        var (start, end) = range.Value;
+        var rows = await (from employee in db.Employees.AsNoTracking()
+                          join branch in db.Branches.AsNoTracking() on new { employee.TenantId, employee.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
+                          where employee.TenantId == tenantId && employee.CreatedAt >= StartUtc(start) && employee.CreatedAt < EndExclusiveUtc(end)
+                                && (branchId == null || employee.BranchId == branchId)
+                          orderby employee.CreatedAt
+                          select new object?[] { employee.EmployeeCode, employee.FirstName + " " + employee.LastName,
+                              branch.Code, employee.Status.ToString(), employee.JoiningDate, employee.CreatedAt })
+            .Take(MaxExportRows + 1).ToListAsync(ct);
+        return await CompleteExport(rows, new[] { "employeeCode", "employeeName", "branchCode", "employmentStatus", "joiningDate", "createdAtUtc" },
+            "employees", start, end, tenantId, actor.UserId.Value, audit, http, ct);
+    }
+
+    private static async Task<IResult> ExportLeads(AppDbContext db, ICurrentActor actor, AuditWriter audit,
+        HttpContext http, DateOnly? from, DateOnly? to, Guid? branchId, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        var range = ResolveRange(from, to);
+        if (range is null) return InvalidRange();
+        var tenantId = actor.TenantId.Value;
+        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+        var (start, end) = range.Value;
+        var rows = await (from lead in db.Leads.AsNoTracking()
+                          join branch in db.Branches.AsNoTracking() on new { lead.TenantId, lead.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
+                          where lead.TenantId == tenantId && lead.CreatedAt >= StartUtc(start) && lead.CreatedAt < EndExclusiveUtc(end)
+                                && (branchId == null || lead.BranchId == branchId)
+                          orderby lead.CreatedAt
+                          select new object?[] { lead.CompanyName, lead.ContactName, branch.Code, lead.Source, lead.Status.ToString(),
+                              lead.MarketingConsent, lead.CreatedAt })
+            .Take(MaxExportRows + 1).ToListAsync(ct);
+        return await CompleteExport(rows, new[] { "companyName", "contactName", "branchCode", "source", "status", "marketingConsent", "createdAtUtc" },
+            "crm-leads", start, end, tenantId, actor.UserId.Value, audit, http, ct);
+    }
+
+    private static async Task<IResult> ExportVisits(AppDbContext db, ICurrentActor actor, AuditWriter audit,
+        HttpContext http, DateOnly? from, DateOnly? to, Guid? branchId, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        var range = ResolveRange(from, to);
+        if (range is null) return InvalidRange();
+        var tenantId = actor.TenantId.Value;
+        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+        var (start, end) = range.Value;
+        var rows = await (from visit in db.Visits.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { visit.TenantId, visit.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          where visit.TenantId == tenantId && visit.PlannedAt >= StartUtc(start) && visit.PlannedAt < EndExclusiveUtc(end)
+                                && (branchId == null || employee.BranchId == branchId)
+                          orderby visit.PlannedAt
+                          select new object?[] { employee.EmployeeCode, employee.FirstName + " " + employee.LastName,
+                              visit.Title, visit.State.ToString(), visit.PlannedAt })
+            .Take(MaxExportRows + 1).ToListAsync(ct);
+        return await CompleteExport(rows, new[] { "employeeCode", "employeeName", "visitTitle", "status", "plannedAtUtc" },
+            "visits", start, end, tenantId, actor.UserId.Value, audit, http, ct);
+    }
+
+    private static async Task<IResult> ExportExpenses(AppDbContext db, ICurrentActor actor, AuditWriter audit,
+        HttpContext http, DateOnly? from, DateOnly? to, Guid? branchId, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        var range = ResolveRange(from, to);
+        if (range is null) return InvalidRange();
+        var tenantId = actor.TenantId.Value;
+        if (!await IsValidBranch(db, tenantId, branchId, ct)) return Results.NotFound();
+        var (start, end) = range.Value;
+        var rows = await (from expense in db.ExpenseClaims.AsNoTracking()
+                          join employee in db.Employees.AsNoTracking() on new { expense.TenantId, expense.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                          where expense.TenantId == tenantId && expense.CreatedAt >= StartUtc(start) && expense.CreatedAt < EndExclusiveUtc(end)
+                                && (branchId == null || employee.BranchId == branchId)
+                          orderby expense.CreatedAt
+                          select new object?[] { employee.EmployeeCode, employee.FirstName + " " + employee.LastName,
+                              expense.Amount, expense.Currency, expense.Description, expense.State.ToString(), expense.CreatedAt, expense.ReviewedAt })
+            .Take(MaxExportRows + 1).ToListAsync(ct);
+        return await CompleteExport(rows, new[] { "employeeCode", "employeeName", "amount", "currency", "description", "status", "createdAtUtc", "reviewedAtUtc" },
+            "expenses", start, end, tenantId, actor.UserId.Value, audit, http, ct);
+    }
+
+    private static async Task<IResult> CompleteExport(List<object?[]> rows, string[] headers, string reportName,
+        DateOnly from, DateOnly to, Guid tenantId, Guid userId, AuditWriter audit, HttpContext http, CancellationToken ct)
+    {
+        if (rows.Count > MaxExportRows)
+            return Results.Problem(statusCode: StatusCodes.Status413PayloadTooLarge,
+                title: "Export row limit exceeded", detail: $"Narrow the date range; CSV exports are limited to {MaxExportRows:N0} rows.");
+        var csv = CsvExportFormatter.Format(headers, rows);
+        await audit.WriteAsync(tenantId, userId, "report.csv.exported", "csv_export",
+            $"{reportName}:{from:yyyy-MM-dd}:{to:yyyy-MM-dd}:{rows.Count}", http.TraceIdentifier, ct);
+        return Results.File(csv, "text/csv; charset=utf-8", $"{reportName}-{from:yyyyMMdd}-{to:yyyyMMdd}.csv");
+    }
+}
+
+public static class CsvExportFormatter
+{
+    public static byte[] Format(IReadOnlyList<string> headers, IEnumerable<object?[]> rows)
+    {
+        var builder = new StringBuilder();
+        AppendRow(builder, headers.Cast<object?>());
+        foreach (var row in rows) AppendRow(builder, row);
+        return new UTF8Encoding(encoderShouldEmitUTF8Identifier: true).GetBytes(builder.ToString());
+    }
+
+    private static void AppendRow(StringBuilder builder, IEnumerable<object?> values)
+    {
+        var first = true;
+        foreach (var value in values)
+        {
+            if (!first) builder.Append(',');
+            first = false;
+            var text = value switch
+            {
+                null => "",
+                DateTimeOffset timestamp => timestamp.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+                DateOnly date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                decimal number => number.ToString(CultureInfo.InvariantCulture),
+                double number => number.ToString("G17", CultureInfo.InvariantCulture),
+                float number => number.ToString("G9", CultureInfo.InvariantCulture),
+                bool boolean => boolean ? "true" : "false",
+                IFormattable formatted => formatted.ToString(null, CultureInfo.InvariantCulture) ?? "",
+                _ => value.ToString() ?? ""
+            };
+            if (value is string && IsFormulaLike(text)) text = "'" + text;
+            if (text.Contains('"') || text.Contains(',') || text.Contains('\r') || text.Contains('\n'))
+                text = "\"" + text.Replace("\"", "\"\"") + "\"";
+            builder.Append(text);
+        }
+        builder.Append("\r\n");
+    }
+
+    private static bool IsFormulaLike(string value)
+    {
+        var first = value.TrimStart(' ', '\t', '\r', '\n');
+        return first.Length > 0 && first[0] is '=' or '+' or '-' or '@' or '\t' or '\r' or '\n';
+    }
+}
