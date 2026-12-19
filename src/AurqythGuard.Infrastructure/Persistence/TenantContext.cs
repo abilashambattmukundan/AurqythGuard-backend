@@ -20,7 +20,7 @@ public sealed class TenantContext : ITenantContext
     {
         SetTenant(tenantId);
         await db.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT set_config('app.tenant_id', {tenantId.ToString(\"D\")}, false)", cancellationToken);
+            $"SELECT set_config('app.tenant_id', {tenantId.ToString("D")}, false)", cancellationToken);
     }
 
     public void SetTenant(Guid tenantId)
