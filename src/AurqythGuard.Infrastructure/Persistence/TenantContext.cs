@@ -9,11 +9,19 @@ public interface ITenantContext
 {
     Guid? TenantId { get; }
     void SetTenant(Guid tenantId);
+    Task ApplyAsync(AppDbContext db, Guid tenantId, CancellationToken cancellationToken);
 }
 
 public sealed class TenantContext : ITenantContext
 {
     public Guid? TenantId { get; private set; }
+
+    public async Task ApplyAsync(AppDbContext db, Guid tenantId, CancellationToken cancellationToken)
+    {
+        SetTenant(tenantId);
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT set_config('app.tenant_id', {tenantId.ToString(\"D\")}, false)", cancellationToken);
+    }
 
     public void SetTenant(Guid tenantId)
     {

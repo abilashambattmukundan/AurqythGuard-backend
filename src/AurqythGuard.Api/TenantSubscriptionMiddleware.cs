@@ -35,7 +35,7 @@ public sealed class TenantSubscriptionMiddleware(RequestDelegate next)
 
         // Establish the database tenant context before the first tenant-owned query.
         // The EF connection interceptor applies it to each newly opened (including pooled) connection.
-        tenantContext.SetTenant(tenantId);
+        await tenantContext.ApplyAsync(db, tenantId, context.RequestAborted);
 
         // Every application access token must carry the current per-user security stamp.
         // This makes password resets, MFA changes, suspension and termination effective
