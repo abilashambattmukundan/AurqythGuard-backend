@@ -8,6 +8,7 @@ DECLARE
     worker_role record;
     platform_role record;
     table_record record;
+    global_table_name text;
     tenant_table_count integer;
 BEGIN
     SELECT * INTO app_role FROM pg_roles WHERE rolname = 'aurqythguard_app';
@@ -61,13 +62,13 @@ BEGIN
         END IF;
     END LOOP;
 
-    FOREACH table_record.relname IN ARRAY ARRAY['tenants', 'role_permissions', 'platform_audit_entries']
+    FOREACH global_table_name IN ARRAY ARRAY['tenants', 'role_permissions', 'platform_audit_entries']
     LOOP
         IF NOT EXISTS (
             SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = 'public' AND c.relname = table_record.relname AND c.relkind = 'r'
+            WHERE n.nspname = 'public' AND c.relname = global_table_name AND c.relkind = 'r'
         ) THEN
-            RAISE EXCEPTION 'Required global table public.% does not exist.', table_record.relname;
+            RAISE EXCEPTION 'Required global table public.% does not exist.', global_table_name;
         END IF;
     END LOOP;
 END $$;
