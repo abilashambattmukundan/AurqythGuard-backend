@@ -16,7 +16,7 @@ Copy .env.example to .env on the host and replace every placeholder. Use unique 
 
 Configure:
 - ConnectionStrings__Default with the least-privilege API database login.
-- ConnectionStrings__NotificationWorker with a separate login used only by the notification outbox worker. Do not reuse the API login or grant either login BYPASSRLS. Grant the worker only the required outbox, delivery-receipt and inbox privileges, with explicit worker-role RLS policies before enabling RLS on those tables.
+- ConnectionStrings__NotificationWorker with a separate login used only by the notification outbox worker. Do not reuse the API login or grant either login BYPASSRLS. Grant the worker only the required outbox, delivery-receipt and inbox privileges, with explicit worker-role RLS policies before enabling RLS on those tables.\n- ConnectionStrings__Platform with a separate login used only by platform-administration and the one-time tenant bootstrap workflows. Do not reuse the API or worker login; this role has cross-tenant policies and must not be exposed to tenant-facing handlers.
 - Jwt__Issuer, Jwt__Audience, Jwt__SigningKey (32+ random bytes).
 - Entra__TenantId and Entra__ApiClientId for the administrator-only Entra authentication scheme.
 - PlatformAdmin__EntraObjectIds__0 (and further indexed values) with the exact Entra user object IDs permitted to administer all tenants and subscription plans. This is an explicit allowlist; a valid Entra login alone does not grant platform access.
