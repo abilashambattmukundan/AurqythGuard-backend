@@ -7,4 +7,7 @@ namespace AurqythGuard.Infrastructure.Persistence;
 /// It uses a dedicated database login with cross-tenant policies and must never be injected
 /// into tenant-facing endpoints.
 /// </summary>
-public sealed class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : AppDbContext(options);
+public sealed class PlatformDbContext(DbContextOptions<PlatformDbContext> options)
+    : AppDbContext(options)
+{
+}
