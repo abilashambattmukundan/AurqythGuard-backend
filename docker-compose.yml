@@ -39,7 +39,9 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_HTTP_PORTS: 8080
       ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
-      ConnectionStrings__Default: Host=postgres;Port=5432;Database=aurqythguard;Username=aurqythguard;Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      ConnectionStrings__Default: ${ConnectionStrings__Default:?Set ConnectionStrings__Default in .env}
+      ConnectionStrings__NotificationWorker: ${ConnectionStrings__NotificationWorker:?Set ConnectionStrings__NotificationWorker in .env}
+      ConnectionStrings__Platform: ${ConnectionStrings__Platform:?Set ConnectionStrings__Platform in .env}
       DataProtection__KeysPath: /var/lib/aurqythguard/keyring
       Documents__Root: /var/lib/aurqythguard/documents
       Entra__TenantId: ${Entra__TenantId:?Set Entra__TenantId in .env}
