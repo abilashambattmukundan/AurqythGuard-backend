@@ -61,13 +61,15 @@ Do not FORCE RLS: the narrowly scoped pre-authentication SECURITY DEFINER lookup
 
 ## First deployment
 1. Provision host, private network, TLS proxy, PostgreSQL backups and encrypted persistent volumes.
-2. Copy the environment file and verify every production-required setting.
-3. Run docker compose up -d --build.
-4. Verify GET /health/ready through the private health route and GET /api/v1/health through the TLS proxy.
-5. Bootstrap the first tenant owner once using the server-side enrollment key and the owner’s verified Entra tenant/object IDs; never put the enrollment key in the client app. The owner is Entra-only and has no application password.
-6. Set Bootstrap__Enabled=false and remove the bootstrap secret after provisioning; restart the API. Bootstrap is rejected when disabled.
-7. Enable MFA for administrators, test password recovery/invitations and verify notification delivery before onboarding staff.
-8. Run restore drills, security scans, load tests and incident-response checks before general availability.
+2. Copy the environment file and verify every production-required setting and role-specific connection string.
+3. Start only PostgreSQL with `docker compose up -d postgres`; wait for its health check. The container initializes schema migrations 001–015 on a new data volume.
+4. As a PostgreSQL administrator, provision the three non-owner runtime roles and set their login passwords. As the schema owner, apply migrations 016, 017 and 018 in order. Do not start the API until these roles, grants and policies are ready.
+5. Start the API with `docker compose up -d --build api`.
+6. Verify GET /health/ready through the private health route and GET /api/v1/health through the TLS proxy.
+7. Bootstrap the first tenant owner once using the server-side enrollment key and the owner’s verified Entra tenant/object IDs; never put the enrollment key in the client app. The owner is Entra-only and has no application password.
+8. Set Bootstrap__Enabled=false and remove the bootstrap secret after provisioning; restart the API. Bootstrap is rejected when disabled.
+9. Enable MFA for administrators, test password recovery/invitations and verify notification delivery before onboarding staff.
+10. Run restore drills, security scans, load tests and incident-response checks before general availability.
 
 ## Upgrades and rollback
 Back up PostgreSQL and persistent volumes before every release. The SQL file is an idempotent initial schema script, not a full versioned migration runner. Apply future migration scripts in order during a maintenance window; do not rely on container startup to upgrade an existing database. Keep the previous image digest available for rollback. Roll back application images only when the database schema remains backward-compatible.
