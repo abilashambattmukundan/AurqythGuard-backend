@@ -354,7 +354,7 @@ public static class Endpoints
             if(user is not null)
             {
                 var now=DateTimeOffset.UtcNow;
-                var outstanding=await db.PasswordResetTokens.Where(x=>x.TenantId==tenant.Id&&x.UserId==user.Id&&x.UsedAt==null).ToListAsync(ct);
+                var outstanding=await db.PasswordResetTokens.Where(x=>x.TenantId==tenantId.Value&&x.UserId==user.Id&&x.UsedAt==null).ToListAsync(ct);
                 foreach(var old in outstanding)old.Invalidate(now);
                 var raw=Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)).TrimEnd('=').Replace('+','-').Replace('/','_');
                 var token=new PasswordResetToken(tenantId.Value,user.Id,SessionService.Hash(raw),now.AddMinutes(30));
