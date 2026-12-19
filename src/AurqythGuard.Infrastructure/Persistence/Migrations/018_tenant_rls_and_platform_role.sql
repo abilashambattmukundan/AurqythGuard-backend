@@ -114,7 +114,9 @@ BEGIN
             IF table_name = 'tenant_subscriptions' THEN
                 EXECUTE format('GRANT SELECT, INSERT, UPDATE ON TABLE public.%I TO aurqythguard_platform', table_name);
             ELSIF table_name IN ('users', 'roles', 'employee_employment_events', 'user_roles') THEN
-                EXECUTE format('GRANT INSERT ON TABLE public.%I TO aurqythguard_platform', table_name);
+                -- EF may request the client-generated primary key via INSERT RETURNING;
+                -- grant SELECT on that column only, not on sensitive row contents.
+                EXECUTE format('GRANT SELECT (id), INSERT ON TABLE public.%I TO aurqythguard_platform', table_name);
             ELSE
                 EXECUTE format('GRANT SELECT, INSERT ON TABLE public.%I TO aurqythguard_platform', table_name);
             END IF;
@@ -125,7 +127,7 @@ END $$;
 -- role_permissions has no tenant_id. Its owning role determines the tenant;
 -- the roles table itself is protected by the tenant RLS policy above.
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.role_permissions TO aurqythguard_app;
-GRANT INSERT ON TABLE public.role_permissions TO aurqythguard_platform;
+GRANT SELECT (id), INSERT ON TABLE public.role_permissions TO aurqythguard_platform;
 ALTER TABLE public.role_permissions ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS role_permissions_tenant_scope ON public.role_permissions;
 CREATE POLICY role_permissions_tenant_scope ON public.role_permissions
