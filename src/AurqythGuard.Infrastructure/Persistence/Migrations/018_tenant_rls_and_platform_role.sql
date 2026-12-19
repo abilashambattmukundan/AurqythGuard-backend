@@ -96,21 +96,29 @@ BEGIN
             table_name
         );
 
-        -- The platform connection is deliberately excluded from notification data.
-        IF table_name NOT IN ('notification_outbox', 'notification_delivery_receipts', 'notification_inbox') THEN
-            EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.%I TO aurqythguard_platform', table_name);
+        -- Platform administration is limited to the tenant tables its handlers require.
+        IF table_name IN ('tenant_subscriptions', 'branches', 'employees', 'users',
+                          'roles', 'employee_employment_events', 'user_roles') THEN
             EXECUTE format('DROP POLICY IF EXISTS platform_scope_all ON public.%I', table_name);
             EXECUTE format(
                 'CREATE POLICY platform_scope_all ON public.%I FOR ALL TO aurqythguard_platform USING (true) WITH CHECK (true)',
                 table_name
             );
+            IF table_name = 'tenant_subscriptions' THEN
+                EXECUTE format('GRANT SELECT, INSERT, UPDATE ON TABLE public.%I TO aurqythguard_platform', table_name);
+            ELSIF table_name IN ('users', 'roles', 'employee_employment_events', 'user_roles') THEN
+                EXECUTE format('GRANT INSERT ON TABLE public.%I TO aurqythguard_platform', table_name);
+            ELSE
+                EXECUTE format('GRANT SELECT, INSERT ON TABLE public.%I TO aurqythguard_platform', table_name);
+            END IF;
         END IF;
     END LOOP;
 END $$;
 
 -- role_permissions has no tenant_id. Its owning role determines the tenant;
 -- the roles table itself is protected by the tenant RLS policy above.
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.role_permissions TO aurqythguard_app, aurqythguard_platform;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.role_permissions TO aurqythguard_app;
+GRANT INSERT ON TABLE public.role_permissions TO aurqythguard_platform;
 ALTER TABLE public.role_permissions ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS role_permissions_tenant_scope ON public.role_permissions;
 CREATE POLICY role_permissions_tenant_scope ON public.role_permissions
@@ -131,7 +139,7 @@ CREATE POLICY role_permissions_platform_scope ON public.role_permissions
 
 -- tenants has no tenant_id; its primary key is the tenant scope.
 GRANT SELECT ON TABLE public.tenants TO aurqythguard_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.tenants TO aurqythguard_platform;
+GRANT SELECT, INSERT ON TABLE public.tenants TO aurqythguard_platform;
 ALTER TABLE public.tenants ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS tenants_tenant_scope ON public.tenants;
 CREATE POLICY tenants_tenant_scope ON public.tenants
@@ -144,7 +152,8 @@ CREATE POLICY tenants_platform_scope ON public.tenants
 
 -- Global catalogues are read-only to tenant API requests.
 GRANT SELECT ON TABLE public.permissions, public.subscription_plans TO aurqythguard_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.permissions, public.subscription_plans TO aurqythguard_platform;
+GRANT SELECT, INSERT ON TABLE public.permissions TO aurqythguard_platform;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.subscription_plans TO aurqythguard_platform;
 
 -- Platform audit is available only through the separately credentialed platform context.
 GRANT SELECT, INSERT ON TABLE public.platform_audit_entries TO aurqythguard_platform;
@@ -168,6 +177,22 @@ AS $$
 $$;
 REVOKE ALL ON FUNCTION public.app_resolve_tenant_code(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.app_resolve_tenant_code(text) TO aurqythguard_app;
+
+-- Platform tenant provisioning needs only a yes/no Entra identity collision check,
+-- not read access to tenant user records or password/security columns.
+CREATE OR REPLACE FUNCTION public.app_platform_entra_identity_exists(p_entra_tenant_id text, p_object_id text)
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $
+    SELECT EXISTS (
+        SELECT 1 FROM public.users
+        WHERE entra_tenant_id = p_entra_tenant_id
+          AND entra_object_id = p_object_id
+    )
+$;
+REVOKE ALL ON FUNCTION public.app_platform_entra_identity_exists(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.app_platform_entra_identity_exists(text, text) TO aurqythguard_platform;
 
 COMMENT ON POLICY tenant_scope_app ON public.users IS
     'Tenant API access is restricted to the validated app.tenant_id set for the request.';
