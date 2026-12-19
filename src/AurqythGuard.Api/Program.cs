@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using System.Net;
+using System.Data.Common;
 using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
@@ -30,6 +31,13 @@ if(builder.Environment.IsProduction())
        string.Equals(platformConnection,connectionString,StringComparison.Ordinal)||
        string.Equals(platformConnection,notificationWorkerConnection,StringComparison.Ordinal))
         throw new InvalidOperationException("A separately credentialed ConnectionStrings:Platform value is required in production; do not reuse the API or notification worker database login.");
+    var apiDbConnection = new DbConnectionStringBuilder { ConnectionString = connectionString };
+    var workerDbConnection = new DbConnectionStringBuilder { ConnectionString = notificationWorkerConnection };
+    var platformDbConnection = new DbConnectionStringBuilder { ConnectionString = platformConnection };
+    if(!apiDbConnection.TryGetValue("Username", out var apiDbUser) || !string.Equals(apiDbUser?.ToString(), "aurqythguard_app", StringComparison.Ordinal) ||
+       !workerDbConnection.TryGetValue("Username", out var workerDbUser) || !string.Equals(workerDbUser?.ToString(), "aurqythguard_worker", StringComparison.Ordinal) ||
+       !platformDbConnection.TryGetValue("Username", out var platformDbUser) || !string.Equals(platformDbUser?.ToString(), "aurqythguard_platform", StringComparison.Ordinal))
+        throw new InvalidOperationException("Production database connections must use aurqythguard_app, aurqythguard_worker and aurqythguard_platform respectively.");
     var configuredSigningKey=builder.Configuration["Jwt:SigningKey"] ?? "";
     if(Encoding.UTF8.GetByteCount(configuredSigningKey)<32||configuredSigningKey.Contains("replace",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("A non-placeholder production JWT signing key of at least 32 bytes is required.");
     if(string.IsNullOrWhiteSpace(builder.Configuration["Jwt:Issuer"])||string.IsNullOrWhiteSpace(builder.Configuration["Jwt:Audience"])) throw new InvalidOperationException("JWT issuer and audience are required in production.");
