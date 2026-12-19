@@ -33,7 +33,7 @@ The webhook adapter is provider-neutral. Connect it to a controlled integration 
 
 ## PostgreSQL runtime roles and tenant isolation
 
-The schema owner is a migration identity only; it must not be used by the API, worker or platform context. Provision the worker and platform roles as a PostgreSQL administrator (the API role already exists in this environment):
+The schema owner is a migration identity only; it must not be used by the API, worker or platform context. On a fresh database, provision all three runtime roles as a PostgreSQL administrator; skip any CREATE ROLE statement for a role that already exists:
 
 ```sql
 -- Run only for roles that do not already exist.
@@ -45,7 +45,7 @@ CREATE ROLE aurqythguard_platform
     NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 ```
 
-Apply migration `017_notification_worker_rls.sql` as the schema owner after `aurqythguard_app` and `aurqythguard_worker` exist. Then, as a PostgreSQL administrator, enable the worker login and set its password interactively:
+After the roles exist, apply migration `016_pre_auth_tenant_resolution.sql` as the schema owner, then enable the logins and set their passwords interactively as a PostgreSQL administrator:
 
 ```sql
 ALTER ROLE aurqythguard_app LOGIN;
@@ -53,7 +53,7 @@ ALTER ROLE aurqythguard_worker LOGIN;
 ALTER ROLE aurqythguard_platform LOGIN;
 ```
 
-In psql, run `\password aurqythguard_app`, `\password aurqythguard_worker` and `\password aurqythguard_platform` so passwords are not placed in shell history. Configure the credentials only in `ConnectionStrings__Default`, `ConnectionStrings__NotificationWorker` and `ConnectionStrings__Platform`, respectively.
+In psql, run `\password aurqythguard_app`, `\password aurqythguard_worker` and `\password aurqythguard_platform` so passwords are not placed in shell history. Configure the credentials only in `ConnectionStrings__Default`, `ConnectionStrings__NotificationWorker` and `ConnectionStrings__Platform`, respectively. Then apply migrations `017_notification_worker_rls.sql` and `018_tenant_rls_and_platform_role.sql`, in that order, as the schema owner.
 
 Migration 017 isolates the notification worker. After verifying it, apply migration `018_tenant_rls_and_platform_role.sql` as the schema owner. Migration 018 requires exactly 46 public tables with UUID `tenant_id` columns, checks that runtime roles do not own tables or inherit one another, and enables tenant RLS on every direct-tenant table plus `tenants`, `role_permissions` and `platform_audit_entries`. The API role receives tenant-scoped CRUD on tenant data, read-only access to the global permission/subscription catalogues, and tenant-scoped access to its own tenant row after resolving a tenant code through a narrowly scoped SECURITY DEFINER function. The platform role receives cross-tenant access only to the small set of tenant, subscription, identity-provisioning and audit tables required by platform handlers through the separate platform context; the API role must never be granted membership in it. The worker retains cross-tenant access only to the three notification tables.
 
