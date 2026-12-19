@@ -1,15 +1,19 @@
-name: Backend CI
+﻿name: Backend CI
+
 on:
   push:
     branches: [main, development/backend-foundation]
   pull_request:
     branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   build-test:
     runs-on: ubuntu-latest
+
     services:
       postgres:
         image: postgres:17
@@ -24,27 +28,124 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
+
     env:
-      ConnectionStrings__Default: Host=localhost;Port=5432;Database=aurqythguard;Username=aurqythguard;Password=ci-password
+      ConnectionStrings__TestSetup: "Host=localhost;Port=5432;Database=aurqythguard;Username=aurqythguard;Password=ci-password"
+      ConnectionStrings__Default: "Host=localhost;Port=5432;Database=aurqythguard;Username=aurqythguard_app;Password=ci-password"
+      ConnectionStrings__NotificationWorker: "Host=localhost;Port=5432;Database=aurqythguard;Username=aurqythguard_worker;Password=ci-password"
+      ConnectionStrings__Platform: "Host=localhost;Port=5432;Database=aurqythguard;Username=aurqythguard_platform;Password=ci-password"
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Apply PostgreSQL schema
-        run: PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/001_initial.sql
-      - name: Apply additive PostgreSQL migrations
+
+      - name: Apply PostgreSQL migrations 001-015
+        shell: bash
         run: |
-          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/002_work_mode_policies.sql
-          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/003_crm_leads_followups.sql
+          set -euo pipefail
+          migration_dir="src/AurqythGuard.Infrastructure/Persistence/Migrations"
+
+          for number in $(seq 1 15); do
+            prefix=$(printf "%03d" "$number")
+            files=("$migration_dir/${prefix}_"*.sql)
+
+            if [ ! -f "${files[0]}" ]; then
+              echo "Missing migration ${prefix}"
+              exit 1
+            fi
+
+            for migration in "${files[@]}"; do
+              echo "Applying $migration"
+              PGPASSWORD=ci-password psql \
+                -h localhost -U aurqythguard -d aurqythguard \
+                -v ON_ERROR_STOP=1 -f "$migration"
+            done
+          done
+
+      - name: Create least-privilege runtime roles
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PGPASSWORD=ci-password psql \
+            -h localhost -U aurqythguard -d aurqythguard \
+            -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE aurqythguard_app
+            NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+
+          CREATE ROLE aurqythguard_worker
+            NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+
+          CREATE ROLE aurqythguard_platform
+            NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          SQL
+
+      - name: Apply PostgreSQL migration 016
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration_dir="src/AurqythGuard.Infrastructure/Persistence/Migrations"
+          files=("$migration_dir/016_"*.sql)
+
+          if [ ! -f "${files[0]}" ]; then
+            echo "Migration 016 not found"
+            exit 1
+          fi
+
+          for migration in "${files[@]}"; do
+            PGPASSWORD=ci-password psql \
+              -h localhost -U aurqythguard -d aurqythguard \
+              -v ON_ERROR_STOP=1 -f "$migration"
+          done
+
+      - name: Enable runtime logins
+        run: |
+          PGPASSWORD=ci-password psql \
+            -h localhost -U aurqythguard -d aurqythguard \
+            -v ON_ERROR_STOP=1 <<'SQL'
+          ALTER ROLE aurqythguard_app LOGIN PASSWORD 'ci-password';
+          ALTER ROLE aurqythguard_worker LOGIN PASSWORD 'ci-password';
+          ALTER ROLE aurqythguard_platform LOGIN PASSWORD 'ci-password';
+          SQL
+
+      - name: Apply PostgreSQL migrations 017-018
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration_dir="src/AurqythGuard.Infrastructure/Persistence/Migrations"
+
+          for number in 17 18; do
+            prefix=$(printf "%03d" "$number")
+            files=("$migration_dir/${prefix}_"*.sql)
+
+            if [ ! -f "${files[0]}" ]; then
+              echo "Missing migration ${prefix}"
+              exit 1
+            fi
+
+            for migration in "${files[@]}"; do
+              echo "Applying $migration"
+              PGPASSWORD=ci-password psql \
+                -h localhost -U aurqythguard -d aurqythguard \
+                -v ON_ERROR_STOP=1 -f "$migration"
+            done
+          done
+
       - name: Restore with NuGet security audit
         run: dotnet restore AurqythGuard.sln
-      - name: Build
+
+      - name: Release build
         run: dotnet build AurqythGuard.sln --configuration Release --no-restore
-      - name: Test
+
+      - name: Complete test suite
         run: dotnet test AurqythGuard.sln --configuration Release --no-build --logger "trx;LogFileName=test-results.trx"
+
       - name: Build production container
         run: docker build --pull -t aurqythguard-api:ci .
+
       - name: Validate production Compose configuration
         env:
           POSTGRES_PASSWORD: ci-password
@@ -58,6 +159,7 @@ jobs:
           Notifications__WebhookUrl: https://notify.example.test
           Notifications__WebhookSecret: ci-only-webhook-secret-with-more-than-32-bytes
         run: docker compose config --quiet
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
