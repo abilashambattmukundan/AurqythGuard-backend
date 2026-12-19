@@ -191,13 +191,13 @@ CREATE OR REPLACE FUNCTION public.app_platform_entra_identity_exists(p_entra_ten
 RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, public
-AS $
+AS $platform_fn$
     SELECT EXISTS (
         SELECT 1 FROM public.users
         WHERE entra_tenant_id = p_entra_tenant_id
           AND entra_object_id = p_object_id
     )
-$;
+$platform_fn$;
 REVOKE ALL ON FUNCTION public.app_platform_entra_identity_exists(text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.app_platform_entra_identity_exists(text, text) TO aurqythguard_platform;
 
