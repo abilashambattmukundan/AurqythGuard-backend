@@ -22,6 +22,9 @@ if(builder.Environment.IsProduction())
     if(platformAdmins.Length==0||platformAdmins.Any(x=>!Guid.TryParse(x,out _))) throw new InvalidOperationException("Configure at least one valid Entra object ID in PlatformAdmin:EntraObjectIds for platform administration.");
     var connectionString=builder.Configuration.GetConnectionString("Default") ?? "";
     if(string.IsNullOrWhiteSpace(connectionString)||connectionString.Contains("replace",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("A real ConnectionStrings:Default value is required in production.");
+    var notificationWorkerConnection=builder.Configuration.GetConnectionString("NotificationWorker") ?? "";
+    if(string.IsNullOrWhiteSpace(notificationWorkerConnection)||notificationWorkerConnection.Contains("replace",StringComparison.OrdinalIgnoreCase)||string.Equals(notificationWorkerConnection,connectionString,StringComparison.Ordinal))
+        throw new InvalidOperationException("A separately credentialed ConnectionStrings:NotificationWorker value is required in production; do not reuse the API database login.");
     var configuredSigningKey=builder.Configuration["Jwt:SigningKey"] ?? "";
     if(Encoding.UTF8.GetByteCount(configuredSigningKey)<32||configuredSigningKey.Contains("replace",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("A non-placeholder production JWT signing key of at least 32 bytes is required.");
     if(string.IsNullOrWhiteSpace(builder.Configuration["Jwt:Issuer"])||string.IsNullOrWhiteSpace(builder.Configuration["Jwt:Audience"])) throw new InvalidOperationException("JWT issuer and audience are required in production.");

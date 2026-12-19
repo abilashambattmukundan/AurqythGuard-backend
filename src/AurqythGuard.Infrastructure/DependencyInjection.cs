@@ -24,6 +24,17 @@ public static class DependencyInjection
                 options.UseNpgsql(connection)
                     .AddInterceptors(sp.GetRequiredService<TenantSessionInterceptor>()));
 
+        // The notification dispatcher is intentionally isolated from the request DbContext.
+        // In Development/Test it may fall back to Default for compatibility; Production
+        // startup requires a separately credentialed NotificationWorker connection string.
+        var workerConnection = configuration.GetConnectionString("NotificationWorker");
+        if (string.IsNullOrWhiteSpace(workerConnection))
+            workerConnection = connection;
+
+        if (!string.IsNullOrWhiteSpace(workerConnection))
+            services.AddDbContext<NotificationWorkerDbContext>(options =>
+                options.UseNpgsql(workerConnection));
+
         var section = configuration.GetSection(JwtOptions.SectionName);
         var jwt = new JwtOptions
         {

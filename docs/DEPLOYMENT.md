@@ -15,6 +15,8 @@ The docker-publish.yml workflow publishes the API image to GitHub Container Regi
 Copy .env.example to .env on the host and replace every placeholder. Use unique randomly generated values for POSTGRES_PASSWORD, Jwt__SigningKey and Bootstrap__EnrollmentKey; never use sample values. Store the file with owner-only permissions or inject values from the platform secret manager. Do not commit it.
 
 Configure:
+- ConnectionStrings__Default with the least-privilege API database login.
+- ConnectionStrings__NotificationWorker with a separate login used only by the notification outbox worker. Do not reuse the API login or grant either login BYPASSRLS. Grant the worker only the required outbox, delivery-receipt and inbox privileges, with explicit worker-role RLS policies before enabling RLS on those tables.
 - Jwt__Issuer, Jwt__Audience, Jwt__SigningKey (32+ random bytes).
 - Entra__TenantId and Entra__ApiClientId for the administrator-only Entra authentication scheme.
 - PlatformAdmin__EntraObjectIds__0 (and further indexed values) with the exact Entra user object IDs permitted to administer all tenants and subscription plans. This is an explicit allowlist; a valid Entra login alone does not grant platform access.
