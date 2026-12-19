@@ -345,20 +345,21 @@ public static class Endpoints
 
     private static async Task<IResult> RequestPasswordReset(RequestPasswordResetRequest request,AppDbContext db,ITenantContext tenantContext,CancellationToken ct)
     {
-        var tenant=await db.Tenants.AsNoTracking().FirstOrDefaultAsync(x=>x.Code==request.TenantCode.Trim().ToUpper()&&x.IsActive,ct);
-        if(tenant is not null)
+        var tenantId=await db.Database.SqlQuery<Guid?>(
+            $"SELECT public.app_resolve_tenant_code({request.TenantCode.Trim().ToUpperInvariant()}) AS \"Value\"").SingleOrDefaultAsync(ct);
+        if(tenantId is not null)
         {
-            await tenantContext.ApplyAsync(db,tenant.Id,ct);
-            var user=await db.Users.FirstOrDefaultAsync(x=>x.TenantId==tenant.Id&&x.NormalizedEmail==request.Email.Trim().ToUpper()&&x.IsActive,ct);
+            await tenantContext.ApplyAsync(db,tenantId.Value,ct);
+            var user=await db.Users.FirstOrDefaultAsync(x=>x.TenantId==tenantId.Value&&x.NormalizedEmail==request.Email.Trim().ToUpper()&&x.IsActive,ct);
             if(user is not null)
             {
                 var now=DateTimeOffset.UtcNow;
                 var outstanding=await db.PasswordResetTokens.Where(x=>x.TenantId==tenant.Id&&x.UserId==user.Id&&x.UsedAt==null).ToListAsync(ct);
                 foreach(var old in outstanding)old.Invalidate(now);
                 var raw=Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)).TrimEnd('=').Replace('+','-').Replace('/','_');
-                var token=new PasswordResetToken(tenant.Id,user.Id,SessionService.Hash(raw),now.AddMinutes(30));
+                var token=new PasswordResetToken(tenantId.Value,user.Id,SessionService.Hash(raw),now.AddMinutes(30));
                 db.PasswordResetTokens.Add(token);
-                db.NotificationOutbox.Add(new AurqythGuard.Domain.Notifications.NotificationOutbox(tenant.Id,user.Id,"email","password-reset",System.Text.Json.JsonSerializer.Serialize(new{to=user.Email,token=raw,expiresAt=token.ExpiresAt})));
+                db.NotificationOutbox.Add(new AurqythGuard.Domain.Notifications.NotificationOutbox(tenantId.Value,user.Id,"email","password-reset",System.Text.Json.JsonSerializer.Serialize(new{to=user.Email,token=raw,expiresAt=token.ExpiresAt})));
                 await db.SaveChangesAsync(ct);
             }
         }
@@ -470,7 +471,7 @@ public static class Endpoints
         return recovery is not null&&recovery.Consume(DateTimeOffset.UtcNow);
     }
     private static async Task<IResult> BootstrapTenantOwner(BootstrapTenantOwnerRequest request,
-        AppDbContext db, ITenantContext tenantContext, IConfiguration configuration, HttpContext context, CancellationToken ct)
+        PlatformDbContext db, IConfiguration configuration, HttpContext context, CancellationToken ct)
     {
         if(configuration["Bootstrap:Enabled"] is { } bootstrapFlag && bool.TryParse(bootstrapFlag,out var enabled) && !enabled)
             return Results.Unauthorized();
@@ -498,7 +499,6 @@ public static class Endpoints
             return Results.Conflict(new ApiError("bootstrap_closed", "Tenant bootstrap is already closed.", null));
         var tenant = new Tenant(request.TenantName, request.TenantCode);
         db.Tenants.Add(tenant);
-        await tenantContext.ApplyAsync(db, tenant.Id, ct);
         var trialPlan = await db.SubscriptionPlans.FirstOrDefaultAsync(x => x.Code == "TRIAL", ct);
         if (trialPlan is null)
         {
@@ -567,12 +567,13 @@ public static class Endpoints
             return Results.BadRequest(new ApiError("invalid_credentials", "Tenant code, email and password are required.", null));
 
         var tenantCode = request.TenantCode.Trim().ToUpperInvariant();
-        var tenant = await db.Tenants.AsNoTracking().FirstOrDefaultAsync(x => x.Code == tenantCode && x.IsActive, ct);
-        if (tenant is null) return Results.Unauthorized();
-        await tenantContext.ApplyAsync(db, tenant.Id, ct);
+        var tenantId = await db.Database.SqlQuery<Guid?>(
+            $"SELECT public.app_resolve_tenant_code({tenantCode}) AS \"Value\"").SingleOrDefaultAsync(ct);
+        if (tenantId is null) return Results.Unauthorized();
+        await tenantContext.ApplyAsync(db, tenantId.Value, ct);
 
         var user = await db.Users.FirstOrDefaultAsync(
-            x => x.TenantId == tenant.Id && x.NormalizedEmail == request.Email.Trim().ToUpperInvariant() && x.IsActive, ct);
+            x => x.TenantId == tenantId.Value && x.NormalizedEmail == request.Email.Trim().ToUpperInvariant() && x.IsActive, ct);
         if (user is null || !await db.Employees.AnyAsync(x => x.Id == user.EmployeeId && x.TenantId == user.TenantId && x.Status == EmploymentStatus.Active, ct)) return Results.Unauthorized();
         var (roles, permissions) = await LoadAuthorizationAsync(db, user.TenantId, user.Id, ct);
         if (AuthenticationPolicy.RequiresEntra(roles)) return Results.Unauthorized();
