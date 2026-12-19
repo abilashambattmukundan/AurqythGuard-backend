@@ -9,6 +9,7 @@ DECLARE
     platform_role record;
     table_record record;
     global_table_name text;
+    global_table_owner text;
     tenant_table_count integer;
 BEGIN
     SELECT * INTO app_role FROM pg_roles WHERE rolname = 'aurqythguard_app';
@@ -25,14 +26,16 @@ BEGIN
 
     SELECT * INTO platform_role FROM pg_roles WHERE rolname = 'aurqythguard_platform';
     IF NOT FOUND THEN RAISE EXCEPTION 'Provision aurqythguard_platform as a separate NOINHERIT NOBYPASSRLS role before applying migration 018.'; END IF;
-    IF platform_role.rolsuper OR platform_role.rolbypassrls OR platform_role.rolcreatedb OR platform_role.rolcreaterole OR platform_role.rolinherit THEN
-        RAISE EXCEPTION 'aurqythguard_platform must be NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT.';
+    IF platform_role.rolsuper OR platform_role.rolbypassrls OR platform_role.rolcreatedb OR platform_role.rolcreaterole OR platform_role.rolinherit OR NOT platform_role.rolcanlogin THEN
+        RAISE EXCEPTION 'aurqythguard_platform must be LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT.';
     END IF;
 
     IF pg_has_role('aurqythguard_app', 'aurqythguard_platform', 'MEMBER')
        OR pg_has_role('aurqythguard_worker', 'aurqythguard_platform', 'MEMBER')
        OR pg_has_role('aurqythguard_platform', 'aurqythguard_app', 'MEMBER')
-       OR pg_has_role('aurqythguard_platform', 'aurqythguard_worker', 'MEMBER') THEN
+       OR pg_has_role('aurqythguard_platform', 'aurqythguard_worker', 'MEMBER')
+       OR pg_has_role('aurqythguard_app', 'aurqythguard_worker', 'MEMBER')
+       OR pg_has_role('aurqythguard_worker', 'aurqythguard_app', 'MEMBER') THEN
         RAISE EXCEPTION 'API, worker and platform roles must not be members of one another.';
     END IF;
 
@@ -64,11 +67,15 @@ BEGIN
 
     FOREACH global_table_name IN ARRAY ARRAY['tenants', 'role_permissions', 'platform_audit_entries']
     LOOP
-        IF NOT EXISTS (
-            SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = 'public' AND c.relname = global_table_name AND c.relkind = 'r'
-        ) THEN
+        SELECT pg_get_userbyid(c.relowner) INTO global_table_owner
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relname = global_table_name AND c.relkind = 'r';
+
+        IF global_table_owner IS NULL THEN
             RAISE EXCEPTION 'Required global table public.% does not exist.', global_table_name;
+        END IF;
+        IF global_table_owner IN ('aurqythguard_app', 'aurqythguard_worker', 'aurqythguard_platform') THEN
+            RAISE EXCEPTION 'Runtime role must not own public.%', global_table_name;
         END IF;
     END LOOP;
 END $$;
