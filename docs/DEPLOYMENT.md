@@ -29,6 +29,28 @@ Configure:
 
 The webhook adapter is provider-neutral. Connect it to a controlled integration service that delivers to FCM/APNs/email/SMS using provider credentials stored in a secret manager. No provider credentials are included in this repository.
 
+
+## PostgreSQL runtime roles and notification isolation
+
+The schema owner is a migration identity only; it must not be used by the API or worker. Provision the dedicated worker role as a PostgreSQL administrator (the API role already exists in this environment):
+
+```sql
+CREATE ROLE aurqythguard_worker
+    NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+```
+
+Apply migration `017_notification_worker_rls.sql` as the schema owner after `aurqythguard_app` and `aurqythguard_worker` exist. Then, as a PostgreSQL administrator, enable the worker login and set its password interactively:
+
+```sql
+ALTER ROLE aurqythguard_worker LOGIN;
+```
+
+In psql, run `\password aurqythguard_worker` so the password is not placed in shell history. Configure that credential only in `ConnectionStrings__NotificationWorker`.
+
+Migration 017 grants the API role tenant-scoped access to the three notification tables and grants the worker only SELECT/UPDATE on the outbox, SELECT/INSERT/UPDATE on delivery receipts, and SELECT/INSERT on the inbox. RLS is enabled with separate policies: the API role must have a non-empty `app.tenant_id` matching the row, while the worker role has cross-tenant access only to the three notification tables. Neither runtime role owns those tables or bypasses RLS. Do not grant worker membership to the API role. The migration intentionally does not FORCE RLS because the narrowly scoped pre-authentication SECURITY DEFINER lookup functions are owned by the schema owner; runtime roles must never own application tables.
+
+The worker's cross-tenant access is a deliberate exception for outbox dispatch, not a general tenant bypass. The remaining tenant-owned tables still require their own RLS policies; do not treat migration 017 as completion of full-database tenant isolation.
+
 ## First deployment
 1. Provision host, private network, TLS proxy, PostgreSQL backups and encrypted persistent volumes.
 2. Copy the environment file and verify every production-required setting.
