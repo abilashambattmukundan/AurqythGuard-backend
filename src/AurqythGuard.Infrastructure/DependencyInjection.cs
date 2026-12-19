@@ -35,6 +35,16 @@ public static class DependencyInjection
             services.AddDbContext<NotificationWorkerDbContext>(options =>
                 options.UseNpgsql(workerConnection));
 
+        // Platform administration uses a distinct login with explicit cross-tenant RLS
+        // policies. In Development/Test only, retain the default connection fallback.
+        var platformConnection = configuration.GetConnectionString("Platform");
+        if (string.IsNullOrWhiteSpace(platformConnection))
+            platformConnection = connection;
+
+        if (!string.IsNullOrWhiteSpace(platformConnection))
+            services.AddDbContext<PlatformDbContext>(options =>
+                options.UseNpgsql(platformConnection));
+
         var section = configuration.GetSection(JwtOptions.SectionName);
         var jwt = new JwtOptions
         {
