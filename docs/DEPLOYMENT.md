@@ -42,7 +42,8 @@ After PostgreSQL initializes:
 1. As a PostgreSQL administrator, provision `aurqythguard_app`, `aurqythguard_worker` and `aurqythguard_platform` as separate non-owner roles with LOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT and NOBYPASSRLS. Use a secure password-management mechanism.
 2. Apply tenant-security migrations `019_pre_auth_tenant_resolution.sql`, `020_notification_worker_rls.sql` and `021_tenant_rls_and_platform_role.sql`, in that order, as the schema owner. Do not start the API until all grants and policies have been applied successfully.
 3. Verify role membership, table ownership, grants, RLS policies and the SECURITY DEFINER function privileges using the repository's PostgreSQL security tests.
-4. Configure the three runtime connection strings with their matching role credentials and start the API.
+4. Apply `026_employee_mobile_workspace.sql` and `027_employee_push_registrations.sql`, in order, as the schema owner. These migrations add tenant-scoped employee workspace and push-registration tables with explicit `aurqythguard_app` grants and row-level security policies.
+5. Configure the three runtime connection strings with their matching role credentials and start the API.
 
 Never run migrations 019–021 as the runtime application roles. Do not FORCE RLS: the narrowly scoped pre-authentication SECURITY DEFINER lookup functions rely on their controlled owner and pinned search_path. The custom `app.tenant_id` GUC is a tenant filter, not a defense against arbitrary SQL execution that can set custom GUC values; parameterization, authorization and least-privilege roles remain mandatory.
 
