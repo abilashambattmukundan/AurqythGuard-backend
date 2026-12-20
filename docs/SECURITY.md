@@ -44,3 +44,13 @@ Never store plaintext passwords, raw refresh tokens, raw reset/invitation tokens
 - `billing_payments` is not accessible to tenant API or notification worker roles. Provider payment references and failure details are not exposed in tenant invoice responses.
 - Invoice issuance requires a caller-supplied idempotency key; only its SHA-256 digest is persisted. A duplicate request returns the original invoice, and a key reused for another tenant/subscription is rejected.
 - No payment capture endpoint is exposed. A future payment gateway integration must verify provider webhook signatures and reconcile provider, payment reference, invoice, currency, amount, and event idempotency before updating invoice balances. Never trust browser callbacks as proof of payment.
+
+
+## Razorpay payment security (migration 025)
+
+- Razorpay API key ID, API key secret and webhook secret are supplied only through server environment/secret manager (`Razorpay__KeyId`, `Razorpay__KeySecret`, `Razorpay__WebhookSecret`). Secret values must never enter frontend build variables, source control or logs.
+- Checkout signatures are verified server-side against the Razorpay order ID stored by AurqythGuard, not an order ID trusted from the browser. The API then fetches the payment from Razorpay and requires captured status, exact order ID, amount and currency before updating balances.
+- Webhook signatures are validated with HMAC-SHA256 against the exact raw request bytes and a constant-time comparison. Event IDs and payload digests prevent duplicate or altered replays.
+- Razorpay order and webhook inbox tables are accessible only to `aurqythguard_platform`; tenant and worker database roles cannot read or write them. Payment attempt rows are likewise platform-only.
+- Payment capture is serialized per provider order and checked against the invoice's current outstanding amount. Browser callbacks alone never mark an invoice paid.
+- Use HTTPS and configure Razorpay's webhook endpoint in Test mode before Live mode. Configure the webhook secret independently of the API key secret and rotate it deliberately with retry behavior in mind.
