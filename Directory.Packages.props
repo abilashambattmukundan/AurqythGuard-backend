@@ -3,6 +3,7 @@
 <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.0"/>
 <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.0"/>
 <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" Version="10.0.0"/>
+<PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.0"/>
 <PackageVersion Include="System.IdentityModel.Tokens.Jwt" Version="8.14.0"/>
 <PackageVersion Include="Microsoft.IdentityModel.Tokens" Version="8.14.0"/>
 <PackageVersion Include="xunit" Version="2.9.3"/>
