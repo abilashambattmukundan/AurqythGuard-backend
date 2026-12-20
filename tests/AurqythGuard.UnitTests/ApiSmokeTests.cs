@@ -111,6 +111,21 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
+
+    [Fact]
+    public async Task PayrollEmployeeLookup_WithPermissionButNoTenant_IsForbidden()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/payroll/employees");
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer", CreateAccessToken(
+                new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
+                new Claim("permission", "payroll.manage")));
+
+        var response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
     private static string CreateAccessToken(params Claim[] claims)
     {
         const string signingKey = "integration-tests-only-signing-key-at-least-32-bytes";
