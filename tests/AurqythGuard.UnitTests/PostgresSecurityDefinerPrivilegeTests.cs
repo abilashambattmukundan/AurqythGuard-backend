@@ -40,14 +40,14 @@ public sealed class PostgresSecurityDefinerPrivilegeTests
         await using var reader = await command.ExecuteReaderAsync();
         var expected = new Dictionary<string, (bool App, bool Worker, bool Platform)>(StringComparer.Ordinal)
         {
-            ["app_resolve_tenant_code(text)"] = (true, false, false),
-            ["app_resolve_refresh_tenant(text)"] = (true, false, false),
-            ["app_resolve_customer_refresh_tenant(text)"] = (true, false, false),
-            ["app_resolve_invitation_tenant(text)"] = (true, false, false),
-            ["app_resolve_password_reset_tenant(text)"] = (true, false, false),
-            ["app_resolve_customer_challenge_tenant(uuid, text)"] = (true, false, false),
-            ["app_resolve_entra_tenant(text, text)"] = (true, false, false),
-            ["app_platform_entra_identity_exists(text, text)"] = (false, false, true)
+            ["app_resolve_tenant_code(p_tenant_code text)"] = (true, false, false),
+            ["app_resolve_refresh_tenant(p_token_hash text)"] = (true, false, false),
+            ["app_resolve_customer_refresh_tenant(p_token_hash text)"] = (true, false, false),
+            ["app_resolve_invitation_tenant(p_token_hash text)"] = (true, false, false),
+            ["app_resolve_password_reset_tenant(p_token_hash text)"] = (true, false, false),
+            ["app_resolve_customer_challenge_tenant(p_challenge_id uuid, p_method text)"] = (true, false, false),
+            ["app_resolve_entra_tenant(p_entra_tenant_id text, p_object_id text)"] = (true, false, false),
+            ["app_platform_entra_identity_exists(p_entra_tenant_id text, p_object_id text)"] = (false, false, true)
         };
         var found = new HashSet<string>(StringComparer.Ordinal);
 
