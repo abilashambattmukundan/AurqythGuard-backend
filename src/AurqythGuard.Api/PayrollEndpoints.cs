@@ -14,11 +14,31 @@ public static class PayrollEndpoints
     {
         var api = app.MapGroup("/api/v1/payroll");
         api.MapGet("", List).RequireAuthorization("permission:payroll.manage");
+        api.MapGet("/employees", ListEmployees).RequireAuthorization("permission:payroll.manage");
         api.MapPost("/calculate", Calculate).RequireAuthorization("permission:payroll.manage");
         api.MapPost("/{payrollId:guid}/publish", Publish).RequireAuthorization("permission:payroll.manage");
         api.MapGet("/{payrollId:guid}/breakdown", GetBreakdown).RequireAuthorization("permission:payroll.manage");
         api.MapGet("/me/{payrollId:guid}/breakdown", GetMyBreakdown).RequireAuthorization();
         return app;
+    }
+
+    private static async Task<IResult> ListEmployees(
+        AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, null, ct);
+        if (!scope.Allowed) return Results.Forbid();
+
+        var query = db.Employees.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.Status == EmploymentStatus.Active);
+        if (scope.AllowedBranchIds is not null)
+            query = query.Where(x => scope.AllowedBranchIds.Contains(x.BranchId));
+
+        var items = await query.OrderBy(x => x.FirstName).ThenBy(x => x.LastName).ThenBy(x => x.EmployeeCode)
+            .Select(x => new { x.Id, x.EmployeeCode, x.FirstName, x.LastName, fullName = (x.FirstName + " " + x.LastName).Trim() })
+            .ToListAsync(ct);
+        return Results.Ok(new { items, total = items.Count });
     }
 
     private static async Task<IResult> List(
