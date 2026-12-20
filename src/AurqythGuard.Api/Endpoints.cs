@@ -39,7 +39,6 @@ public static class Endpoints
         api.MapGet("/visits", ListVisits).RequireAuthorization("permission:visit.manage");
         api.MapGet("/expenses", ListExpenses).RequireAuthorization("permission:expense.manage");
         api.MapGet("/leave", ListLeaveRequests).RequireAuthorization("permission:leave.review");
-        api.MapGet("/payroll", ListPayroll).RequireAuthorization("permission:payroll.manage");
         api.MapGet("/tasks", ListTasks).RequireAuthorization("permission:task.manage");
         api.MapGet("/devices", ListDevices).RequireAuthorization("permission:employee.read");
         api.MapGet("/geofences", ListGeofences).RequireAuthorization("permission:branch.manage");
@@ -76,8 +75,6 @@ public static class Endpoints
         api.MapGet("/expenses/me", ListMyExpenses).RequireAuthorization();
         api.MapPost("/expenses/{expenseId:guid}/review", ReviewExpense).RequireAuthorization("permission:expense.manage");
         api.MapGet("/audit", ListAuditEntries).RequireAuthorization("permission:audit.read");
-        api.MapPost("/payroll", CreatePayroll).RequireAuthorization("permission:payroll.manage");
-        api.MapPost("/payroll/{payrollId:guid}/publish", PublishPayroll).RequireAuthorization("permission:payroll.manage");
         api.MapGet("/payroll/me", ListMyPayroll).RequireAuthorization();
         api.MapPost("/employees/{employeeId:guid}/invitations", CreateInvitation).RequireAuthorization("permission:employee.manage");
         api.MapPost("/identity/invitations/accept", AcceptInvitation).AllowAnonymous().RequireRateLimiting("auth");
