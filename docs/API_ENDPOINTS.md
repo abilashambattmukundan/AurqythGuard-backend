@@ -93,6 +93,20 @@ This is a hand-maintained route list, not a generated OpenAPI document. Request/
 - Reporting and export access is separated: reports.read permits aggregates; reports.export permits row-level CSV exports. CSV exports are capped at 50,000 rows, include spreadsheet-formula injection protection, and create an audit entry. Employee and CRM exports intentionally omit direct contact email and phone fields.
 
 
+
+## Public tenant onboarding
+
+| Method | Route | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/v1/onboarding/plans` | Public + rate limited | Active plans and public pricing/limits only |
+| POST | `/api/v1/onboarding/companies` | Public + rate limited | Submit an application; requires an `Idempotency-Key` header |
+| POST | `/api/v1/onboarding/applications/{applicationId}/verify-owner` | Entra API access token with `access_as_user` scope | Bind the application to the authenticated Entra identity; token email must match the submitted owner email |
+| GET | `/api/v1/platform/onboarding/applications` | Platform admin | Paginated application queue; optional status/page/pageSize |
+| POST | `/api/v1/platform/onboarding/applications/{applicationId}/approve` | Platform admin | Atomically provision tenant, branch, Entra-linked owner, owner role/permissions and subscription |
+| POST | `/api/v1/platform/onboarding/applications/{applicationId}/reject` | Platform admin | Reject a pending application with a reason |
+
+Public applications never accept passwords or caller-supplied Entra object IDs. The owner must authenticate with Microsoft Entra and match the application email before a platform administrator can approve it. Approval uses the platform database role and a single transaction; the application state and tenant provisioning either commit together or roll back together. The onboarding application table is global platform data protected by a platform-role-only RLS policy.
+
 ## Platform tenant and subscription administration
 
 These routes require a Microsoft Entra access token for the API with the `access_as_user` scope. The Entra `oid` must also appear in the server-side `PlatformAdmin:EntraObjectIds` allowlist. An ordinary Entra administrator login is not sufficient.
