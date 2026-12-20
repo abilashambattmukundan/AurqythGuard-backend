@@ -165,7 +165,7 @@ public sealed class PostgresTenantIsolationTests
             {
                 await firstTenant.ApplyAsync(firstScope, Guid.NewGuid(), CancellationToken.None);
                 var installed = await firstScope.Database
-                    .SqlQuery<string>($"SELECT current_setting('app.tenant_id', true) AS \\"Value\\"")
+                    .SqlQuery<string>($"SELECT current_setting('app.tenant_id', true) AS \"Value\"")
                     .SingleAsync();
                 Assert.Equal(firstTenant.TenantId!.Value.ToString("D"), installed);
             }
@@ -180,7 +180,7 @@ public sealed class PostgresTenantIsolationTests
 
             await using var secondScope = new AppDbContext(secondOptions);
             var cleared = await secondScope.Database
-                .SqlQuery<string>($"SELECT current_setting('app.tenant_id', true) AS \\"Value\\"")
+                .SqlQuery<string>($"SELECT current_setting('app.tenant_id', true) AS \"Value\"")
                 .SingleAsync();
             Assert.Equal(string.Empty, cleared);
         }
