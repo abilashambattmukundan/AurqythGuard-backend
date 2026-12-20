@@ -1,8 +1,8 @@
 -- 017: isolate the cross-tenant notification dispatcher.
 -- Run after provisioning aurqythguard_app and aurqythguard_worker as separate
--- non-owner, non-superuser, NOBYPASSRLS roles. The worker role must not be
+-- LOGIN, non-owner, non-superuser, NOBYPASSRLS roles. The worker role must not be
 -- granted to the API role. This migration deliberately does not create logins
--- or manage passwords.
+-- or manage passwords; credentials are provisioned by deployment automation.
 
 DO $$
 DECLARE
@@ -27,10 +27,10 @@ BEGIN
       FROM pg_roles WHERE rolname = 'aurqythguard_worker';
 
     IF NOT FOUND THEN
-        RAISE EXCEPTION 'Provision aurqythguard_worker as a separate NOLOGIN NOBYPASSRLS role before applying migration 017.';
+        RAISE EXCEPTION 'Provision aurqythguard_worker as a separate LOGIN NOBYPASSRLS role before applying migration 017.';
     END IF;
-    IF worker_role.rolsuper OR worker_role.rolbypassrls OR worker_role.rolcreatedb OR worker_role.rolcreaterole OR worker_role.rolinherit THEN
-        RAISE EXCEPTION 'aurqythguard_worker must be NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT.';
+    IF NOT worker_role.rolcanlogin OR worker_role.rolsuper OR worker_role.rolbypassrls OR worker_role.rolcreatedb OR worker_role.rolcreaterole OR worker_role.rolinherit THEN
+        RAISE EXCEPTION 'aurqythguard_worker must be LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT.';
     END IF;
 
     IF pg_has_role('aurqythguard_app', 'aurqythguard_worker', 'MEMBER') THEN
