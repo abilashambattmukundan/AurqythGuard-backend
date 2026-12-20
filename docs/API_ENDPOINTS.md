@@ -128,3 +128,20 @@ These routes require a Microsoft Entra access token for the API with the `access
 Tenant API access is gated by subscription state and period dates. Trial and active subscriptions are allowed until their respective end dates; past-due subscriptions remain allowed only through the configured grace period. Suspended, cancelled, expired or missing subscriptions are blocked. Branch and active-employee creation checks the plan limits.
 
 The initial one-time `/api/v1/identity/bootstrap-owner` request also requires `EntraTenantId` and `EntraObjectId`; the owner is linked to that verified directory identity and does not receive an application password. The platform tenant-provisioning route creates subsequent tenant owners the same way.\n\nThe included plans are starter defaults and must be reviewed before commercial use. Payment collection, invoicing, tax calculation, provider webhooks and automated recurring billing are not implemented by these endpoints; external billing references can be stored for a future payment-provider integration.
+
+
+## Platform billing and tenant invoices (migration 024)
+
+Platform routes require the Entra-backed `platform-admin` policy:
+
+- `GET /api/v1/platform/billing/invoices?tenantId=&status=&page=&pageSize=` — paginated cross-tenant invoice register.
+- `POST /api/v1/platform/billing/invoices` — issue an invoice from the selected tenant subscription. Body: `{ "tenantId": "...", "subscriptionId": null, "dueDays": 14, "taxAmount": 0, "idempotencyKey": "client-generated-unique-value" }`. The API snapshots the plan price and currency, applies the explicitly supplied tax amount, and stores a SHA-256 idempotency hash. Replays with the same key return the original invoice; reuse for another tenant/subscription conflicts.
+- `GET /api/v1/platform/billing/invoices/{invoiceId}` — invoice detail and outstanding balance.
+- `POST /api/v1/platform/billing/invoices/{invoiceId}/void` — void an unpaid invoice. Invoices with captured payments cannot be voided; refunds/credit notes require a separate workflow.
+
+Authenticated tenant routes:
+
+- `GET /api/v1/billing/invoices?page=&pageSize=` — invoices belonging to the caller's tenant only.
+- `GET /api/v1/billing/invoices/{invoiceId}` — tenant-scoped invoice detail.
+
+Migration `024_platform_billing_invoice_ledger.sql` adds immutable invoice price snapshots and a provider-neutral payment ledger. Tenant API access is read-only for invoices; payment rows are restricted to the separately credentialed platform role. This increment does **not** integrate a payment gateway, accept payment confirmations, calculate GST, or issue legally compliant tax invoices. Payment capture must only be recorded by a future verified provider webhook after signature, amount, currency, invoice and idempotency checks.
