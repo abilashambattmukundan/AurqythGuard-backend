@@ -1,6 +1,4 @@
-using AurqythGuard.Infrastructure.Persistence;
-using AurqythGuard.Domain.Organization;
-using AurqythGuard.Domain.Employees;
+﻿using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
 namespace AurqythGuard.UnitTests;
@@ -10,21 +8,25 @@ public sealed class PostgresModelTests
     [Fact]
     public async Task EfModel_CanQueryMigratedPostgresTables()
     {
-        var connection = Environment.GetEnvironmentVariable("ConnectionStrings__TestSetup");
-        if (string.IsNullOrWhiteSpace(connection))
-            return; // Local test runs may omit PostgreSQL; CI always supplies it.
+        var appConnection = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
+        if (string.IsNullOrWhiteSpace(appConnection))
+            return;
+
+        var platformConnection = Environment.GetEnvironmentVariable("ConnectionStrings__Platform");
+        Assert.False(string.IsNullOrWhiteSpace(platformConnection),
+            "ConnectionStrings__Platform is required when PostgreSQL integration tests are enabled.");
 
         var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseNpgsql(connection)
+            .UseNpgsql(appConnection)
             .Options;
 
         await using var db = new AppDbContext(options);
         Assert.True(await db.Database.CanConnectAsync());
 
+        // No tenant context: tenant-owned data must remain invisible.
         Assert.Equal(0, await db.Tenants.CountAsync());
         Assert.Equal(4, await db.SubscriptionPlans.CountAsync());
         Assert.Equal(0, await db.TenantSubscriptions.CountAsync());
-        Assert.Equal(0, await db.PlatformAuditEntries.CountAsync());
         Assert.Equal(0, await db.Branches.CountAsync());
         Assert.Equal(0, await db.Employees.CountAsync());
         Assert.Equal(0, await db.Users.CountAsync());
@@ -58,5 +60,14 @@ public sealed class PostgresModelTests
         Assert.Equal(0, await db.SupportTicketMessages.CountAsync());
         Assert.Equal(0, await db.SupportInvestigations.CountAsync());
         Assert.Equal(0, await db.SupportInvestigationEntries.CountAsync());
+
+        // Platform-only table must be queried using the dedicated platform login.
+        var platformOptions = new DbContextOptionsBuilder<PlatformDbContext>()
+            .UseNpgsql(platformConnection)
+            .Options;
+
+        await using var platformDb = new PlatformDbContext(platformOptions);
+        Assert.True(await platformDb.Database.CanConnectAsync());
+        _ = await platformDb.PlatformAuditEntries.CountAsync();
     }
 }
