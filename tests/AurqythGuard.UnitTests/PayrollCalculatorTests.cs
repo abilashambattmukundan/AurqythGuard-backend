@@ -79,4 +79,17 @@ public sealed class PayrollCalculatorTests
         ]);
         Assert.Equal(0.01m, result.Lines.Single().Amount);
     }
+    [Fact]
+    public void PayrollRecord_PublishesDraftExactlyOnce()
+    {
+        var record = new PayrollRecord(
+            Guid.NewGuid(), Guid.NewGuid(), 2026, 12, 30000m, 2500m,
+            "INR", "PAY-2026-12", "{}");
+
+        record.Publish();
+
+        Assert.Equal("Published", record.State);
+        Assert.NotNull(record.PublishedAt);
+        Assert.Throws<InvalidOperationException>(() => record.Publish());
+    }
 }
