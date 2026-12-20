@@ -689,6 +689,7 @@ public static class Endpoints
 
     private static void SetRefreshCookie(HttpContext context, string token, DateTimeOffset expiresAt)
     {
+        ClearCustomerRefreshCookie(context);
         context.Response.Cookies.Append(RefreshCookieName, token, new CookieOptions
         {
             HttpOnly = true,
@@ -702,6 +703,7 @@ public static class Endpoints
 
     private static void ClearRefreshCookie(HttpContext context)
     {
+        ClearCustomerRefreshCookie(context);
         context.Response.Cookies.Delete(RefreshCookieName, new CookieOptions
         {
             HttpOnly = true,
