@@ -118,6 +118,7 @@ These routes require a Microsoft Entra access token for the API with the `access
 | POST | `/api/v1/platform/tenants` | Provision a tenant, branch, Entra-linked owner and trial subscription |
 | PATCH | `/api/v1/platform/subscription-plans/{planId}` | Update pricing, limits, features or active state |
 | GET | `/api/v1/platform/tenants` | Search and page through tenants with usage and subscription summary |
+| GET | `/api/v1/platform/usage` | Platform admin | Tenant employee/branch usage and subscription plan capacity utilization |
 | GET | `/api/v1/platform/tenants/{tenantId}` | Tenant, branch, employee and subscription detail |
 | POST | `/api/v1/platform/tenants/{tenantId}/subscription` | Assign a plan and start a trial or paid period |
 | PATCH | `/api/v1/platform/tenants/{tenantId}/subscription` | Activate, mark past due, suspend, cancel, expire or change plan |
