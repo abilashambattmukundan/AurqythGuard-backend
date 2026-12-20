@@ -1,4 +1,6 @@
 using Npgsql;
+using AurqythGuard.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
 
 namespace AurqythGuard.UnitTests;
 
