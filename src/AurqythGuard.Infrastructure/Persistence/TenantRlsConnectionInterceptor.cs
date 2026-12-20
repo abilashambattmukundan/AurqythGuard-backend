@@ -24,15 +24,12 @@ public sealed class TenantRlsConnectionInterceptor(ICurrentActor actor) : DbConn
         await base.ConnectionOpenedAsync(connection, eventData, cancellationToken);
     }
 
-    public override async Task ConnectionClosingAsync(
+    public override async Task ConnectionClosedAsync(
         DbConnection connection,
-        ConnectionEventData eventData,
+        ConnectionEndEventData eventData,
         CancellationToken cancellationToken = default)
     {
-        // Clear the session-level setting before Npgsql returns a pooled
-        // connection. ConnectionOpenedAsync also overwrites it on every lease.
-        await SetTenantContextAsync(connection, string.Empty, cancellationToken);
-        await base.ConnectionClosingAsync(connection, eventData, cancellationToken);
+        await base.ConnectionClosedAsync(connection, eventData, cancellationToken);
     }
 
     private static async Task SetTenantContextAsync(
