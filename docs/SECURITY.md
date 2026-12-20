@@ -28,9 +28,9 @@
 - MFA TOTP secrets rely on a persisted Data Protection key ring; configure encryption at rest/KMS and shared key storage for multiple replicas.
 - The generic notification webhook requires a trusted receiver that verifies signatures and handles FCM/APNs/email/SMS provider credentials, delivery receipts and privacy-safe payload rendering.
 - Local document storage is single-node only. Multi-node production needs private object storage, malware scanning, retention/deletion policy and encrypted backups.
-- PostgreSQL row-level security is not enabled yet. Tenant boundaries currently rely on explicit tenant-scoped application queries and require broader adversarial cross-tenant integration tests.
+- PostgreSQL row-level security is enabled by ordered migrations 019–021 for tenant tables and the isolated notification worker; migrations 022–027 add RLS/role policies for onboarding, platform support/billing, Razorpay and employee-mobile data. CI applies these migrations and verifies runtime-role grants and employee-mobile policies. `PostgresTenantIsolationTests` exercises fail-closed tenant reads, cross-tenant update/insert denial, pooled-session cleanup and least-privilege table access. Apply the migrations to each real database as the schema owner before starting the API; CI validation does not migrate an operator-managed database.
 - Audit writes cover key workflows but must be expanded to every privileged mutation, identity/security event and administrative read where policy requires.
-- The SQL schema is still an initial idempotent script, not a versioned migration runner. Test upgrades against existing data before production.
+- Database changes are maintained as ordered SQL migration files (001–027), not as an automatically tracked EF migration runner. Fresh-volume initialization applies 001–018; migrations 019–027 must be applied in order by the schema owner. Existing databases need a backup, explicit migration-state verification and a tested forward/rollback procedure before production upgrades.
 - Configure a real TLS reverse proxy, trusted proxy IPs, secret manager, encrypted backups, observability, restore drills, load testing and penetration testing.
 - Validate concurrency for QR redemption, invitation acceptance, password reset consumption and expense/payroll transitions with PostgreSQL race tests.
 
@@ -43,8 +43,13 @@ Never store plaintext passwords, raw refresh tokens, raw reset/invitation tokens
 - `billing_invoices` and `billing_payments` are accessible to the separately credentialed platform role under explicit platform RLS policies. The platform role has no DELETE, TRUNCATE, REFERENCES, or TRIGGER privileges on either table.
 - `billing_payments` is not accessible to tenant API or notification worker roles. Provider payment references and failure details are not exposed in tenant invoice responses.
 - Invoice issuance requires a caller-supplied idempotency key; only its SHA-256 digest is persisted. A duplicate request returns the original invoice, and a key reused for another tenant/subscription is rejected.
-- No payment capture endpoint is exposed. A future payment gateway integration must verify provider webhook signatures and reconcile provider, payment reference, invoice, currency, amount, and event idempotency before updating invoice balances. Never trust browser callbacks as proof of payment.
+- Razorpay checkout is implemented through tenant-scoped order creation, server-side checkout-signature verification, a provider API fetch that requires captured status and exact order/amount/currency matches, and a signed, deduplicated webhook inbox. Only reconciled captured payments update invoice balances. Provider credentials and a real Test Mode transaction/webhook validation are still operator prerequisites; browser callbacks alone are never proof of payment.
 
+
+## Public onboarding security (migration 022)
+
+- Public plan listing, application submission and Entra owner verification use the `auth` fixed-window rate-limit policy (10 requests/minute per remote IP). Owner verification additionally requires a validated Entra API token with the `access_as_user` scope and a matching owner email. Platform review and tenant provisioning require the separately allowlisted platform-admin policy.
+- Application submissions require an idempotency key; only its SHA-256 digest is persisted. Owner identity is bound to the verified Entra `tid` + `oid`, not automatically linked from an email claim.
 
 ## Razorpay payment security (migration 025)
 
@@ -53,4 +58,4 @@ Never store plaintext passwords, raw refresh tokens, raw reset/invitation tokens
 - Webhook signatures are validated with HMAC-SHA256 against the exact raw request bytes and a constant-time comparison. Event IDs and payload digests prevent duplicate or altered replays.
 - Razorpay order and webhook inbox tables are accessible only to `aurqythguard_platform`; tenant and worker database roles cannot read or write them. Payment attempt rows are likewise platform-only.
 - Payment capture is serialized per provider order and checked against the invoice's current outstanding amount. Browser callbacks alone never mark an invoice paid.
-- Use HTTPS and configure Razorpay's webhook endpoint in Test mode before Live mode. Configure the webhook secret independently of the API key secret and rotate it deliberately with retry behavior in mind.
+- Use HTTPS and configure Razorpay's webhook endpoint in Test mode before Live mode. Configure the webhook secret independently of the API key secret and rotate it deliberately with retry behavior in mind. The repository does not contain merchant credentials, and a live provider transaction has not been asserted by CI.
