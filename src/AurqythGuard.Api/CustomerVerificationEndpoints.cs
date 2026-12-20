@@ -138,12 +138,12 @@ public static class CustomerVerificationEndpoints
 
         if (request.VisitId is Guid visitId)
         {
-            var visitBranchId = await (from visit in db.Visits.AsNoTracking()
-                join employee in db.Employees.AsNoTracking() on new { visit.TenantId, visit.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
-                where visit.Id == visitId && visit.TenantId == actor.TenantId
-                select (Guid?)employee.BranchId).FirstOrDefaultAsync(ct);
-            if (visitBranchId is null || visitBranchId != customer.BranchId)
-                return Results.BadRequest(new { code = "invalid_visit", message = "The visit must belong to the same branch as the customer." });
+            var visit = await (from item in db.Visits.AsNoTracking()
+                join employee in db.Employees.AsNoTracking() on new { item.TenantId, item.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                where item.Id == visitId && item.TenantId == actor.TenantId
+                select new { BranchId = employee.BranchId, item.CustomerId }).FirstOrDefaultAsync(ct);
+            if (visit is null || visit.BranchId != customer.BranchId || visit.CustomerId != customerId)
+                return Results.BadRequest(new { code = "invalid_visit", message = "The visit must be assigned to this customer and belong to the same branch." });
         }
 
         var now = DateTimeOffset.UtcNow;
@@ -208,12 +208,12 @@ public static class CustomerVerificationEndpoints
         if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, customer.BranchId, ct)).Allowed)
             return Results.NotFound();
 
-        var visitBranchId = await (from visit in db.Visits.AsNoTracking()
-            join employee in db.Employees.AsNoTracking() on new { visit.TenantId, visit.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
-            where visit.Id == request.VisitId && visit.TenantId == actor.TenantId
-            select (Guid?)employee.BranchId).FirstOrDefaultAsync(ct);
-        if (visitBranchId is null || visitBranchId != customer.BranchId)
-            return Results.BadRequest(new { code = "invalid_visit", message = "The visit must belong to the same branch as the customer." });
+        var visit = await (from item in db.Visits.AsNoTracking()
+            join employee in db.Employees.AsNoTracking() on new { item.TenantId, item.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+            where item.Id == request.VisitId && item.TenantId == actor.TenantId
+            select new { BranchId = employee.BranchId, item.CustomerId }).FirstOrDefaultAsync(ct);
+        if (visit is null || visit.BranchId != customer.BranchId || visit.CustomerId != customerId)
+            return Results.BadRequest(new { code = "invalid_visit", message = "The visit must be assigned to this customer and belong to the same branch." });
 
         if (!TryGetHmacKey(configuration, out var key))
             return Results.Problem("Customer verification is not configured.", statusCode: StatusCodes.Status503ServiceUnavailable);
