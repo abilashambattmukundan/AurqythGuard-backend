@@ -70,7 +70,8 @@ public sealed class TenantSubscriptionMiddleware(RequestDelegate next)
 
         if (context.Request.Path.StartsWithSegments("/api/v1/identity/logout") ||
             context.Request.Path.StartsWithSegments("/api/v1/subscription/me") ||
-            context.Request.Path.StartsWithSegments("/api/v1/billing/invoices"))
+            context.Request.Path.StartsWithSegments("/api/v1/billing/invoices") ||
+            context.Request.Path.StartsWithSegments("/api/v1/billing/razorpay"))
         {
             await next(context);
             return;
