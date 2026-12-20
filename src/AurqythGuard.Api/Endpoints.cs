@@ -307,7 +307,7 @@ public static class Endpoints
     {
         if(string.IsNullOrWhiteSpace(request.Password)||request.Password.Length<12)return Results.BadRequest(new ApiError("weak_password","Password must be at least 12 characters.",null));
         var hash=SessionService.Hash(request.Token??"");
-        var tenantId=await db.Database.SqlQuery<Guid?>($"SELECT public.app_resolve_invitation_tenant({hash}) AS \\"Value\\"").SingleOrDefaultAsync(ct);
+        var tenantId=await db.Database.SqlQuery<Guid?>($"SELECT public.app_resolve_invitation_tenant({hash}) AS \"Value\"").SingleOrDefaultAsync(ct);
         if(tenantId is null)return Results.Unauthorized();
         await tenantContext.ApplyAsync(db,tenantId.Value,ct);
         await using var transaction=await db.Database.BeginTransactionAsync(ct);
@@ -351,7 +351,7 @@ public static class Endpoints
 
     private static async Task<IResult> RequestPasswordReset(RequestPasswordResetRequest request,AppDbContext db,ITenantContext tenantContext,CancellationToken ct)
     {
-        var tenantId=await db.Database.SqlQuery<Guid?>($"SELECT public.app_resolve_tenant_code({request.TenantCode.Trim().ToUpperInvariant()}) AS \\"Value\\"").SingleOrDefaultAsync(ct);
+        var tenantId=await db.Database.SqlQuery<Guid?>($"SELECT public.app_resolve_tenant_code({request.TenantCode.Trim().ToUpperInvariant()}) AS \"Value\"").SingleOrDefaultAsync(ct);
         if(tenantId is not null)await tenantContext.ApplyAsync(db,tenantId.Value,ct);
         var tenant=tenantId is null?null:await db.Tenants.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==tenantId.Value&&x.IsActive,ct);
         if(tenant is not null)
@@ -376,7 +376,7 @@ public static class Endpoints
     {
         if(string.IsNullOrWhiteSpace(request.NewPassword)||request.NewPassword.Length<12)return Results.BadRequest(new ApiError("weak_password","Password must be at least 12 characters.",null));
         var tokenHash=SessionService.Hash(request.Token??"");
-        var tenantId=await db.Database.SqlQuery<Guid?>($"SELECT public.app_resolve_password_reset_tenant({tokenHash}) AS \\"Value\\"").SingleOrDefaultAsync(ct);
+        var tenantId=await db.Database.SqlQuery<Guid?>($"SELECT public.app_resolve_password_reset_tenant({tokenHash}) AS \"Value\"").SingleOrDefaultAsync(ct);
         if(tenantId is null)return Results.Unauthorized();
         await tenantContext.ApplyAsync(db,tenantId.Value,ct);
         await using var transaction=await db.Database.BeginTransactionAsync(ct);
@@ -573,7 +573,7 @@ public static class Endpoints
             return Results.BadRequest(new ApiError("invalid_credentials", "Tenant code, email and password are required.", null));
 
         var tenantCode = request.TenantCode.Trim().ToUpperInvariant();
-        var resolvedTenantId=await db.Database.SqlQuery<Guid?>($"SELECT public.app_resolve_tenant_code({tenantCode}) AS \\"Value\\"").SingleOrDefaultAsync(ct);
+        var resolvedTenantId=await db.Database.SqlQuery<Guid?>($"SELECT public.app_resolve_tenant_code({tenantCode}) AS \"Value\"").SingleOrDefaultAsync(ct);
         if(resolvedTenantId is null)return Results.Unauthorized();
         await tenantContext.ApplyAsync(db,resolvedTenantId.Value,ct);
         var tenant = await db.Tenants.AsNoTracking().FirstOrDefaultAsync(x => x.Id == resolvedTenantId.Value && x.IsActive, ct);
@@ -619,7 +619,7 @@ public static class Endpoints
         var objectId = context.User.FindFirst("oid")?.Value;
         var entraTenantId = context.User.FindFirst("tid")?.Value;
         if (string.IsNullOrWhiteSpace(objectId) || string.IsNullOrWhiteSpace(entraTenantId)) return Results.Unauthorized();
-        var resolvedTenantId=await db.Database.SqlQuery<Guid?>($"SELECT public.app_resolve_entra_tenant({entraTenantId}, {objectId}) AS \\"Value\\"").SingleOrDefaultAsync(ct);
+        var resolvedTenantId=await db.Database.SqlQuery<Guid?>($"SELECT public.app_resolve_entra_tenant({entraTenantId}, {objectId}) AS \"Value\"").SingleOrDefaultAsync(ct);
         if(resolvedTenantId is null)return Results.Unauthorized();
         await tenantContext.ApplyAsync(db,resolvedTenantId.Value,ct);
         var user = await db.Users.FirstOrDefaultAsync(x => x.TenantId==resolvedTenantId.Value && x.EntraObjectId == objectId && x.EntraTenantId == entraTenantId && x.IsActive, ct);
@@ -644,7 +644,7 @@ public static class Endpoints
         if (!string.IsNullOrWhiteSpace(customerRefreshToken) && string.IsNullOrWhiteSpace(request.RefreshToken))
         {
             var hash = SessionService.Hash(customerRefreshToken);
-            var customerTenantId=await db.Database.SqlQuery<Guid?>($"SELECT public.app_resolve_customer_refresh_tenant({hash}) AS \\"Value\\"").SingleOrDefaultAsync(ct);
+            var customerTenantId=await db.Database.SqlQuery<Guid?>($"SELECT public.app_resolve_customer_refresh_tenant({hash}) AS \"Value\"").SingleOrDefaultAsync(ct);
             if(customerTenantId is null)return Results.Unauthorized();
             await tenantContext.ApplyAsync(db,customerTenantId.Value,ct);
             await using var customerTx = await db.Database.BeginTransactionAsync(ct);
