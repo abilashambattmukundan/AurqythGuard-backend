@@ -10,11 +10,11 @@ public static class PlatformBillingEndpoints
 {
     public static IEndpointRouteBuilder MapPlatformBillingEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGroup("/api/v1/platform/billing").RequireAuthorization("platform-admin")
-            .MapGet("/invoices", ListInvoices)
-            .MapPost("/invoices", CreateInvoice)
-            .MapGet("/invoices/{invoiceId:guid}", GetInvoice)
-            .MapPost("/invoices/{invoiceId:guid}/void", VoidInvoice);
+        var platform = app.MapGroup("/api/v1/platform/billing").RequireAuthorization("platform-admin");
+        platform.MapGet("/invoices", ListInvoices);
+        platform.MapPost("/invoices", CreateInvoice);
+        platform.MapGet("/invoices/{invoiceId:guid}", GetInvoice);
+        platform.MapPost("/invoices/{invoiceId:guid}/void", VoidInvoice);
 
         app.MapGet("/api/v1/billing/invoices", ListTenantInvoices).RequireAuthorization();
         app.MapGet("/api/v1/billing/invoices/{invoiceId:guid}", GetTenantInvoice).RequireAuthorization();
