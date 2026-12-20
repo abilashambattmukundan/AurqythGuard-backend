@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS billing_invoices (
     tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
     subscription_id uuid NOT NULL REFERENCES tenant_subscriptions(id) ON DELETE RESTRICT,
     invoice_number varchar(48) NOT NULL UNIQUE,
+    idempotency_key_hash char(64) NOT NULL UNIQUE,
     currency char(3) NOT NULL,
     description varchar(500) NOT NULL,
     subtotal numeric(18,2) NOT NULL CHECK (subtotal >= 0),
