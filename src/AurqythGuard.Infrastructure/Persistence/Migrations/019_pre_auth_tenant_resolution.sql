@@ -67,6 +67,7 @@ AS $$
     LIMIT 1
 $$;
 
+REVOKE ALL ON FUNCTION public.app_resolve_customer_refresh_tenant(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.app_resolve_refresh_tenant(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.app_resolve_invitation_tenant(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.app_resolve_password_reset_tenant(text) FROM PUBLIC;
