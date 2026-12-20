@@ -625,6 +625,40 @@ public static class Endpoints
         SessionService sessions, JwtOptions jwt, HttpContext context, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
+        var customerRefreshToken = context.Request.Cookies[CustomerRefreshCookieName];
+        if (!string.IsNullOrWhiteSpace(customerRefreshToken) && string.IsNullOrWhiteSpace(request.RefreshToken))
+        {
+            var hash = SessionService.Hash(customerRefreshToken);
+            await using var customerTx = await db.Database.BeginTransactionAsync(ct);
+            var storedCustomerToken = await db.CustomerRefreshTokens.FirstOrDefaultAsync(x => x.TokenHash == hash, ct);
+            if (storedCustomerToken is null) return Results.Unauthorized();
+            if (!storedCustomerToken.IsActive(now))
+            {
+                var family = await db.CustomerRefreshTokens.Where(x => x.TenantId == storedCustomerToken.TenantId &&
+                    x.CustomerId == storedCustomerToken.CustomerId && x.RevokedAt == null).ToListAsync(ct);
+                foreach (var token in family) token.Revoke(null, now);
+                await db.SaveChangesAsync(ct);
+                await customerTx.CommitAsync(ct);
+                ClearCustomerRefreshCookie(context);
+                return Results.Unauthorized();
+            }
+            var customer = await db.Customers.FirstOrDefaultAsync(x => x.Id == storedCustomerToken.CustomerId &&
+                x.TenantId == storedCustomerToken.TenantId && x.Status == AurqythGuard.Domain.Customers.CustomerStatus.Active, ct);
+            if (customer is null) { ClearCustomerRefreshCookie(context); return Results.Unauthorized(); }
+            var nextRaw = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64)).TrimEnd('=').Replace('+','-').Replace('/','_');
+            var nextHash = SessionService.Hash(nextRaw);
+            if (!storedCustomerToken.Revoke(nextHash, now)) return Results.Conflict();
+            db.CustomerRefreshTokens.Add(new AurqythGuard.Domain.Customers.CustomerRefreshToken(
+                storedCustomerToken.TenantId, storedCustomerToken.CustomerId, nextHash,
+                now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90)),
+                context.Request.Headers["X-Device-Id"].FirstOrDefault(),
+                context.Request.Headers["User-Agent"].ToString(), context.Connection.RemoteIpAddress?.ToString()));
+            try { await db.SaveChangesAsync(ct); await customerTx.CommitAsync(ct); }
+            catch (DbUpdateConcurrencyException) { await customerTx.RollbackAsync(ct); return Results.Conflict(); }
+            SetCustomerRefreshCookie(context, nextRaw, now.AddDays(Math.Clamp(jwt.RefreshTokenDays, 1, 90)));
+            return Results.Ok(new { accessToken = tokens.CreateCustomerAccessToken(customer.Id, customer.TenantId),
+                accessTokenExpiresAt = now.AddMinutes(Math.Clamp(jwt.AccessTokenMinutes, 1, 15)), refreshToken = (string?)null });
+        }
         var presentedRefreshToken = request.RefreshToken ?? context.Request.Cookies[RefreshCookieName];
         if (string.IsNullOrWhiteSpace(presentedRefreshToken)) return Results.Unauthorized();
         var rotated = await sessions.RotateAsync(presentedRefreshToken, now,
@@ -651,6 +685,7 @@ public static class Endpoints
         string.Equals(context.Request.Headers["X-Client-Type"].FirstOrDefault(), "web", StringComparison.OrdinalIgnoreCase);
 
     private const string RefreshCookieName = "aurqythguard.refresh";
+    private const string CustomerRefreshCookieName = "aurqythguard.customer.refresh";
 
     private static void SetRefreshCookie(HttpContext context, string token, DateTimeOffset expiresAt)
     {
@@ -675,6 +710,22 @@ public static class Endpoints
             Path = "/api/v1/identity"
         });
     }
+
+    private static void SetCustomerRefreshCookie(HttpContext context, string token, DateTimeOffset expiresAt) =>
+        context.Response.Cookies.Append(CustomerRefreshCookieName, token, new CookieOptions
+        {
+            HttpOnly = true, Secure = context.Request.IsHttps,
+            SameSite = context.Request.IsHttps ? SameSiteMode.None : SameSiteMode.Lax,
+            Path = "/api/v1", Expires = expiresAt, IsEssential = true
+        });
+
+    private static void ClearCustomerRefreshCookie(HttpContext context) =>
+        context.Response.Cookies.Delete(CustomerRefreshCookieName, new CookieOptions
+        {
+            HttpOnly = true, Secure = context.Request.IsHttps,
+            SameSite = context.Request.IsHttps ? SameSiteMode.None : SameSiteMode.Lax,
+            Path = "/api/v1"
+        });
 
     private static async Task<IResult> GetCurrentIdentity(AppDbContext db, ICurrentActor actor, CancellationToken ct)
     {
@@ -738,7 +789,21 @@ public static class Endpoints
 
     private static async Task<IResult> Logout(RefreshRequest request, SessionService sessions, ICurrentActor actor, HttpContext context, CancellationToken ct)
     {
-        if (!actor.IsAuthenticated || actor.TenantId is null || actor.UserId is null) return Results.Unauthorized();
+        if (!actor.IsAuthenticated || actor.TenantId is null) return Results.Unauthorized();
+        if (actor.CustomerId is Guid customerId)
+        {
+            var customerToken = context.Request.Cookies[CustomerRefreshCookieName];
+            if (!string.IsNullOrWhiteSpace(customerToken))
+            {
+                var hash = SessionService.Hash(customerToken);
+                var stored = await db.CustomerRefreshTokens.FirstOrDefaultAsync(x => x.TokenHash == hash &&
+                    x.TenantId == actor.TenantId && x.CustomerId == customerId, ct);
+                if (stored is not null && stored.Revoke(null, DateTimeOffset.UtcNow)) await db.SaveChangesAsync(ct);
+            }
+            ClearCustomerRefreshCookie(context);
+            return Results.NoContent();
+        }
+        if (actor.UserId is null) return Results.Unauthorized();
         var refreshToken = request.RefreshToken ?? context.Request.Cookies[RefreshCookieName];
         if (!string.IsNullOrWhiteSpace(refreshToken))
             await sessions.RevokeAsync(refreshToken, actor.TenantId.Value, actor.UserId.Value, DateTimeOffset.UtcNow, ct);
