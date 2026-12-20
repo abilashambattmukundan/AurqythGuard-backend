@@ -13,19 +13,19 @@ public sealed class EmployeeMobileApiSmokeTests : IClassFixture<WebApplicationFa
     }
 
     [Theory]
-    [InlineData(HttpMethod.Get, "/api/v1/mobile/campaigns")]
-    [InlineData(HttpMethod.Get, "/api/v1/mobile/route-plans")]
-    [InlineData(HttpMethod.Get, "/api/v1/mobile/support-tickets")]
-    [InlineData(HttpMethod.Get, "/api/v1/schedules/me")]
-    [InlineData(HttpMethod.Get, "/api/v1/attendance/exceptions/me")]
-    [InlineData(HttpMethod.Get, "/api/v1/reimbursements/me")]
-    [InlineData(HttpMethod.Get, "/api/v1/crm/leads/me")]
-    [InlineData(HttpMethod.Get, "/api/v1/requests/me")]
-    [InlineData(HttpMethod.Get, "/api/v1/devices/push-token/me")]
-    [InlineData(HttpMethod.Get, "/api/v1/privacy/me")]
-    public async Task EmployeeSelfServiceRoutes_RequireAuthentication(HttpMethod method, string path)
+    [InlineData("GET", "/api/v1/mobile/campaigns")]
+    [InlineData("GET", "/api/v1/mobile/route-plans")]
+    [InlineData("GET", "/api/v1/mobile/support-tickets")]
+    [InlineData("GET", "/api/v1/schedules/me")]
+    [InlineData("GET", "/api/v1/attendance/exceptions/me")]
+    [InlineData("GET", "/api/v1/reimbursements/me")]
+    [InlineData("GET", "/api/v1/crm/leads/me")]
+    [InlineData("GET", "/api/v1/requests/me")]
+    [InlineData("GET", "/api/v1/devices/push-token/me")]
+    [InlineData("GET", "/api/v1/privacy/me")]
+    public async Task EmployeeSelfServiceRoutes_RequireAuthentication(string method, string path)
     {
-        using var request = new HttpRequestMessage(method, path);
+        using var request = new HttpRequestMessage(new HttpMethod(method), path);
         var response = await _client.SendAsync(request);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
