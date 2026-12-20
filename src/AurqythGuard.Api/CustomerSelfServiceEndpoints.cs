@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AurqythGuard.Api;
 
-public sealed record CustomerSelfServiceOtpRequest(string TenantCode, string CustomerCode, string Channel);
+public sealed record CustomerSelfServiceOtpRequest(string TenantCode, string CustomerCode, string Channel);\npublic sealed record CustomerSelfServiceOtpConfirmRequest(string TenantCode, string CustomerCode, string Channel, string Code);
 
 public static class CustomerSelfServiceEndpoints
 {
@@ -19,7 +19,7 @@ public static class CustomerSelfServiceEndpoints
         app.MapPost("/api/v1/customer-access/request-otp", RequestOtp)
             .AllowAnonymous()
             .RequireRateLimiting("auth");
-        return app;
+        app.MapPost("/api/v1/customer-access/confirm-otp", ConfirmOtp)\n            .AllowAnonymous()\n            .RequireRateLimiting("auth");\n        return app;
     }
 
     private static async Task<IResult> RequestOtp(
@@ -94,6 +94,74 @@ public static class CustomerSelfServiceEndpoints
         await db.SaveChangesAsync(ct);
 
         return accepted;
+    }
+
+    private static async Task<IResult> ConfirmOtp(
+        CustomerSelfServiceOtpConfirmRequest request,
+        AppDbContext db,
+        IConfiguration configuration,
+        ITokenService tokenService,
+        AuditWriter audit,
+        HttpContext http,
+        CancellationToken ct)
+    {
+        var tenantCode = (request.TenantCode ?? "").Trim().ToUpperInvariant();
+        var customerCode = (request.CustomerCode ?? "").Trim().ToUpperInvariant();
+        var channel = (request.Channel ?? "").Trim().ToLowerInvariant();
+        var code = (request.Code ?? "").Trim();
+        if (tenantCode.Length is < 2 or > 32 || customerCode.Length is < 1 or > 40 ||
+            channel is not ("email" or "sms") || code.Length != 6 || code.Any(c => !char.IsAsciiDigit(c)) ||
+            !TryGetHmacKey(configuration, out var key))
+            return Results.BadRequest(new { code = "invalid_or_expired_challenge" });
+
+        var challenge = await (from tenant in db.Tenants.AsNoTracking()
+            join customer in db.Customers.AsNoTracking() on tenant.Id equals customer.TenantId
+            join item in db.CustomerVerificationChallenges on customer.Id equals item.CustomerId
+            where tenant.IsActive && tenant.Code == tenantCode &&
+                  customer.CustomerCode == customerCode && customer.Status == CustomerStatus.Active &&
+                  item.TenantId == tenant.Id && item.Method == CustomerVerificationMethod.Otp &&
+                  item.Channel == channel && item.State == CustomerVerificationState.Pending
+            orderby item.CreatedAt descending
+            select item).FirstOrDefaultAsync(ct);
+
+        if (challenge is null)
+            return Results.BadRequest(new { code = "invalid_or_expired_challenge" });
+
+        var customerAccount = await db.Customers.FirstOrDefaultAsync(
+            x => x.Id == challenge.CustomerId && x.TenantId == challenge.TenantId &&
+                 x.Status == CustomerStatus.Active, ct);
+        if (customerAccount is null ||
+            !challenge.TryVerify(Convert.ToHexString(HMACSHA256.HashData(
+                key, Encoding.UTF8.GetBytes($"{challenge.Id:N}:{code}"))), DateTimeOffset.UtcNow))
+        {
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(new { code = "challenge_already_used" }); }
+            return Results.BadRequest(new { code = "invalid_or_expired_challenge" });
+        }
+
+        customerAccount.MarkContactVerified(channel, challenge.VerifiedAt!.Value);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await audit.WriteAsync(challenge.TenantId, null, "CustomerContactVerified",
+                "Customer", challenge.CustomerId.ToString(), http.TraceIdentifier, ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await transaction.RollbackAsync(ct);
+            return Results.Conflict(new { code = "challenge_already_used" });
+        }
+
+        return Results.Ok(new
+        {
+            verified = true,
+            customerId = challenge.CustomerId,
+            accessToken = tokenService.CreateCustomerAccessToken(challenge.CustomerId, challenge.TenantId),
+            tokenType = "Bearer",
+            expiresInSeconds = 900
+        });
     }
 
     private static bool TryGetHmacKey(IConfiguration configuration, out byte[] key)
