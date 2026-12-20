@@ -10,7 +10,7 @@ namespace AurqythGuard.Api;
 
 public sealed class TenantSubscriptionMiddleware(RequestDelegate next)
 {
-    public async Task InvokeAsync(HttpContext context, AppDbContext db)
+    public async Task InvokeAsync(HttpContext context, AppDbContext db, ITenantContext tenantContext)
     {
         if (context.User.Identity?.IsAuthenticated != true)
         {
@@ -26,12 +26,15 @@ public sealed class TenantSubscriptionMiddleware(RequestDelegate next)
             return;
         }
 
-        if (!Guid.TryParse(tenantClaim, out var tenantId))
+        if (!Guid.TryParse(tenantClaim, out var tenantId) || tenantId == Guid.Empty)
         {
             await Reject(context, StatusCodes.Status401Unauthorized, "invalid_tenant_claim",
                 "The authenticated identity is invalid.");
             return;
         }
+
+        // Apply tenant scope before the first tenant-owned query; the interceptor reapplies it on each connection open.
+        await tenantContext.ApplyAsync(db, tenantId, context.RequestAborted);
 
         // Every application access token must carry the current per-user security stamp.
         // This makes password resets, MFA changes, suspension and termination effective
@@ -66,7 +69,9 @@ public sealed class TenantSubscriptionMiddleware(RequestDelegate next)
         }
 
         if (context.Request.Path.StartsWithSegments("/api/v1/identity/logout") ||
-            context.Request.Path.StartsWithSegments("/api/v1/subscription/me"))
+            context.Request.Path.StartsWithSegments("/api/v1/subscription/me") ||
+            context.Request.Path.StartsWithSegments("/api/v1/billing/invoices") ||
+            context.Request.Path.StartsWithSegments("/api/v1/billing/razorpay"))
         {
             await next(context);
             return;

@@ -21,6 +21,7 @@ public static class TenantSubscriptionEndpoints
         platform.MapPost("/subscription-plans", CreatePlan);
         platform.MapPatch("/subscription-plans/{planId:guid}", UpdatePlan);
         platform.MapGet("/tenants", ListTenants);
+        platform.MapGet("/usage", GetPlatformUsage);
         platform.MapPost("/tenants", CreateTenant);
         platform.MapGet("/tenants/{tenantId:guid}", GetTenant);
         platform.MapPost("/tenants/{tenantId:guid}/subscription", CreateSubscription);
@@ -57,7 +58,7 @@ public static class TenantSubscriptionEndpoints
         return Results.Ok(new { subscription, usage = new { activeEmployees, activeBranches } });
     }
 
-    private static async Task<IResult> ListPlans(AppDbContext db, CancellationToken ct)
+    private static async Task<IResult> ListPlans(PlatformDbContext db, CancellationToken ct)
     {
         var plans = await db.SubscriptionPlans.AsNoTracking().OrderBy(x => x.MonthlyPrice)
             .Select(x => new { x.Id, x.Code, x.Name, x.Description, x.Currency, x.MonthlyPrice,
@@ -66,7 +67,7 @@ public static class TenantSubscriptionEndpoints
         return Results.Ok(new { items = plans });
     }
 
-    private static async Task<IResult> CreatePlan(CreateSubscriptionPlanRequest request, AppDbContext db,
+    private static async Task<IResult> CreatePlan(CreateSubscriptionPlanRequest request, PlatformDbContext db,
         HttpContext http, CancellationToken ct)
     {
         if (!ValidFeatures(request.FeaturesJson)) return Results.BadRequest(new { code = "invalid_features", message = "FeaturesJson must be a JSON object." });
@@ -86,7 +87,7 @@ public static class TenantSubscriptionEndpoints
     }
 
     private static async Task<IResult> UpdatePlan(Guid planId, UpdateSubscriptionPlanRequest request,
-        AppDbContext db, HttpContext http, CancellationToken ct)
+        PlatformDbContext db, HttpContext http, CancellationToken ct)
     {
         var plan = await db.SubscriptionPlans.FirstOrDefaultAsync(x => x.Id == planId, ct);
         if (plan is null) return Results.NotFound();
@@ -104,7 +105,7 @@ public static class TenantSubscriptionEndpoints
         catch (ArgumentException ex) { return Results.BadRequest(new { code = "validation", message = ex.Message }); }
     }
 
-    private static async Task<IResult> CreateTenant(CreatePlatformTenantRequest request, AppDbContext db,
+    private static async Task<IResult> CreateTenant(CreatePlatformTenantRequest request, PlatformDbContext db,
         IConfiguration configuration, HttpContext http, CancellationToken ct)
     {
         if (!Guid.TryParse(request.OwnerEntraTenantId, out _) || !Guid.TryParse(request.OwnerEntraObjectId, out _))
@@ -125,7 +126,10 @@ public static class TenantSubscriptionEndpoints
         await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(7412381)", ct);
         if (await db.Tenants.AnyAsync(x => x.Code == request.TenantCode.Trim().ToUpperInvariant(), ct))
             return Results.Conflict(new { code = "tenant_code_exists" });
-        if (await db.Users.AnyAsync(x => x.EntraTenantId == ownerEntraTenantId && x.EntraObjectId == ownerEntraObjectId, ct))
+        var entraIdentityExists = await db.Database.SqlQuery<bool>(
+            $"SELECT public.app_platform_entra_identity_exists({ownerEntraTenantId}, {ownerEntraObjectId}) AS \"Value\"")
+            .SingleAsync(ct);
+        if (entraIdentityExists)
             return Results.Conflict(new { code = "entra_identity_linked", message = "This Entra identity is already linked to an application user." });
 
         var trialPlan = await db.SubscriptionPlans.FirstOrDefaultAsync(x => x.Code == "TRIAL", ct);
@@ -201,7 +205,7 @@ public static class TenantSubscriptionEndpoints
     }
 
     private static async Task<IResult> ListTenants(string? search, int? page, int? pageSize,
-        AppDbContext db, CancellationToken ct)
+        PlatformDbContext db, CancellationToken ct)
     {
         var pageNumber = Math.Clamp(page ?? 1, 1, 100000);
         var size = Math.Clamp(pageSize ?? 25, 1, 100);
@@ -226,7 +230,76 @@ public static class TenantSubscriptionEndpoints
         return Results.Ok(new { items, page = pageNumber, pageSize = size, total });
     }
 
-    private static async Task<IResult> GetTenant(Guid tenantId, AppDbContext db, CancellationToken ct)
+    private static async Task<IResult> GetPlatformUsage(PlatformDbContext db, CancellationToken ct)
+    {
+        var tenants = await db.Tenants.AsNoTracking()
+            .OrderBy(x => x.Name)
+            .Select(x => new
+            {
+                tenantId = x.Id,
+                tenantName = x.Name,
+                tenantCode = x.Code,
+                isActive = x.IsActive,
+                totalEmployees = db.Employees.Count(e => e.TenantId == x.Id),
+                activeEmployees = db.Employees.Count(e => e.TenantId == x.Id && e.Status == EmploymentStatus.Active),
+                totalBranches = db.Branches.Count(b => b.TenantId == x.Id),
+                activeBranches = db.Branches.Count(b => b.TenantId == x.Id && b.IsActive),
+                subscription = db.TenantSubscriptions.Where(s => s.TenantId == x.Id)
+                    .Join(db.SubscriptionPlans, s => s.PlanId, p => p.Id,
+                        (s, p) => new
+                        {
+                            s.Status,
+                            s.BillingCycle,
+                            s.CurrentPeriodEndsAt,
+                            s.TrialEndsAt,
+                            planCode = p.Code,
+                            planName = p.Name,
+                            p.MaxEmployees,
+                            p.MaxBranches
+                        }).FirstOrDefault()
+            }).ToListAsync(ct);
+
+        var items = tenants.Select(x => new
+        {
+            x.tenantId,
+            x.tenantName,
+            x.tenantCode,
+            x.isActive,
+            x.totalEmployees,
+            x.activeEmployees,
+            employeeLimit = x.subscription?.MaxEmployees,
+            employeeUtilizationPercent = x.subscription is null || x.subscription.MaxEmployees <= 0
+                ? (decimal?)null : Math.Round((decimal)x.activeEmployees * 100m / x.subscription.MaxEmployees, 2),
+            x.totalBranches,
+            x.activeBranches,
+            branchLimit = x.subscription?.MaxBranches,
+            branchUtilizationPercent = x.subscription is null || x.subscription.MaxBranches <= 0
+                ? (decimal?)null : Math.Round((decimal)x.activeBranches * 100m / x.subscription.MaxBranches, 2),
+            subscriptionStatus = x.subscription?.Status.ToString(),
+            billingCycle = x.subscription?.BillingCycle.ToString(),
+            planCode = x.subscription?.planCode,
+            planName = x.subscription?.planName,
+            currentPeriodEndsAt = x.subscription?.CurrentPeriodEndsAt,
+            trialEndsAt = x.subscription?.TrialEndsAt
+        }).ToList();
+
+        return Results.Ok(new
+        {
+            generatedAt = DateTimeOffset.UtcNow,
+            totals = new
+            {
+                tenants = items.Count,
+                activeTenants = items.Count(x => x.isActive),
+                employees = items.Sum(x => x.totalEmployees),
+                activeEmployees = items.Sum(x => x.activeEmployees),
+                branches = items.Sum(x => x.totalBranches),
+                activeBranches = items.Sum(x => x.activeBranches)
+            },
+            items
+        });
+    }
+
+    private static async Task<IResult> GetTenant(Guid tenantId, PlatformDbContext db, CancellationToken ct)
     {
         var tenant = await db.Tenants.AsNoTracking().Where(x => x.Id == tenantId)
             .Select(x => new { x.Id, x.Name, x.Code, x.IsActive, x.CreatedAt, x.UpdatedAt }).FirstOrDefaultAsync(ct);
@@ -245,7 +318,7 @@ public static class TenantSubscriptionEndpoints
     }
 
     private static async Task<IResult> CreateSubscription(Guid tenantId, CreateTenantSubscriptionRequest request,
-        AppDbContext db, HttpContext http, CancellationToken ct)
+        PlatformDbContext db, HttpContext http, CancellationToken ct)
     {
         var tenant = await db.Tenants.FirstOrDefaultAsync(x => x.Id == tenantId, ct);
         if (tenant is null) return Results.NotFound(new { code = "tenant_not_found" });
@@ -267,7 +340,7 @@ public static class TenantSubscriptionEndpoints
     }
 
     private static async Task<IResult> UpdateSubscription(Guid tenantId, UpdateTenantSubscriptionRequest request,
-        AppDbContext db, HttpContext http, CancellationToken ct)
+        PlatformDbContext db, HttpContext http, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.Action)) return Results.BadRequest(new { code = "action_required" });
         var subscription = await db.TenantSubscriptions.FirstOrDefaultAsync(x => x.TenantId == tenantId, ct);
@@ -315,7 +388,7 @@ public static class TenantSubscriptionEndpoints
         catch (InvalidOperationException ex) { return Results.Conflict(new { code = "invalid_transition", message = ex.Message }); }
     }
 
-    private static async Task<IResult> ListAudit(int? page, int? pageSize, AppDbContext db, CancellationToken ct)
+    private static async Task<IResult> ListAudit(int? page, int? pageSize, PlatformDbContext db, CancellationToken ct)
     {
         var pageNumber = Math.Clamp(page ?? 1, 1, 100000);
         var size = Math.Clamp(pageSize ?? 50, 1, 100);
@@ -326,7 +399,7 @@ public static class TenantSubscriptionEndpoints
         return Results.Ok(new { items, page = pageNumber, pageSize = size });
     }
 
-    private static void AddAudit(AppDbContext db, HttpContext http, string action, string resourceType,
+    private static void AddAudit(PlatformDbContext db, HttpContext http, string action, string resourceType,
         string resourceId, object details)
     {
         var oid = http.User.FindFirstValue("oid") ?? throw new InvalidOperationException("Platform administrator object ID is missing.");

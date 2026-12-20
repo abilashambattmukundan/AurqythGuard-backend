@@ -1,0 +1,205 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text;
+using AurqythGuard.Domain.Employees;
+using AurqythGuard.Domain.Identity;
+using AurqythGuard.Domain.Operations;
+using AurqythGuard.Domain.Organization;
+using AurqythGuard.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+
+namespace AurqythGuard.UnitTests;
+
+public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFactory<Program>>
+{
+    private const string SigningKey = "integration-tests-only-signing-key-at-least-32-bytes";
+    private readonly HttpClient _client;
+    private readonly string? _setupConnection;
+    private readonly string? _runtimeConnection;
+
+    public PayrollApiIntegrationTests(WebApplicationFactory<Program> factory)
+    {
+        _setupConnection = Environment.GetEnvironmentVariable("ConnectionStrings__TestSetup");
+        _runtimeConnection = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
+
+        if (!string.IsNullOrWhiteSpace(_runtimeConnection))
+        {
+            Environment.SetEnvironmentVariable("Jwt__SigningKey", SigningKey);
+            Environment.SetEnvironmentVariable("Jwt__Issuer", "AurqythGuard");
+            Environment.SetEnvironmentVariable("Jwt__Audience", "AurqythGuardClients");
+        }
+
+        _client = factory.CreateClient();
+    }
+
+    [Fact]
+    public async Task PayrollApi_EnforcesTenantAndBranchScope_AndCompletesCalculatePublishFlow()
+    {
+        if (string.IsNullOrWhiteSpace(_setupConnection) || string.IsNullOrWhiteSpace(_runtimeConnection))
+            return;
+
+        var tenantA = new Tenant("Payroll API Tenant A", "PA" + Guid.NewGuid().ToString("N")[..10]);
+        var tenantB = new Tenant("Payroll API Tenant B", "PB" + Guid.NewGuid().ToString("N")[..10]);
+        var branchA = new Branch(tenantA.Id, "Payroll Branch A", "PBA" + Guid.NewGuid().ToString("N")[..6], "UTC");
+        var branchA2 = new Branch(tenantA.Id, "Payroll Branch A2", "PBB" + Guid.NewGuid().ToString("N")[..6], "UTC");
+        var branchB = new Branch(tenantB.Id, "Payroll Branch B", "PBC" + Guid.NewGuid().ToString("N")[..6], "UTC");
+        var employeeA = NewActiveEmployee(tenantA.Id, branchA.Id, "A");
+        var employeeA2 = NewActiveEmployee(tenantA.Id, branchA2.Id, "A2");
+        var employeeB = NewActiveEmployee(tenantB.Id, branchB.Id, "B");
+        var userA = new User(tenantA.Id, employeeA.Id, employeeA.Email, "integration-test-hash", "Payroll Admin A");
+        var userB = new User(tenantB.Id, employeeB.Id, employeeB.Email, "integration-test-hash", "Payroll Admin B");
+        Guid payrollId = Guid.Empty;
+
+        var setupOptions = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql(_setupConnection)
+            .Options;
+
+        try
+        {
+            await using (var setup = new AppDbContext(setupOptions))
+            {
+                var plan = await setup.SubscriptionPlans.IgnoreQueryFilters()
+                    .OrderBy(x => x.Code).FirstAsync();
+
+                setup.Tenants.AddRange(tenantA, tenantB);
+                await setup.SaveChangesAsync();
+
+                setup.Branches.AddRange(branchA, branchA2, branchB);
+                await setup.SaveChangesAsync();
+
+                setup.Employees.AddRange(employeeA, employeeA2, employeeB);
+                await setup.SaveChangesAsync();
+                setup.Users.AddRange(userA, userB);
+                setup.TenantSubscriptions.AddRange(
+                    new TenantSubscription(tenantA.Id, plan.Id, SubscriptionBillingCycle.Monthly,
+                        DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), null),
+                    new TenantSubscription(tenantB.Id, plan.Id, SubscriptionBillingCycle.Monthly,
+                        DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), null));
+                await setup.SaveChangesAsync();
+            }
+
+            var adminA = CreateClientFor(userA, tenantA.Id, employeeA.Id, "payroll.manage", "branch.access.all");
+            var calculate = await adminA.PostAsJsonAsync("/api/v1/payroll/calculate", new
+            {
+                employeeId = employeeA.Id,
+                year = 2026,
+                month = 11,
+                monthlyBasic = 30000m,
+                paidDays = 30,
+                payableDays = 30,
+                currency = "INR",
+                reference = "PAYROLL-API-" + Guid.NewGuid().ToString("N")[..8],
+                components = Array.Empty<object>()
+            });
+            Assert.Equal(HttpStatusCode.Created, calculate.StatusCode);
+            var created = await calculate.Content.ReadFromJsonAsync<PayrollCreatedResponse>();
+            Assert.NotNull(created);
+            payrollId = created.Id;
+
+            var duplicate = await adminA.PostAsJsonAsync("/api/v1/payroll/calculate", new
+            {
+                employeeId = employeeA.Id,
+                year = 2026,
+                month = 11,
+                monthlyBasic = 30000m,
+                paidDays = 30,
+                payableDays = 30,
+                currency = "INR",
+                reference = "PAYROLL-DUPLICATE-" + Guid.NewGuid().ToString("N")[..8],
+                components = Array.Empty<object>()
+            });
+            Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+
+            var register = await adminA.GetAsync("/api/v1/payroll?year=2026&month=11&page=1&pageSize=20");
+            Assert.Equal(HttpStatusCode.OK, register.StatusCode);
+            var registerBody = await register.Content.ReadAsStringAsync();
+            Assert.Contains(payrollId.ToString(), registerBody, StringComparison.OrdinalIgnoreCase);
+
+            var breakdown = await adminA.GetAsync($"/api/v1/payroll/{payrollId}/breakdown");
+            Assert.Equal(HttpStatusCode.OK, breakdown.StatusCode);
+
+            var publish = await adminA.PostAsync($"/api/v1/payroll/{payrollId}/publish", content: null);
+            Assert.Equal(HttpStatusCode.OK, publish.StatusCode);
+            var publishAgain = await adminA.PostAsync($"/api/v1/payroll/{payrollId}/publish", content: null);
+            Assert.Equal(HttpStatusCode.Conflict, publishAgain.StatusCode);
+
+            var employeeScopedAdmin = CreateClientFor(userA, tenantA.Id, employeeA.Id, "payroll.manage");
+            var otherBranchEmployee = await employeeScopedAdmin.PostAsJsonAsync("/api/v1/payroll/calculate", new
+            {
+                employeeId = employeeA2.Id,
+                year = 2026,
+                month = 12,
+                monthlyBasic = 30000m,
+                paidDays = 30,
+                payableDays = 30,
+                currency = "INR",
+                reference = "BRANCH-SCOPE-" + Guid.NewGuid().ToString("N")[..8],
+                components = Array.Empty<object>()
+            });
+            Assert.Equal(HttpStatusCode.NotFound, otherBranchEmployee.StatusCode);
+
+            var adminB = CreateClientFor(userB, tenantB.Id, employeeB.Id, "payroll.manage", "branch.access.all");
+            var crossTenantBreakdown = await adminB.GetAsync($"/api/v1/payroll/{payrollId}/breakdown");
+            Assert.Equal(HttpStatusCode.NotFound, crossTenantBreakdown.StatusCode);
+        }
+        finally
+        {
+            await using var cleanup = new AppDbContext(setupOptions);
+            await cleanup.AuditEntries.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
+            await cleanup.PayrollRecords.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
+            await cleanup.TenantSubscriptions.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
+            await cleanup.Users.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
+            await cleanup.Employees.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
+            await cleanup.Branches.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
+            await cleanup.Tenants.IgnoreQueryFilters().Where(x => x.Id == tenantA.Id || x.Id == tenantB.Id).ExecuteDeleteAsync();
+        }
+    }
+
+    private HttpClient CreateClientFor(User user, Guid tenantId, Guid employeeId, params string[] permissions)
+    {
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new("tenant_id", tenantId.ToString()),
+            new("employee_id", employeeId.ToString()),
+            new("security_stamp", user.SecurityStamp)
+        };
+        claims.AddRange(permissions.Select(permission => new Claim("permission", permission)));
+
+        var credentials = new SigningCredentials(
+            new SymmetricSecurityKey(Encoding.UTF8.GetBytes(SigningKey)),
+            SecurityAlgorithms.HmacSha256);
+        var token = new JwtSecurityToken(
+            issuer: "AurqythGuard",
+            audience: "AurqythGuardClients",
+            claims: claims,
+            notBefore: DateTime.UtcNow.AddMinutes(-1),
+            expires: DateTime.UtcNow.AddMinutes(5),
+            signingCredentials: credentials);
+        var client = _client;
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", new JwtSecurityTokenHandler().WriteToken(token));
+        return client;
+    }
+
+    private static Employee NewActiveEmployee(Guid tenantId, Guid branchId, string suffix)
+    {
+        var employee = new Employee(
+            tenantId,
+            branchId,
+            "P" + suffix + Guid.NewGuid().ToString("N")[..7],
+            "Payroll",
+            "Employee " + suffix,
+            "payroll-" + suffix.ToLowerInvariant() + "-" + Guid.NewGuid().ToString("N")[..8] + "@example.test",
+            "000");
+        employee.Activate(DateOnly.FromDateTime(DateTime.UtcNow));
+        return employee;
+    }
+
+    private sealed record PayrollCreatedResponse(Guid Id);
+}

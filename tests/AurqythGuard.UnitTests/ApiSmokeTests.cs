@@ -1,5 +1,9 @@
 using System.Net.Http.Json;
 using System.Net;
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Text;
+using Microsoft.IdentityModel.Tokens;
 using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace AurqythGuard.UnitTests;
@@ -13,11 +17,9 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
         Environment.SetEnvironmentVariable("Jwt__SigningKey", "integration-tests-only-signing-key-at-least-32-bytes");
         Environment.SetEnvironmentVariable("Jwt__Issuer", "AurqythGuard");
         Environment.SetEnvironmentVariable("Jwt__Audience", "AurqythGuardClients");
-        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ConnectionStrings__Default")))
-        {
-            Environment.SetEnvironmentVariable("ConnectionStrings__Default",
-                "Host=localhost;Port=5432;Database=aurqythguard;Username=aurqythguard;Password=ci-password");
-        }
+        Assert.False(
+            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ConnectionStrings__Default")),
+            "ConnectionStrings__Default must use the dedicated application database role.");
         _client = factory.CreateClient();
     }
 
@@ -84,4 +86,118 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
         Assert.Equal("DENY", response.Headers.GetValues("X-Frame-Options").Single());
         Assert.Equal("no-referrer", response.Headers.GetValues("Referrer-Policy").Single());
     }
+    [Theory]
+    [InlineData("/api/v1/payroll?page=1&pageSize=25")]
+    [InlineData("/api/v1/payroll/employees")]
+    public async Task PayrollReadEndpoints_RequireAuthentication(string path)
+    {
+        var response = await _client.GetAsync(path);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PayrollCalculation_RequiresAuthentication()
+    {
+        var response = await _client.PostAsJsonAsync("/api/v1/payroll/calculate", new
+        {
+            employeeId = Guid.NewGuid(), year = 2026, month = 12,
+            monthlyBasic = 30000m, paidDays = 30, payableDays = 30,
+            currency = "INR", reference = "TEST-2026-12", components = Array.Empty<object>()
+        });
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PayrollPublication_RequiresAuthentication()
+    {
+        var response = await _client.PostAsync($"/api/v1/payroll/{Guid.NewGuid()}/publish", content: null);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/api/v1/payroll?page=1&pageSize=25")]
+    [InlineData("/api/v1/payroll/employees")]
+    public async Task PayrollReadEndpoints_RejectAuthenticatedUsersWithoutPermission(string path)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", CreateAccessToken(
+            new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString())));
+        var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PayrollCalculation_RejectsAuthenticatedUsersWithoutPermission()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/payroll/calculate")
+        {
+            Content = JsonContent.Create(new
+            {
+                employeeId = Guid.NewGuid(), year = 2026, month = 12,
+                monthlyBasic = 30000m, paidDays = 30, payableDays = 30,
+                currency = "INR", reference = "TEST-2026-12", components = Array.Empty<object>()
+            })
+        };
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", CreateAccessToken(
+            new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString())));
+        var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PayrollPublication_RejectsAuthenticatedUsersWithoutPermission()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/payroll/{Guid.NewGuid()}/publish")
+        {
+            Content = JsonContent.Create(new { })
+        };
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", CreateAccessToken(
+            new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString())));
+        var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+
+    [Fact]
+    public async Task OnboardingOwnerVerification_RequiresEntraAuthentication()
+    {
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/onboarding/applications/{Guid.NewGuid()}/verify-owner", new { });
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/v1/platform/onboarding/applications")]
+    [InlineData("POST", "/api/v1/platform/onboarding/applications/00000000-0000-0000-0000-000000000001/approve")]
+    [InlineData("POST", "/api/v1/platform/onboarding/applications/00000000-0000-0000-0000-000000000001/reject")]
+    public async Task PlatformOnboardingReview_RequiresPlatformAdminAuthentication(string method, string path)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(method), path)
+        {
+            Content = method == "POST"
+                ? JsonContent.Create(new { reason = "test", tenantCode = "TEST", branchName = "Main", branchCode = "MAIN", timeZoneId = "UTC", employeeCode = "OWN-001" })
+                : null
+        };
+        var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PlatformUsage_RequiresPlatformAdminAuthentication()
+    {
+        var response = await _client.GetAsync("/api/v1/platform/usage");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    private static string CreateAccessToken(params Claim[] claims)
+    {
+        const string signingKey = "integration-tests-only-signing-key-at-least-32-bytes";
+        var credentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)), SecurityAlgorithms.HmacSha256);
+        var token = new JwtSecurityToken(
+            issuer: "AurqythGuard", audience: "AurqythGuardClients", claims: claims,
+            notBefore: DateTime.UtcNow.AddMinutes(-1), expires: DateTime.UtcNow.AddMinutes(5),
+            signingCredentials: credentials);
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+
 }

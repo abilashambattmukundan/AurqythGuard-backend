@@ -14,8 +14,8 @@ DECLARE
 BEGIN
     SELECT * INTO app_role FROM pg_roles WHERE rolname = 'aurqythguard_app';
     IF NOT FOUND THEN RAISE EXCEPTION 'Required role aurqythguard_app does not exist.'; END IF;
-    IF app_role.rolsuper OR app_role.rolbypassrls OR app_role.rolcreatedb OR app_role.rolcreaterole THEN
-        RAISE EXCEPTION 'aurqythguard_app must be NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE.';
+    IF NOT app_role.rolcanlogin OR app_role.rolsuper OR app_role.rolbypassrls OR app_role.rolcreatedb OR app_role.rolcreaterole OR app_role.rolinherit THEN
+        RAISE EXCEPTION 'aurqythguard_app must be LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT.';
     END IF;
 
     SELECT * INTO worker_role FROM pg_roles WHERE rolname = 'aurqythguard_worker';
@@ -25,7 +25,7 @@ BEGIN
     END IF;
 
     SELECT * INTO platform_role FROM pg_roles WHERE rolname = 'aurqythguard_platform';
-    IF NOT FOUND THEN RAISE EXCEPTION 'Provision aurqythguard_platform as a separate NOINHERIT NOBYPASSRLS role before applying migration 018.'; END IF;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Provision aurqythguard_platform as a separate NOINHERIT NOBYPASSRLS role before applying migration 021.'; END IF;
     IF platform_role.rolsuper OR platform_role.rolbypassrls OR platform_role.rolcreatedb OR platform_role.rolcreaterole OR platform_role.rolinherit OR NOT platform_role.rolcanlogin THEN
         RAISE EXCEPTION 'aurqythguard_platform must be LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT.';
     END IF;
@@ -37,6 +37,20 @@ BEGIN
        OR pg_has_role('aurqythguard_app', 'aurqythguard_worker', 'MEMBER')
        OR pg_has_role('aurqythguard_worker', 'aurqythguard_app', 'MEMBER') THEN
         RAISE EXCEPTION 'API, worker and platform roles must not be members of one another.';
+    END IF;
+
+    -- A runtime login must not inherit privileges from any other database role.
+    -- NOINHERIT alone is not enough protection against accidental SET ROLE paths.
+    IF EXISTS (
+        SELECT 1
+        FROM pg_auth_members membership
+        WHERE membership.member IN (
+            app_role.oid,
+            worker_role.oid,
+            platform_role.oid
+        )
+    ) THEN
+        RAISE EXCEPTION 'Runtime roles must not be members of any other PostgreSQL role.';
     END IF;
 
     SELECT count(*) INTO tenant_table_count

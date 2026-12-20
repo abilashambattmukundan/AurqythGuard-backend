@@ -25,7 +25,7 @@ public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, INotif
     private async Task ProcessBatch(CancellationToken ct)
     {
         using var scope = scopes.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var db = scope.ServiceProvider.GetRequiredService<NotificationWorkerDbContext>();
         var sender = scope.ServiceProvider.GetRequiredService<INotificationSender>();
         List<NotificationOutbox> batch;
         await using (var transaction = await db.Database.BeginTransactionAsync(ct))
