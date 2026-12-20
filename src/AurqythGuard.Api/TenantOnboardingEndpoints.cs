@@ -14,7 +14,7 @@ public static class TenantOnboardingEndpoints
     public static IEndpointRouteBuilder MapTenantOnboardingEndpoints(this IEndpointRouteBuilder app)
     {
         var publicGroup = app.MapGroup("/api/v1/onboarding");
-        publicGroup.MapGet("/plans", ListPublicPlans);
+        publicGroup.MapGet("/plans", ListPublicPlans).RequireRateLimiting("public-plans");
         publicGroup.MapPost("/companies", SubmitApplication).RequireRateLimiting("auth");
         publicGroup.MapPost("/applications/{applicationId:guid}/verify-owner", VerifyOwner).RequireAuthorization("entra-admin").RequireRateLimiting("auth");
 
