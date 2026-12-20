@@ -86,6 +86,13 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
     }
 
     [Fact]
+    public async Task PayrollEmployeeLookup_RequiresPayrollManagementPermission()
+    {
+        var response = await _client.GetAsync("/api/v1/payroll/employees");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
     public async Task PayrollRegister_RequiresPayrollManagementPermission()
     {
         var response = await _client.GetAsync("/api/v1/payroll?page=1&pageSize=25");
