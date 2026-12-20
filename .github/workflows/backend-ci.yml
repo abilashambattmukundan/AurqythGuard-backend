@@ -1,4 +1,4 @@
-name: Backend CI # customer refresh session validation and tests
+name: Backend CI # customer refresh session validation and tests v2
 on:
   push:
     branches: [main, development/backend-foundation, integration/complete-contract-gap-closure]
