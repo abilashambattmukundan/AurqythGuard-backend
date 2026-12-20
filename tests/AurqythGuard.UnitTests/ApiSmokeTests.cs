@@ -1,6 +1,10 @@
 using System.Net.Http.Json;
 using System.Net;
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Text;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.IdentityModel.Tokens;
 
 namespace AurqythGuard.UnitTests;
 
@@ -90,6 +94,57 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
     {
         var response = await _client.GetAsync("/api/v1/payroll/employees");
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+
+    [Fact]
+    public async Task PayrollEmployeeLookup_WithPayrollPermission_AllowsTenantScopedRequest()
+    {
+        var tenantId = Guid.NewGuid();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/payroll/employees");
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer", CreateAccessToken(
+                new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
+                new Claim("tenant_id", tenantId.ToString()),
+                new Claim("permission", "payroll.manage"),
+                new Claim("permission", "branch.access.all")));
+
+        var response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("\"items\"", body);
+        Assert.Contains("\"total\":0", body);
+    }
+
+    [Fact]
+    public async Task PayrollEmployeeLookup_AuthenticatedWithoutPermission_IsForbidden()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/payroll/employees");
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer", CreateAccessToken(
+                new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
+                new Claim("tenant_id", Guid.NewGuid().ToString())));
+
+        var response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    private static string CreateAccessToken(params Claim[] claims)
+    {
+        const string signingKey = "integration-tests-only-signing-key-at-least-32-bytes";
+        var credentials = new SigningCredentials(
+            new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)),
+            SecurityAlgorithms.HmacSha256);
+        var token = new JwtSecurityToken(
+            issuer: "AurqythGuard",
+            audience: "AurqythGuardClients",
+            claims: claims,
+            notBefore: DateTime.UtcNow.AddMinutes(-1),
+            expires: DateTime.UtcNow.AddMinutes(5),
+            signingCredentials: credentials);
+        return new JwtSecurityTokenHandler().WriteToken(token);
     }
 
     [Fact]
