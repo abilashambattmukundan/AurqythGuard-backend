@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using System.Net;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading.RateLimiting;
 using AurqythGuard.Api;
@@ -88,20 +89,24 @@ var authentication = builder.Services.AddAuthentication(options =>
     options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
     options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
 });
-if (Encoding.UTF8.GetByteCount(jwt.SigningKey) >= 32)
+// Always register the default bearer handler. In non-production environments where
+// no signing key is configured, use an ephemeral key so anonymous requests receive
+// a normal 401 challenge instead of an authentication-handler 500. Production
+// startup validation above still requires the configured persistent signing key.
+var effectiveSigningKey = Encoding.UTF8.GetByteCount(jwt.SigningKey) >= 32
+    ? jwt.SigningKey
+    : Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+authentication.AddJwtBearer(JwtBearerDefaults.AuthenticationScheme, options =>
 {
-    authentication.AddJwtBearer(JwtBearerDefaults.AuthenticationScheme, options =>
+    options.TokenValidationParameters = new TokenValidationParameters
     {
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidateIssuer = true, ValidIssuer = jwt.Issuer,
-            ValidateAudience = true, ValidAudience = jwt.Audience,
-            ValidateIssuerSigningKey = true, IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.SigningKey)),
-            ValidateLifetime = true, ClockSkew = TimeSpan.FromSeconds(30),
-            NameClaimType = ClaimTypes.NameIdentifier, RoleClaimType = ClaimTypes.Role
-        };
-    });
-}
+        ValidateIssuer = true, ValidIssuer = jwt.Issuer,
+        ValidateAudience = true, ValidAudience = jwt.Audience,
+        ValidateIssuerSigningKey = true, IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(effectiveSigningKey)),
+        ValidateLifetime = true, ClockSkew = TimeSpan.FromSeconds(30),
+        NameClaimType = ClaimTypes.NameIdentifier, RoleClaimType = ClaimTypes.Role
+    };
+});
 var entraTenantId = builder.Configuration["Entra:TenantId"] ?? "organizations";
 var entraApiClientId = builder.Configuration["Entra:ApiClientId"] ?? "missing-client-id";
 authentication.AddJwtBearer("Entra", options =>
