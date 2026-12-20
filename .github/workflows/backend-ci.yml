@@ -1,7 +1,7 @@
 name: Backend CI # customer refresh session validation and tests v2
 on:
   push:
-    branches: [main, development/backend-foundation, integration/complete-contract-gap-closure]
+    branches: [main, development/backend-foundation, integration/complete-contract-gap-closure, feature/payroll-register-publish-api]
   pull_request:
     branches: [main, integration/complete-contract-gap-closure]
   workflow_dispatch:
