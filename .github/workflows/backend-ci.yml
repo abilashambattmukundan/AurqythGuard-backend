@@ -3,7 +3,7 @@ on:
   push:
     branches: [main, development/backend-foundation, integration/complete-contract-gap-closure]
   pull_request:
-    branches: [main]
+    branches: [main, integration/complete-contract-gap-closure]
   workflow_dispatch:
 permissions:
   contents: read
