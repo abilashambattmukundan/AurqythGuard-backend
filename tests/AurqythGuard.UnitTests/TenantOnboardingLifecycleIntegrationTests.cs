@@ -45,7 +45,6 @@ public sealed class TenantOnboardingLifecycleIntegrationTests : IClassFixture<We
             {
                 options.Authority = null;
                 options.MetadataAddress = null;
-                options.ConfigurationManager = null;
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
                     ValidateIssuer = true,
