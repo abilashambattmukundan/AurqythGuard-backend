@@ -188,7 +188,13 @@ public static class Endpoints
         if(employee is null)return Results.NotFound();
         var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, employee.BranchId, ct);
         if (!branchScope.Allowed) return Results.NotFound();
+        if (request.CustomerId is Guid customerId)
+        {
+            var customer = await db.Customers.AsNoTracking().FirstOrDefaultAsync(x => x.Id == customerId && x.TenantId == actor.TenantId && x.Status == AurqythGuard.Domain.Customers.CustomerStatus.Active, ct);
+            if (customer is null || customer.BranchId != employee.BranchId) return Results.BadRequest(new ApiError("invalid_customer", "The customer must be active and belong to the employee branch.", http.TraceIdentifier));
+        }
         var visit=new Visit(actor.TenantId.Value,employee.Id,request.Title,request.PlannedAt);
+        if (request.CustomerId is Guid linkedCustomerId) visit.AssignCustomer(linkedCustomerId);
         db.Visits.Add(visit); await db.SaveChangesAsync(ct);
         await audit.WriteAsync(actor.TenantId.Value,actor.UserId,"visit.created","visit",visit.Id.ToString(),http.TraceIdentifier,ct);
         return Results.Created($"/api/v1/visits/{visit.Id}",new {visit.Id,visit.Title,visit.PlannedAt,State=visit.State.ToString()});
@@ -1430,7 +1436,7 @@ public static class Endpoints
                           join employee in db.Employees.AsNoTracking() on new { visit.TenantId, visit.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
                           where visit.TenantId == actor.TenantId && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(employee.BranchId))
                           orderby visit.PlannedAt descending
-                          select new { id = visit.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, title = visit.Title, plannedAt = visit.PlannedAt, status = visit.State.ToString() }).Take(500).ToListAsync(ct);
+                          select new { id = visit.Id, employeeId = employee.Id, employeeName = employee.FirstName + " " + employee.LastName, customerId = visit.CustomerId, title = visit.Title, plannedAt = visit.PlannedAt, status = visit.State.ToString() }).Take(500).ToListAsync(ct);
         return Results.Ok(new { items = rows });
     }
 
