@@ -1,5 +1,6 @@
 using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Domain.Customers;
+using AurqythGuard.Domain.Operations;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -70,7 +71,7 @@ public static class CustomerPortalEndpoints
         var visits = db.Visits.AsNoTracking().Where(x => x.TenantId == tenantId && x.CustomerId == customerId);
         var total = await visits.CountAsync(ct);
         var upcoming = await visits.CountAsync(x => x.PlannedAt >= DateTimeOffset.UtcNow &&
-            (x.State == Domain.Operations.VisitState.Planned || x.State == Domain.Operations.VisitState.Started), ct);
+            (x.State == VisitState.Planned || x.State == Domain.Operations.VisitState.Started), ct);
         var completed = await visits.CountAsync(x => x.State == Domain.Operations.VisitState.Completed, ct);
         return Results.Ok(new { totalVisits = total, upcomingVisits = upcoming, completedVisits = completed });
     }
