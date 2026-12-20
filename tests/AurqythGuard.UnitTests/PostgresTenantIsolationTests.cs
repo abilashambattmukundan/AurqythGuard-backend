@@ -135,7 +135,11 @@ public sealed class PostgresTenantIsolationTests
         Assert.False(string.IsNullOrWhiteSpace(platformConnectionString));
 
         await AssertTableAccessDenied(appConnectionString, "public.platform_audit_entries");
+        await AssertTableAccessDenied(appConnectionString, "public.billing_payments");
+        await AssertTableAccessDenied(appConnectionString, "public.razorpay_payment_orders");
+        await AssertTableAccessDenied(appConnectionString, "public.razorpay_webhook_events");
         await AssertTableAccessDenied(workerConnectionString!, "public.employees");
+        await AssertTableAccessDenied(workerConnectionString!, "public.razorpay_webhook_events");
         await AssertTableAccessDenied(platformConnectionString!, "public.attendance_records");
     }
 
@@ -304,7 +308,7 @@ public sealed class PostgresTenantIsolationTests
                         'roles', 'employee_employment_events', 'user_roles',
                         'role_permissions', 'tenants', 'permissions',
                         'subscription_plans', 'platform_audit_entries', 'tenant_onboarding_applications',
-                        'support_tickets', 'support_ticket_messages', 'billing_invoices', 'billing_payments'
+                        'support_tickets', 'support_ticket_messages', 'billing_invoices', 'billing_payments', 'razorpay_payment_orders', 'razorpay_webhook_events'
                     ))
             )
             ORDER BY role_name, relation_name;
