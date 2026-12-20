@@ -28,7 +28,7 @@
 - MFA TOTP secrets rely on a persisted Data Protection key ring; configure encryption at rest/KMS and shared key storage for multiple replicas.
 - The generic notification webhook requires a trusted receiver that verifies signatures and handles FCM/APNs/email/SMS provider credentials, delivery receipts and privacy-safe payload rendering.
 - Local document storage is single-node only. Multi-node production needs private object storage, malware scanning, retention/deletion policy and encrypted backups.
-- PostgreSQL row-level security is not enabled yet. Tenant boundaries currently rely on explicit tenant-scoped application queries and require broader adversarial cross-tenant integration tests.
+- PostgreSQL row-level security is enabled by migration 021 across the tenant-owned tables, with separately scoped worker and platform policies. This does not replace application authorization; staging must still run adversarial cross-tenant integration tests using the actual `aurqythguard_app`, `aurqythguard_worker` and `aurqythguard_platform` roles.
 - Audit writes cover key workflows but must be expanded to every privileged mutation, identity/security event and administrative read where policy requires.
 - The SQL schema is still an initial idempotent script, not a versioned migration runner. Test upgrades against existing data before production.
 - Configure a real TLS reverse proxy, trusted proxy IPs, secret manager, encrypted backups, observability, restore drills, load testing and penetration testing.

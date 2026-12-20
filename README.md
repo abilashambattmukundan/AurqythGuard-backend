@@ -24,7 +24,7 @@ The exact routes and access policies are documented in [docs/API_ENDPOINTS.md](d
 The backend does not yet provide complete customer verification/CRM, route and territory management, attendance/schedule exception management, full HR lifecycle and support workflows, statutory payroll calculations and payslip generation, document signing and retention, notification inbox/delivery receipts, reporting/export, fraud investigations, or platform-wide tenant/subscription administration.
 
 Production release gates remain open:
-1. PostgreSQL row-level security and adversarial tenant-isolation tests.
+1. Adversarial PostgreSQL tenant-isolation tests using the actual non-owner API, worker and platform roles (RLS policies are introduced by migration 021).
 2. Versioned automated database migrations and tested upgrades/rollback.
 3. Private multi-node object storage, malware scanning, retention and deletion controls.
 4. Configured real notification providers and delivery receipts.
