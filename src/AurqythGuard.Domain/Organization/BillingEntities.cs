@@ -10,19 +10,20 @@ public sealed class BillingInvoice : Entity
     private BillingInvoice() { }
 
     public BillingInvoice(Guid tenantId, Guid subscriptionId, string invoiceNumber, string currency,
-        string description, decimal subtotal, decimal taxAmount, DateTimeOffset issuedAt, DateTimeOffset dueAt)
+        string description, decimal subtotal, decimal taxAmount, string idempotencyKeyHash, DateTimeOffset issuedAt, DateTimeOffset dueAt)
     {
         if (tenantId == Guid.Empty || subscriptionId == Guid.Empty) throw new ArgumentException("Tenant and subscription are required.");
         if (string.IsNullOrWhiteSpace(invoiceNumber) || invoiceNumber.Trim().Length > 48) throw new ArgumentException("Invoice number is required.");
         if (string.IsNullOrWhiteSpace(currency) || currency.Trim().Length != 3) throw new ArgumentException("Currency must be a three-letter code.");
         if (string.IsNullOrWhiteSpace(description) || description.Trim().Length > 500) throw new ArgumentException("Invoice description is required.");
         if (subtotal < 0 || taxAmount < 0) throw new ArgumentOutOfRangeException(nameof(subtotal));
+        if (string.IsNullOrWhiteSpace(idempotencyKeyHash) || idempotencyKeyHash.Length != 64) throw new ArgumentException("A SHA-256 idempotency key hash is required.");
         if (dueAt <= issuedAt) throw new ArgumentException("Invoice due date must be after issue date.");
         TenantId = tenantId; SubscriptionId = subscriptionId; InvoiceNumber = invoiceNumber.Trim();
         Currency = currency.Trim().ToUpperInvariant(); Description = description.Trim();
         Subtotal = decimal.Round(subtotal, 2, MidpointRounding.AwayFromZero);
         TaxAmount = decimal.Round(taxAmount, 2, MidpointRounding.AwayFromZero);
-        Total = Subtotal + TaxAmount; IssuedAt = issuedAt; DueAt = dueAt;
+        Total = Subtotal + TaxAmount; IdempotencyKeyHash = idempotencyKeyHash; IssuedAt = issuedAt; DueAt = dueAt;
         Status = BillingInvoiceStatus.Issued;
     }
 
@@ -34,6 +35,7 @@ public sealed class BillingInvoice : Entity
     public decimal Subtotal { get; private set; }
     public decimal TaxAmount { get; private set; }
     public decimal Total { get; private set; }
+    public string IdempotencyKeyHash { get; private set; } = "";
     public decimal PaidAmount { get; private set; }
     public DateTimeOffset IssuedAt { get; private set; }
     public DateTimeOffset DueAt { get; private set; }
@@ -57,7 +59,7 @@ public sealed class BillingInvoice : Entity
 
     public void MarkOverdue(DateTimeOffset now)
     {
-        if (Status is BillingInvoiceStatus.Issued or BillingInvoiceStatus.PartiallyPaid && DueAt < now)
+        if ((Status is BillingInvoiceStatus.Issued or BillingInvoiceStatus.PartiallyPaid) && DueAt < now)
         { Status = BillingInvoiceStatus.Overdue; Touch(); }
     }
 
