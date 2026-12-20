@@ -303,7 +303,8 @@ public sealed class PostgresTenantIsolationTests
                         'tenant_subscriptions', 'branches', 'employees', 'users',
                         'roles', 'employee_employment_events', 'user_roles',
                         'role_permissions', 'tenants', 'permissions',
-                        'subscription_plans', 'platform_audit_entries', 'tenant_onboarding_applications'
+                        'subscription_plans', 'platform_audit_entries', 'tenant_onboarding_applications',
+                        'support_tickets', 'support_ticket_messages'
                     ))
             )
             ORDER BY role_name, relation_name;
