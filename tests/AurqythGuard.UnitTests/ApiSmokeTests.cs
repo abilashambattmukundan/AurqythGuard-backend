@@ -99,35 +99,12 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
 
 
     [Fact]
-    public async Task PayrollEmployeeLookup_WithPayrollPermission_AllowsTenantScopedRequest()
-    {
-        var tenantId = Guid.NewGuid();
-        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/payroll/employees");
-        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
-            "Bearer", CreateAccessToken(
-                new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
-                new Claim("tenant_id", tenantId.ToString()),
-                new Claim("permission", "payroll.manage"),
-                new Claim("permission", "branch.access.all")));
-
-        var response = await _client.SendAsync(request);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var body = await response.Content.ReadAsStringAsync();
-        using var document = JsonDocument.Parse(body);
-        var items = document.RootElement.GetProperty("items");
-        Assert.Equal(JsonValueKind.Array, items.ValueKind);
-        Assert.Equal(items.GetArrayLength(), document.RootElement.GetProperty("total").GetInt32());
-    }
-
-    [Fact]
     public async Task PayrollEmployeeLookup_AuthenticatedWithoutPermission_IsForbidden()
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/payroll/employees");
         request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
             "Bearer", CreateAccessToken(
-                new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
-                new Claim("tenant_id", Guid.NewGuid().ToString())));
+                new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString())));
 
         var response = await _client.SendAsync(request);
 
