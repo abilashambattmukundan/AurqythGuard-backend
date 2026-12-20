@@ -119,6 +119,10 @@ public static class TenantOnboardingEndpoints
         try
         {
             application.VerifyOwner(entraTenantId!, entraObjectId!);
+            db.PlatformAuditEntries.Add(new PlatformAuditEntry(entraTenantId!, entraObjectId!,
+                "tenant_onboarding.owner_verified", "tenant_onboarding_application", application.Id.ToString(),
+                System.Text.Json.JsonSerializer.Serialize(new { application.OwnerEmail }),
+                http.TraceIdentifier));
             await db.SaveChangesAsync(ct);
         }
         catch (InvalidOperationException)
@@ -285,6 +289,10 @@ public static class TenantOnboardingEndpoints
         try
         {
             application.Reject(reviewerTenantId, reviewerObjectId, request.Reason);
+            db.PlatformAuditEntries.Add(new PlatformAuditEntry(reviewerTenantId, reviewerObjectId,
+                "tenant_onboarding.rejected", "tenant_onboarding_application", application.Id.ToString(),
+                System.Text.Json.JsonSerializer.Serialize(new { application.OwnerEmail, request.Reason }),
+                http.TraceIdentifier));
             await db.SaveChangesAsync(ct);
         }
         catch (InvalidOperationException)
