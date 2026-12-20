@@ -178,6 +178,7 @@ app.UseExceptionHandler(handler => handler.Run(async context =>
 {
     var exception = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
     app.Logger.LogError(exception, "Unhandled API exception. TraceId: {TraceId}", context.TraceIdentifier);
+    if (exception is not null) Console.Error.WriteLine($"Unhandled API exception [{context.TraceIdentifier}]: {exception}");
     context.Response.StatusCode = StatusCodes.Status500InternalServerError;
     context.Response.ContentType = "application/problem+json";
     var detail = app.Environment.IsDevelopment() ? exception?.ToString() : null;
