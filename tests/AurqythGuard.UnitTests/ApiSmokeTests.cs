@@ -84,7 +84,6 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
         Assert.Equal("DENY", response.Headers.GetValues("X-Frame-Options").Single());
         Assert.Equal("no-referrer", response.Headers.GetValues("Referrer-Policy").Single());
     }
-}
 
     [Fact]
     public async Task PayrollRegister_RequiresPayrollManagementPermission()
