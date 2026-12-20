@@ -231,6 +231,7 @@ app.MapNotificationEndpoints();
 app.MapReportingEndpoints();
 app.MapBranchAccessEndpoints();
 app.MapTenantSubscriptionEndpoints();
+app.MapTenantOnboardingEndpoints();
 app.MapAttendanceExceptionEndpoints();
 app.Run();
 
