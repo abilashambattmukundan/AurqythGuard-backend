@@ -110,6 +110,9 @@ builder.Services.AddCors(options =>
 });
 builder.Services.AddAuthorization(options =>
 {
+    options.AddPolicy("customer-portal", policy => policy.RequireAuthenticatedUser()
+        .RequireClaim("customer_portal", "true")
+        .RequireClaim("customer_id"));
     options.AddPolicy("entra-admin", policy => policy.AddAuthenticationSchemes("Entra").RequireAuthenticatedUser().RequireClaim("oid").RequireClaim("tid").RequireAssertion(context => context.User.FindFirst("scp")?.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("access_as_user", StringComparer.Ordinal) == true));
     var platformAdminIds = builder.Configuration.GetSection("PlatformAdmin:EntraObjectIds").Get<string[]>() ?? Array.Empty<string>();
     options.AddPolicy("platform-admin", policy => policy.AddAuthenticationSchemes("Entra").RequireAuthenticatedUser().RequireClaim("oid").RequireClaim("tid").RequireAssertion(context =>
@@ -201,6 +204,7 @@ app.MapScheduleExceptionEndpoints();
 app.MapWorkModePolicyEndpoints();
 app.MapCrmLeadEndpoints();
 app.MapCustomerVerificationEndpoints();
+app.MapCustomerPortalEndpoints();
 app.MapCrmCampaignEndpoints();
 app.MapRoutePlanningEndpoints();
 app.MapHrLifecycleEndpoints();
