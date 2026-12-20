@@ -17,11 +17,9 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
         Environment.SetEnvironmentVariable("Jwt__SigningKey", "integration-tests-only-signing-key-at-least-32-bytes");
         Environment.SetEnvironmentVariable("Jwt__Issuer", "AurqythGuard");
         Environment.SetEnvironmentVariable("Jwt__Audience", "AurqythGuardClients");
-        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ConnectionStrings__Default")))
-        {
-            Environment.SetEnvironmentVariable("ConnectionStrings__Default",
-                "Host=localhost;Port=5432;Database=aurqythguard;Username=aurqythguard;Password=ci-password");
-        }
+        Assert.False(
+            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ConnectionStrings__Default")),
+            "ConnectionStrings__Default must use the dedicated application database role.");
         _client = factory.CreateClient();
     }
 
