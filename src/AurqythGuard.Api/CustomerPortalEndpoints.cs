@@ -1,13 +1,21 @@
 using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Domain.Customers;
-using AurqythGuard.Domain.Operations;\nusing AurqythGuard.Domain.Notifications;\nusing AurqythGuard.Infrastructure.Notifications;\nusing System.Security.Cryptography;\nusing System.Text;\nusing System.Text.Json;\nusing Microsoft.AspNetCore.RateLimiting;
+using AurqythGuard.Domain.Operations;
+using AurqythGuard.Domain.Notifications;
+using AurqythGuard.Infrastructure.Notifications;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.RateLimiting;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
 namespace AurqythGuard.Api;
 
 public sealed record CustomerContactUpdateRequest(string FullName, string? Email, string? Phone);
-public sealed record CustomerVisitResponseRequest(string Message);\npublic sealed record CustomerVisitOtpRequest(string Channel);\npublic sealed record CustomerVisitOtpConfirmRequest(Guid ChallengeId, string Code);
+public sealed record CustomerVisitResponseRequest(string Message);
+public sealed record CustomerVisitOtpRequest(string Channel);
+public sealed record CustomerVisitOtpConfirmRequest(Guid ChallengeId, string Code);
 
 public static class CustomerPortalEndpoints
 {
@@ -18,7 +26,9 @@ public static class CustomerPortalEndpoints
         portal.MapPatch("/profile/contact", UpdateContact);
         portal.MapGet("/visits", GetVisits);
         portal.MapGet("/locations", GetLocations);
-        portal.MapGet("/summary", GetSummary);\n        portal.MapPost("/visits/{visitId:guid}/verification/otp", RequestVisitOtp).RequireRateLimiting("auth");\n        portal.MapPost("/visits/{visitId:guid}/verification/confirm-otp", ConfirmVisitOtp).RequireRateLimiting("auth");
+        portal.MapGet("/summary", GetSummary);
+        portal.MapPost("/visits/{visitId:guid}/verification/otp", RequestVisitOtp).RequireRateLimiting("auth");
+        portal.MapPost("/visits/{visitId:guid}/verification/confirm-otp", ConfirmVisitOtp).RequireRateLimiting("auth");
         portal.MapPost("/visits/{visitId:guid}/reject", (Guid visitId, CustomerVisitResponseRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct) =>
             RecordVisitResponse(visitId, request, CustomerVisitResponseType.Rejection, db, actor, audit, http, ct));
         portal.MapPost("/visits/{visitId:guid}/feedback", (Guid visitId, CustomerVisitResponseRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct) =>
