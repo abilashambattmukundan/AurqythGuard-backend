@@ -6,6 +6,7 @@ using AurqythGuard.Domain.Customers;
 using AurqythGuard.Domain.Notifications;
 using AurqythGuard.Infrastructure.Notifications;
 using AurqythGuard.Infrastructure.Persistence;
+using AurqythGuard.Infrastructure.Security;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
@@ -145,6 +146,13 @@ public static class CustomerSelfServiceEndpoints
         }
 
         customerAccount.MarkContactVerified(channel, challenge.VerifiedAt!.Value);
+        var now = DateTimeOffset.UtcNow;
+        var rawRefreshToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64)).TrimEnd('=').Replace('+','-').Replace('/','_');
+        var refreshExpiry = now.AddDays(30);
+        db.CustomerRefreshTokens.Add(new CustomerRefreshToken(challenge.TenantId, challenge.CustomerId,
+            SessionService.Hash(rawRefreshToken), refreshExpiry,
+            http.Request.Headers["X-Device-Id"].FirstOrDefault(), http.Request.Headers["User-Agent"].ToString(),
+            http.Connection.RemoteIpAddress?.ToString()));
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         try
         {
@@ -159,13 +167,25 @@ public static class CustomerSelfServiceEndpoints
             return Results.Conflict(new { code = "challenge_already_used" });
         }
 
+        var webClient = string.Equals(http.Request.Headers["X-Client-Type"].FirstOrDefault(), "web", StringComparison.OrdinalIgnoreCase);
+        if (webClient)
+        {
+            http.Response.Cookies.Append("aurqythguard.customer.refresh", rawRefreshToken, new CookieOptions
+            {
+                HttpOnly = true, Secure = http.Request.IsHttps,
+                SameSite = http.Request.IsHttps ? SameSiteMode.None : SameSiteMode.Lax,
+                Path = "/api/v1", Expires = refreshExpiry, IsEssential = true
+            });
+        }
         return Results.Ok(new
         {
             verified = true,
             customerId = challenge.CustomerId,
             accessToken = tokenService.CreateCustomerAccessToken(challenge.CustomerId, challenge.TenantId),
             tokenType = "Bearer",
-            expiresInSeconds = 900
+            expiresInSeconds = 900,
+            refreshToken = webClient ? null : rawRefreshToken,
+            refreshTokenExpiresAt = webClient ? null : refreshExpiry
         });
     }
 
