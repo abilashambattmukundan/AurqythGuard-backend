@@ -173,7 +173,7 @@ All employee routes below require an authenticated application session. Tenant a
 
 | Method | Route | Access / behavior |
 |---|---|---|
-| GET/POST | /mobile/{category} | Own employee workspace records; supported categories are route-plans, territory-assignments, campaigns, visit-evidence, support-tickets, notifications (read-only), document-signatures, onboarding, privacy-preferences, reimbursement-notes, daily-reports, activity and customer-discovery. |
+| GET/POST | /mobile/{category} | List own workspace records by category. Generic creation is limited to supported categories; notifications, document-signatures, privacy-preferences, visit-evidence and customer-verifications must use their dedicated secure workflows. |
 | PATCH | /mobile/{category}/{id} | Transition an owned workspace record through allowed lifecycle states. |
 | GET | /mobile/admin/{category} | List tenant workflow records; request.manage |
 | POST | /mobile/admin | Assign a supported workflow item to an active employee in the same tenant; request.manage |
@@ -190,7 +190,8 @@ All employee routes below require an authenticated application session. Tenant a
 | POST | /crm/leads/{leadId}/follow-ups/me | Create a follow-up for an assigned lead. |
 | POST | /customer-verifications/challenges | Create an expiring email-possession OTP challenge; rate limited. |
 | POST | /customer-verifications/{id}/verify | Verify a six-digit code; five-minute expiry, five attempts and single use. |
-| POST/GET | /visits/me/{visitId}/evidence | Upload evidence for an owned visit; download uses the /evidence/{evidenceId} suffix. |
+| POST | /visits/me/{visitId}/evidence | Upload PDF/JPEG/PNG evidence for an owned visit; max 15 MB. |
+| GET | /visits/me/{visitId}/evidence/{evidenceId} | Download evidence only when visit, document, tenant and employee ownership match. |
 | POST | /visits/me/{visitId}/location | Record explicit visit-start/complete GPS evidence after the matching visit state transition. |
 | POST | /expenses/me/{expenseId}/evidence | Upload a receipt for an owned expense claim. |
 | GET | /expenses/me/{expenseId}/evidence/{evidenceId} | Download a receipt only when claim, document, tenant and employee ownership match. |
