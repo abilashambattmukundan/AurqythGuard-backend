@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS razorpay_payment_orders (
 );
 CREATE INDEX IF NOT EXISTS ix_razorpay_orders_invoice_status
     ON razorpay_payment_orders(invoice_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_razorpay_orders_one_active_per_invoice
+    ON razorpay_payment_orders(invoice_id) WHERE status = 'Created';
 
 CREATE TABLE IF NOT EXISTS razorpay_webhook_events (
     id uuid PRIMARY KEY,
