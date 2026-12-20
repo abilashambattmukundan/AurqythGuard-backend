@@ -110,6 +110,26 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
     }
 
     [Fact]
+    public async Task PayrollCalculation_RejectsNonAlphabeticCurrencyBeforeDatabaseAccess()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/payroll/calculate")
+        {
+            Content = JsonContent.Create(new
+            {
+                employeeId = Guid.NewGuid(), year = 2026, month = 12,
+                monthlyBasic = 30000m, paidDays = 30, payableDays = 30,
+                currency = "12$", reference = "TEST-2026-12", components = Array.Empty<object>()
+            })
+        };
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", CreateAccessToken(
+            new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
+            new Claim("tenant_id", Guid.NewGuid().ToString()),
+            new Claim("permission", "payroll.manage")));
+        var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
     public async Task PayrollPublication_RequiresAuthentication()
     {
         var response = await _client.PostAsync($"/api/v1/payroll/{Guid.NewGuid()}/publish", content: null);
