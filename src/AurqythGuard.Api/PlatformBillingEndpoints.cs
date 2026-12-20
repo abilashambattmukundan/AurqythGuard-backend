@@ -16,8 +16,8 @@ public static class PlatformBillingEndpoints
         platform.MapGet("/invoices/{invoiceId:guid}", GetInvoice);
         platform.MapPost("/invoices/{invoiceId:guid}/void", VoidInvoice);
 
-        app.MapGet("/api/v1/billing/invoices", ListTenantInvoices).RequireAuthorization();
-        app.MapGet("/api/v1/billing/invoices/{invoiceId:guid}", GetTenantInvoice).RequireAuthorization();
+        app.MapGet("/api/v1/billing/invoices", ListTenantInvoices).RequireAuthorization("permission:tenant.manage");
+        app.MapGet("/api/v1/billing/invoices/{invoiceId:guid}", GetTenantInvoice).RequireAuthorization("permission:tenant.manage");
         return app;
     }
 
