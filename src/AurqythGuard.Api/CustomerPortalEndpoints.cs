@@ -1,13 +1,13 @@
 using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Domain.Customers;
-using AurqythGuard.Domain.Operations;
+using AurqythGuard.Domain.Operations;\nusing AurqythGuard.Domain.Notifications;\nusing AurqythGuard.Infrastructure.Notifications;\nusing System.Security.Cryptography;\nusing System.Text;\nusing System.Text.Json;\nusing Microsoft.AspNetCore.RateLimiting;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
 namespace AurqythGuard.Api;
 
 public sealed record CustomerContactUpdateRequest(string FullName, string? Email, string? Phone);
-public sealed record CustomerVisitResponseRequest(string Message);
+public sealed record CustomerVisitResponseRequest(string Message);\npublic sealed record CustomerVisitOtpRequest(string Channel);\npublic sealed record CustomerVisitOtpConfirmRequest(Guid ChallengeId, string Code);
 
 public static class CustomerPortalEndpoints
 {
@@ -18,7 +18,7 @@ public static class CustomerPortalEndpoints
         portal.MapPatch("/profile/contact", UpdateContact);
         portal.MapGet("/visits", GetVisits);
         portal.MapGet("/locations", GetLocations);
-        portal.MapGet("/summary", GetSummary);
+        portal.MapGet("/summary", GetSummary);\n        portal.MapPost("/visits/{visitId:guid}/verification/otp", RequestVisitOtp).RequireRateLimiting("auth");\n        portal.MapPost("/visits/{visitId:guid}/verification/confirm-otp", ConfirmVisitOtp).RequireRateLimiting("auth");
         portal.MapPost("/visits/{visitId:guid}/reject", (Guid visitId, CustomerVisitResponseRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct) =>
             RecordVisitResponse(visitId, request, CustomerVisitResponseType.Rejection, db, actor, audit, http, ct));
         portal.MapPost("/visits/{visitId:guid}/feedback", (Guid visitId, CustomerVisitResponseRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct) =>
@@ -28,6 +28,64 @@ public static class CustomerPortalEndpoints
         portal.MapGet("/visits/{visitId:guid}/responses", ListVisitResponses);
         return app;
     }
+
+    private static async Task<IResult> RequestVisitOtp(Guid visitId, CustomerVisitOtpRequest request, AppDbContext db,
+        ICurrentActor actor, IConfiguration configuration, INotificationPayloadProtector protector, CancellationToken ct)
+    {
+        if (actor.TenantId is not Guid tenantId || actor.CustomerId is not Guid customerId) return Results.Forbid();
+        var customer = await db.Customers.FirstOrDefaultAsync(x => x.Id==customerId && x.TenantId==tenantId && x.Status==CustomerStatus.Active, ct);
+        var visitExists = await db.Visits.AnyAsync(x => x.Id==visitId && x.TenantId==tenantId && x.CustomerId==customerId, ct);
+        if (customer is null || !visitExists) return Results.NotFound();
+        var channel = (request.Channel ?? "").Trim().ToLowerInvariant();
+        var destination = channel == "email" ? customer.Email : channel == "sms" ? customer.Phone : null;
+        if (string.IsNullOrWhiteSpace(destination)) return Results.BadRequest(new { code="contact_unavailable" });
+        var key = Encoding.UTF8.GetBytes(configuration["Jwt:SigningKey"] ?? "");
+        if (key.Length < 32) return Results.Problem("Customer verification is not configured.", statusCode:503);
+        var now = DateTimeOffset.UtcNow;
+        var recent = await db.CustomerVerificationChallenges.CountAsync(x => x.TenantId==tenantId && x.CustomerId==customerId && x.VisitId==visitId && x.Method==CustomerVerificationMethod.Otp && x.CreatedAt>=now.AddMinutes(-1), ct);
+        if (recent >= 3) return Results.StatusCode(429);
+        var previous = await db.CustomerVerificationChallenges.Where(x => x.TenantId==tenantId && x.CustomerId==customerId && x.VisitId==visitId && x.Method==CustomerVerificationMethod.Otp && x.State==CustomerVerificationState.Pending).ToListAsync(ct);
+        foreach (var item in previous) item.Revoke();
+        var challengeId = Guid.NewGuid();
+        var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
+        var expiry = now.AddMinutes(10);
+        var hash = Convert.ToHexString(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes($"{challengeId:N}:{code}")));
+        db.CustomerVerificationChallenges.Add(new CustomerVerificationChallenge(challengeId, tenantId, customerId, visitId, CustomerVerificationMethod.Otp, channel, hash, expiry));
+        var payload = JsonSerializer.Serialize(new { destination, code, challengeId, expiresAt=expiry, message=$"Your AurqythGuard visit confirmation code is {code}. It expires in 10 minutes." });
+        db.NotificationOutbox.Add(new NotificationOutbox(tenantId, null, channel, "customer-visit-verification-otp", protector.Protect(payload)));
+        await db.SaveChangesAsync(ct);
+        var masked = channel=="email" ? MaskEmail(destination) : MaskPhone(destination);
+        return Results.Accepted(value:new { challengeId, expiresAt=expiry, channel, maskedDestination=masked });
+    }
+
+    private static async Task<IResult> ConfirmVisitOtp(Guid visitId, CustomerVisitOtpConfirmRequest request, AppDbContext db,
+        ICurrentActor actor, IConfiguration configuration, AuditWriter audit, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is not Guid tenantId || actor.CustomerId is not Guid customerId) return Results.Forbid();
+        if (request.ChallengeId==Guid.Empty || string.IsNullOrWhiteSpace(request.Code) || request.Code.Length!=6 || request.Code.Any(x=>!char.IsAsciiDigit(x)))
+            return Results.BadRequest(new { code="invalid_verification" });
+        var challenge = await db.CustomerVerificationChallenges.FirstOrDefaultAsync(x => x.Id==request.ChallengeId && x.TenantId==tenantId && x.CustomerId==customerId && x.VisitId==visitId && x.Method==CustomerVerificationMethod.Otp, ct);
+        var key = Encoding.UTF8.GetBytes(configuration["Jwt:SigningKey"] ?? "");
+        if (challenge is null || key.Length<32) return Results.BadRequest(new { code="invalid_or_expired_challenge" });
+        var hash = Convert.ToHexString(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes($"{challenge.Id:N}:{request.Code}")));
+        if (!challenge.TryVerify(hash, DateTimeOffset.UtcNow))
+        {
+            try { await db.SaveChangesAsync(ct); } catch (DbUpdateConcurrencyException) { return Results.Conflict(new { code="challenge_already_used" }); }
+            return Results.BadRequest(new { code="invalid_or_expired_challenge" });
+        }
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await audit.WriteAsync(tenantId, null, "CustomerVisitVerified", "CustomerVisit", visitId.ToString(), http.TraceIdentifier, ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException) { await transaction.RollbackAsync(ct); return Results.Conflict(new { code="challenge_already_used" }); }
+        return Results.Ok(new { verified=true, visitId, verifiedAt=challenge.VerifiedAt });
+    }
+
+    private static string MaskEmail(string value) { var at=value.IndexOf('@'); return at<=1 ? "***"+(at>=0?value[at..]:"") : value[..1]+"***"+value[at..]; }
+    private static string MaskPhone(string value) => value.Length<4 ? "****" : new string('*', Math.Max(3,value.Length-4))+value[^4..];
 
     private static async Task<IResult> GetProfile(AppDbContext db, ICurrentActor actor, CancellationToken ct)
     {
