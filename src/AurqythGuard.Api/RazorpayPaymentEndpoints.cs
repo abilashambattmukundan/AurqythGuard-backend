@@ -118,10 +118,12 @@ public static class RazorpayPaymentEndpoints
             payment.GetProperty("currency").GetString() != order.Order.Currency)
             return Results.Conflict(new { code = "payment_not_captured_or_mismatched" });
 
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         var result = await CapturePayment(db, order.Order.RazorpayOrderId, request.PaymentId, order.Order.AmountMinor,
             order.Order.Currency, ct);
-        return result ? Results.Ok(new { status = "captured", paymentId = request.PaymentId }) :
-            Results.Conflict(new { code = "payment_reconciliation_conflict" });
+        if (!result) return Results.Conflict(new { code = "payment_reconciliation_conflict" });
+        await tx.CommitAsync(ct);
+        return Results.Ok(new { status = "captured", paymentId = request.PaymentId });
     }
 
     private static async Task<IResult> ListPayments(Guid invoiceId, PlatformDbContext db, ICurrentActor actor, CancellationToken ct)
@@ -223,6 +225,7 @@ public static class RazorpayPaymentEndpoints
     private static async Task<bool> CapturePayment(PlatformDbContext db, string orderId, string paymentId,
         long amountMinor, string currency, CancellationToken ct)
     {
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext({orderId}))", ct);
         var order = await db.RazorpayPaymentOrders.FirstOrDefaultAsync(x => x.RazorpayOrderId == orderId, ct);
         if (order is null || order.AmountMinor != amountMinor ||
             !string.Equals(order.Currency, currency, StringComparison.OrdinalIgnoreCase)) return false;
