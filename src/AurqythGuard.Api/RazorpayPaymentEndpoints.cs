@@ -227,7 +227,7 @@ public static class RazorpayPaymentEndpoints
             await tx.CommitAsync(ct);
             return Results.Ok(new { received = true, duplicate = false });
         }
-        catch (Exception ex) when (ex is InvalidOperationException or DbUpdateException or KeyNotFoundException or FormatException)
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or FormatException)
         {
             stored.MarkFailed(ex is InvalidOperationException ? "payment_reconciliation_conflict" : "webhook_processing_failed");
             await db.SaveChangesAsync(ct);
