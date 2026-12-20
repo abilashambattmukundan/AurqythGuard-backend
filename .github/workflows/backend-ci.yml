@@ -1,9 +1,9 @@
 name: Backend CI
 on:
   push:
-    branches: [main, development/backend-foundation, integration/complete-contract-gap-closure, feature/tenant-context-runtime-isolation]
+    branches: [main, development/backend-foundation, integration/complete-contract-gap-closure, feature/tenant-context-runtime-isolation, feature/secure-tenant-onboarding]
   pull_request:
-    branches: [main, integration/complete-contract-gap-closure]
+    branches: [main, integration/complete-contract-gap-closure, feature/tenant-context-runtime-isolation]
   workflow_dispatch:
 
 permissions:
@@ -107,6 +107,12 @@ jobs:
             test -f "$migration"
             PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
           done
+
+      - name: Apply PostgreSQL migration 022
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/022_tenant_onboarding_applications.sql
 
       - name: Restore with NuGet security audit
         run: dotnet restore AurqythGuard.sln
