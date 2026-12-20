@@ -13,10 +13,71 @@ public static class PayrollEndpoints
     public static IEndpointRouteBuilder MapPayrollEndpoints(this IEndpointRouteBuilder app)
     {
         var api = app.MapGroup("/api/v1/payroll");
+        api.MapGet("", List).RequireAuthorization("permission:payroll.manage");
+        api.MapGet("/employees", ListEmployees).RequireAuthorization("permission:payroll.manage");
         api.MapPost("/calculate", Calculate).RequireAuthorization("permission:payroll.manage");
+        api.MapPost("/{payrollId:guid}/publish", Publish).RequireAuthorization("permission:payroll.manage");
         api.MapGet("/{payrollId:guid}/breakdown", GetBreakdown).RequireAuthorization("permission:payroll.manage");
         api.MapGet("/me/{payrollId:guid}/breakdown", GetMyBreakdown).RequireAuthorization();
         return app;
+    }
+
+    private static async Task<IResult> ListEmployees(
+        AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, null, ct);
+        if (!scope.Allowed) return Results.Forbid();
+
+        var query = db.Employees.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.Status == EmploymentStatus.Active);
+        if (scope.AllowedBranchIds is not null)
+            query = query.Where(x => scope.AllowedBranchIds.Contains(x.BranchId));
+
+        var items = await query.OrderBy(x => x.FirstName).ThenBy(x => x.LastName).ThenBy(x => x.EmployeeCode)
+            .Select(x => new { x.Id, x.EmployeeCode, x.FirstName, x.LastName, fullName = (x.FirstName + " " + x.LastName).Trim() })
+            .ToListAsync(ct);
+        return Results.Ok(new { items, total = items.Count });
+    }
+
+    private static async Task<IResult> List(
+        int? year, int? month, int page, int pageSize,
+        AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        if (year is not null && year is < 2000 or > 2200)
+            return Results.BadRequest(new ApiError("invalid_period", "Payroll year is invalid.", null));
+        if (month is not null && month is < 1 or > 12)
+            return Results.BadRequest(new ApiError("invalid_period", "Payroll month is invalid.", null));
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize == 0 ? 50 : pageSize, 1, 100);
+
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, null, ct);
+        if (!scope.Allowed) return Results.Forbid();
+
+        var query = from payroll in db.PayrollRecords.AsNoTracking()
+                    join employee in db.Employees.AsNoTracking()
+                        on new { payroll.TenantId, payroll.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+                    where payroll.TenantId == actor.TenantId
+                    select new { payroll, employee.BranchId, employee.EmployeeCode, employee.FirstName, employee.LastName };
+        if (year.HasValue) query = query.Where(x => x.payroll.Year == year.Value);
+        if (month.HasValue) query = query.Where(x => x.payroll.Month == month.Value);
+        if (scope.AllowedBranchIds is not null)
+            query = query.Where(x => scope.AllowedBranchIds.Contains(x.BranchId));
+
+        var total = await query.CountAsync(ct);
+        var items = await query.OrderByDescending(x => x.payroll.Year).ThenByDescending(x => x.payroll.Month)
+            .ThenBy(x => x.EmployeeCode).ThenBy(x => x.payroll.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize)
+            .Select(x => new
+            {
+                x.payroll.Id, x.payroll.EmployeeId, employeeName = (x.FirstName + " " + x.LastName).Trim(),
+                x.payroll.Year, x.payroll.Month, x.payroll.GrossAmount, x.payroll.DeductionAmount,
+                x.payroll.NetAmount, x.payroll.Currency, x.payroll.Reference, x.payroll.State,
+                x.payroll.PublishedAt
+            }).ToListAsync(ct);
+        return Results.Ok(new { items, total, page, pageSize });
     }
 
     private static async Task<IResult> Calculate(
@@ -31,6 +92,7 @@ public static class PayrollEndpoints
         if (request.Year is < 2000 or > 2200 || request.Month is < 1 or > 12)
             return Results.BadRequest(new ApiError("invalid_period", "Payroll year or month is invalid.", null));
         if (string.IsNullOrWhiteSpace(request.Currency) || request.Currency.Trim().Length != 3 ||
+            !request.Currency.Trim().All(char.IsAsciiLetter) ||
             string.IsNullOrWhiteSpace(request.Reference) || request.Reference.Trim().Length > 120)
             return Results.BadRequest(new ApiError("invalid_payroll_metadata", "A three-letter currency and payroll reference are required.", null));
 
@@ -90,23 +152,42 @@ public static class PayrollEndpoints
         await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "payroll.calculated", "payroll", payroll.Id.ToString(), http.TraceIdentifier, ct);
         return Results.Created($"/api/v1/payroll/{payroll.Id}/breakdown", new
         {
-            payroll.Id,
-            payroll.EmployeeId,
-            payroll.Year,
-            payroll.Month,
-            payroll.Currency,
-            payroll.Reference,
-            payroll.State,
-            calculation.MonthlyBasic,
-            calculation.ProratedBasic,
-            calculation.PaidDays,
-            calculation.PayableDays,
-            calculation.GrossEarnings,
-            calculation.EmployeeDeductions,
-            calculation.EmployerContributions,
-            calculation.NetPay,
+            payroll.Id, payroll.EmployeeId, payroll.Year, payroll.Month, payroll.Currency,
+            payroll.Reference, payroll.State, calculation.MonthlyBasic, calculation.ProratedBasic,
+            calculation.PaidDays, calculation.PayableDays, calculation.GrossEarnings,
+            calculation.EmployeeDeductions, calculation.EmployerContributions, calculation.NetPay,
             lines = calculation.Lines
         });
+    }
+
+    private static async Task<IResult> Publish(
+        Guid payrollId, AppDbContext db, ICurrentActor actor, AuditWriter audit,
+        HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        var payroll = await db.PayrollRecords
+            .FirstOrDefaultAsync(x => x.Id == payrollId && x.TenantId == actor.TenantId, ct);
+        if (payroll is null) return Results.NotFound();
+        var branchId = await db.Employees.AsNoTracking()
+            .Where(x => x.Id == payroll.EmployeeId && x.TenantId == actor.TenantId)
+            .Select(x => (Guid?)x.BranchId).FirstOrDefaultAsync(ct);
+        if (branchId is null || !(await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, branchId, ct)).Allowed)
+            return Results.NotFound();
+        try
+        {
+            payroll.Publish();
+            await db.SaveChangesAsync(ct);
+        }
+        catch (InvalidOperationException)
+        {
+            return Results.Conflict(new ApiError("payroll_not_draft", "Only draft payroll records can be published.", null));
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Results.Conflict(new ApiError("payroll_concurrent_update", "The payroll record changed concurrently. Refresh and retry.", null));
+        }
+        await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "payroll.published", "payroll", payroll.Id.ToString(), http.TraceIdentifier, ct);
+        return Results.Ok(new { payroll.Id, payroll.State, payroll.PublishedAt });
     }
 
     private static async Task<IResult> GetBreakdown(
