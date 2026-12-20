@@ -28,7 +28,7 @@ public static class PlatformBillingEndpoints
         var size = Math.Clamp(pageSize ?? 25, 1, 100);
         var query = db.BillingInvoices.AsNoTracking();
         if (tenantId is Guid id) query = query.Where(x => x.TenantId == id);
-        if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<Domain.Organization.BillingInvoiceStatus>(status, true, out var parsed))
+        if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<AurqythGuard.Domain.Organization.BillingInvoiceStatus>(status, true, out var parsed))
             query = query.Where(x => x.Status == parsed);
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(x => x.IssuedAt).ThenByDescending(x => x.Id)
@@ -70,18 +70,18 @@ public static class PlatformBillingEndpoints
             .Join(db.SubscriptionPlans.AsNoTracking(), s => s.PlanId, p => p.Id,
                 (s, p) => new { Subscription = s, Plan = p }).FirstOrDefaultAsync(ct);
         if (subscription is null) return Results.NotFound(new { code = "subscription_not_found" });
-        if (subscription.Subscription.Status is Domain.Organization.TenantSubscriptionStatus.Cancelled or Domain.Organization.TenantSubscriptionStatus.Expired)
+        if (subscription.Subscription.Status is AurqythGuard.Domain.Organization.TenantSubscriptionStatus.Cancelled or AurqythGuard.Domain.Organization.TenantSubscriptionStatus.Expired)
             return Results.Conflict(new { code = "subscription_not_billable", message = "A cancelled or expired subscription cannot be invoiced." });
 
-        var subtotal = subscription.Subscription.BillingCycle == Domain.Organization.SubscriptionBillingCycle.Annual
+        var subtotal = subscription.Subscription.BillingCycle == AurqythGuard.Domain.Organization.SubscriptionBillingCycle.Annual
             ? subscription.Plan.AnnualPrice : subscription.Plan.MonthlyPrice;
         var now = DateTimeOffset.UtcNow;
         var number = $"AG-{now:yyyyMM}-{Guid.NewGuid():N}"[..24].ToUpperInvariant();
-        var invoice = new Domain.Organization.BillingInvoice(request.TenantId, subscription.Subscription.Id,
+        var invoice = new AurqythGuard.Domain.Organization.BillingInvoice(request.TenantId, subscription.Subscription.Id,
             number, subscription.Plan.Currency, $"{subscription.Plan.Name} subscription - {subscription.Subscription.BillingCycle}",
             subtotal, request.TaxAmount, keyHash, now, now.AddDays(request.DueDays));
         db.BillingInvoices.Add(invoice);
-        db.PlatformAuditEntries.Add(new Domain.Organization.PlatformAuditEntry(
+        db.PlatformAuditEntries.Add(new AurqythGuard.Domain.Organization.PlatformAuditEntry(
             http.User.FindFirst("tid")?.Value ?? throw new InvalidOperationException("Platform administrator tenant ID is missing."),
             http.User.FindFirst("oid")?.Value ?? throw new InvalidOperationException("Platform administrator object ID is missing."),
             "billing_invoice.issued", "billing_invoice", invoice.Id.ToString(),
@@ -122,7 +122,7 @@ public static class PlatformBillingEndpoints
         if (invoice is null) return Results.NotFound();
         try { invoice.Void(DateTimeOffset.UtcNow); }
         catch (InvalidOperationException ex) { return Results.Conflict(new { code = "invoice_cannot_be_voided", message = ex.Message }); }
-        db.PlatformAuditEntries.Add(new Domain.Organization.PlatformAuditEntry(
+        db.PlatformAuditEntries.Add(new AurqythGuard.Domain.Organization.PlatformAuditEntry(
             http.User.FindFirst("tid")?.Value ?? throw new InvalidOperationException("Platform administrator tenant ID is missing."),
             http.User.FindFirst("oid")?.Value ?? throw new InvalidOperationException("Platform administrator object ID is missing."),
             "billing_invoice.voided", "billing_invoice", invoice.Id.ToString(), "{}", http.TraceIdentifier));
