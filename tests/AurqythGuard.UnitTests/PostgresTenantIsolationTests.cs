@@ -244,6 +244,106 @@ public sealed class PostgresTenantIsolationTests
         }
     }
 
+
+    [Fact]
+    public async Task Runtime_roles_have_no_unexpected_public_table_or_sequence_privileges()
+    {
+        var setupConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__TestSetup");
+        if (string.IsNullOrWhiteSpace(setupConnectionString))
+            return;
+
+        await using var connection = new NpgsqlConnection(setupConnectionString);
+        await connection.OpenAsync();
+
+        await using (var command = new NpgsqlCommand("""
+            SELECT role_name, relation_name
+            FROM (
+                SELECT roles.role_name, c.relname AS relation_name,
+                       EXISTS (
+                           SELECT 1
+                           FROM pg_catalog.pg_attribute a
+                           WHERE a.attrelid = c.oid
+                             AND a.attname = 'tenant_id'
+                             AND NOT a.attisdropped
+                       ) AS is_tenant_table
+                FROM (VALUES
+                    ('aurqythguard_app'),
+                    ('aurqythguard_worker'),
+                    ('aurqythguard_platform')
+                ) AS roles(role_name)
+                CROSS JOIN pg_catalog.pg_class c
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'public'
+                  AND c.relkind IN ('r', 'p')
+                  AND (
+                      has_table_privilege(roles.role_name, c.oid, 'SELECT')
+                      OR has_table_privilege(roles.role_name, c.oid, 'INSERT')
+                      OR has_table_privilege(roles.role_name, c.oid, 'UPDATE')
+                      OR has_table_privilege(roles.role_name, c.oid, 'DELETE')
+                      OR has_table_privilege(roles.role_name, c.oid, 'TRUNCATE')
+                      OR has_table_privilege(roles.role_name, c.oid, 'REFERENCES')
+                      OR has_table_privilege(roles.role_name, c.oid, 'TRIGGER')
+                  )
+            ) privileges
+            WHERE NOT (
+                (role_name = 'aurqythguard_app' AND
+                    (is_tenant_table OR relation_name IN (
+                        'tenants', 'role_permissions', 'permissions', 'subscription_plans'
+                    )))
+                OR
+                (role_name = 'aurqythguard_worker' AND
+                    relation_name IN (
+                        'notification_outbox',
+                        'notification_delivery_receipts',
+                        'notification_inbox'
+                    ))
+                OR
+                (role_name = 'aurqythguard_platform' AND
+                    relation_name IN (
+                        'tenant_subscriptions', 'branches', 'employees', 'users',
+                        'roles', 'employee_employment_events', 'user_roles',
+                        'role_permissions', 'tenants', 'permissions',
+                        'subscription_plans', 'platform_audit_entries'
+                    ))
+            )
+            ORDER BY role_name, relation_name;
+            """, connection))
+        {
+            await using var reader = await command.ExecuteReaderAsync();
+            var unexpected = new List<string>();
+            while (await reader.ReadAsync())
+                unexpected.Add($"{reader.GetString(0)}: public.{reader.GetString(1)}");
+
+            Assert.Empty(unexpected);
+        }
+
+        await using (var command = new NpgsqlCommand("""
+            SELECT r.rolname, s.relname
+            FROM (VALUES
+                ('aurqythguard_app'),
+                ('aurqythguard_worker'),
+                ('aurqythguard_platform')
+            ) AS r(rolname)
+            CROSS JOIN pg_catalog.pg_class s
+            JOIN pg_catalog.pg_namespace n ON n.oid = s.relnamespace
+            WHERE n.nspname = 'public'
+              AND s.relkind = 'S'
+              AND (
+                  has_sequence_privilege(r.rolname, s.oid, 'USAGE')
+                  OR has_sequence_privilege(r.rolname, s.oid, 'SELECT')
+                  OR has_sequence_privilege(r.rolname, s.oid, 'UPDATE')
+              );
+            """, connection))
+        {
+            await using var reader = await command.ExecuteReaderAsync();
+            var unexpected = new List<string>();
+            while (await reader.ReadAsync())
+                unexpected.Add($"{reader.GetString(0)}: public.{reader.GetString(1)}");
+
+            Assert.Empty(unexpected);
+        }
+    }
+
     private static async Task AssertTableAccessDenied(string connectionString, string tableName)
     {
         await using var connection = new NpgsqlConnection(connectionString);
