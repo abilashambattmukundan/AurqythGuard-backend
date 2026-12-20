@@ -19,9 +19,6 @@ public sealed class JwtOptions
 
 public sealed class TokenService(JwtOptions options) : ITokenService
 {
-    // Preserve the original token-service contract for existing callers.
-    // Application authentication endpoints must use the overload below so
-    // their JWTs always carry a database-validated security stamp.
     public TokenPair Create(Guid userId, Guid tenantId, Guid employeeId,
         IEnumerable<string> roles, IEnumerable<string> permissions) =>
         CreateCore(userId, tenantId, employeeId, roles, permissions, null);
@@ -31,8 +28,31 @@ public sealed class TokenService(JwtOptions options) : ITokenService
     {
         if (string.IsNullOrWhiteSpace(securityStamp))
             throw new ArgumentException("A user security stamp is required.", nameof(securityStamp));
-
         return CreateCore(userId, tenantId, employeeId, roles, permissions, securityStamp);
+    }
+
+    public string CreateCustomerAccessToken(Guid customerId, Guid tenantId)
+    {
+        if (customerId == Guid.Empty || tenantId == Guid.Empty)
+            throw new ArgumentException("Customer and tenant identifiers are required.");
+        var keyBytes = Encoding.UTF8.GetBytes(options.SigningKey);
+        if (keyBytes.Length < 32)
+            throw new InvalidOperationException("JWT key must be at least 32 bytes.");
+        var now = DateTimeOffset.UtcNow;
+        var expiry = now.AddMinutes(Math.Clamp(options.AccessTokenMinutes, 1, 15));
+        var claims = new[]
+        {
+            new Claim(JwtRegisteredClaimNames.Sub, customerId.ToString()),
+            new Claim("tenant_id", tenantId.ToString()),
+            new Claim("customer_id", customerId.ToString()),
+            new Claim("customer_portal", "true"),
+            new Claim(ClaimTypes.Role, "Customer"),
+            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
+        };
+        var jwt = new JwtSecurityToken(options.Issuer, options.Audience, claims,
+            now.UtcDateTime, expiry.UtcDateTime,
+            new SigningCredentials(new SymmetricSecurityKey(keyBytes), SecurityAlgorithms.HmacSha256));
+        return new JwtSecurityTokenHandler().WriteToken(jwt);
     }
 
     private TokenPair CreateCore(Guid userId, Guid tenantId, Guid employeeId,
@@ -40,7 +60,6 @@ public sealed class TokenService(JwtOptions options) : ITokenService
     {
         if (Encoding.UTF8.GetByteCount(options.SigningKey) < 32)
             throw new InvalidOperationException("JWT key must be at least 32 bytes.");
-
         var now = DateTimeOffset.UtcNow;
         var expiry = now.AddMinutes(options.AccessTokenMinutes);
         var claims = new List<Claim>
@@ -52,10 +71,8 @@ public sealed class TokenService(JwtOptions options) : ITokenService
         };
         if (!string.IsNullOrWhiteSpace(securityStamp))
             claims.Add(new Claim("security_stamp", securityStamp));
-
         claims.AddRange(roles.Select(x => new Claim(ClaimTypes.Role, x)));
         claims.AddRange(permissions.Select(x => new Claim("permission", x)));
-
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(options.SigningKey));
         var jwt = new JwtSecurityToken(options.Issuer, options.Audience, claims,
             now.UtcDateTime, expiry.UtcDateTime,
