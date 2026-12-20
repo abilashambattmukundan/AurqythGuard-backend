@@ -35,3 +35,12 @@
 - Validate concurrency for QR redemption, invitation acceptance, password reset consumption and expense/payroll transitions with PostgreSQL race tests.
 
 Never store plaintext passwords, raw refresh tokens, raw reset/invitation tokens, MFA recovery codes, signing keys, enrollment secrets or provider credentials in source control or application logs.
+
+
+## Billing data isolation (migration 024)
+
+- `billing_invoices` is readable by the tenant API only under the current `app.tenant_id` RLS predicate. Tenant API credentials cannot create, update, void, or delete invoices.
+- `billing_invoices` and `billing_payments` are accessible to the separately credentialed platform role under explicit platform RLS policies. The platform role has no DELETE, TRUNCATE, REFERENCES, or TRIGGER privileges on either table.
+- `billing_payments` is not accessible to tenant API or notification worker roles. Provider payment references and failure details are not exposed in tenant invoice responses.
+- Invoice issuance requires a caller-supplied idempotency key; only its SHA-256 digest is persisted. A duplicate request returns the original invoice, and a key reused for another tenant/subscription is rejected.
+- No payment capture endpoint is exposed. A future payment gateway integration must verify provider webhook signatures and reconcile provider, payment reference, invoice, currency, amount, and event idempotency before updating invoice balances. Never trust browser callbacks as proof of payment.
