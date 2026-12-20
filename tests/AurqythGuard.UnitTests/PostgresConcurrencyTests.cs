@@ -52,7 +52,8 @@ public sealed class PostgresConcurrencyTests
     [Fact]
     public async Task PayrollRecord_ConcurrentPublicationAllowsOnlyOneWriter()
     {
-        var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
+        // Test setup uses the privileged fixture identity; runtime writes remain restricted.
+        var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__TestSetup");
         if (string.IsNullOrWhiteSpace(connectionString)) return;
 
         await using var connection = new NpgsqlConnection(connectionString);
