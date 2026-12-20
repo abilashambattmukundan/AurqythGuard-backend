@@ -75,6 +75,8 @@ public static class PlatformBillingEndpoints
 
         var subtotal = subscription.Subscription.BillingCycle == AurqythGuard.Domain.Organization.SubscriptionBillingCycle.Annual
             ? subscription.Plan.AnnualPrice : subscription.Plan.MonthlyPrice;
+        if (subtotal <= 0)
+            return Results.Conflict(new { code = "plan_not_billable", message = "A zero-priced trial plan does not produce a payable invoice." });
         var now = DateTimeOffset.UtcNow;
         var number = $"AG-{now:yyyyMM}-{Guid.NewGuid():N}"[..24].ToUpperInvariant();
         var invoice = new AurqythGuard.Domain.Organization.BillingInvoice(request.TenantId, subscription.Subscription.Id,
