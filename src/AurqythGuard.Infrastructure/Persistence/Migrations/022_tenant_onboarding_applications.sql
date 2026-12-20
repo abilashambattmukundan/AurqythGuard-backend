@@ -17,11 +17,18 @@ CREATE TABLE public.tenant_onboarding_applications (
     reviewed_by_entra_object_id varchar(128) NULL,
     review_reason varchar(1000) NULL,
     provisioned_tenant_id uuid NULL REFERENCES public.tenants(id) ON DELETE RESTRICT,
+    verified_owner_entra_tenant_id varchar(128) NULL,
+    verified_owner_entra_object_id varchar(128) NULL,
+    owner_verified_at timestamptz NULL,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
     version bigint NOT NULL DEFAULT 1,
     CONSTRAINT ck_tenant_onboarding_billing_cycle CHECK (billing_cycle IN ('Monthly', 'Annual')),
     CONSTRAINT ck_tenant_onboarding_status CHECK (status IN ('Pending', 'Approved', 'Rejected')),
+    CONSTRAINT ck_tenant_onboarding_owner_verification CHECK (
+        (verified_owner_entra_tenant_id IS NULL AND verified_owner_entra_object_id IS NULL AND owner_verified_at IS NULL) OR
+        (verified_owner_entra_tenant_id IS NOT NULL AND verified_owner_entra_object_id IS NOT NULL AND owner_verified_at IS NOT NULL)
+    ),
     CONSTRAINT ck_tenant_onboarding_review_state CHECK (
         (status = 'Pending' AND reviewed_at IS NULL AND provisioned_tenant_id IS NULL) OR
         (status = 'Approved' AND reviewed_at IS NOT NULL AND provisioned_tenant_id IS NOT NULL) OR
