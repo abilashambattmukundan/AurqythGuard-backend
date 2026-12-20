@@ -48,6 +48,15 @@ public static class RazorpayPaymentEndpoints
         var keyHash = Sha256(request.IdempotencyKey);
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var invoiceLockKey = invoice.Id.ToString("N");
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext({invoiceLockKey}))", ct);
+        await db.Entry(invoice).ReloadAsync(ct);
+        if (invoice.Status is BillingInvoiceStatus.Void or BillingInvoiceStatus.Paid || invoice.OutstandingAmount <= 0)
+            return Results.Conflict(new { code = "invoice_not_payable" });
+        amountMinorDecimal = decimal.Round(invoice.OutstandingAmount * 100m, 0, MidpointRounding.AwayFromZero);
+        if (amountMinorDecimal <= 0 || amountMinorDecimal > long.MaxValue)
+            return Results.Conflict(new { code = "invalid_invoice_amount" });
+        amountMinor = decimal.ToInt64(amountMinorDecimal);
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext({keyHash}))", ct);
         var existing = await db.RazorpayPaymentOrders.AsNoTracking()
             .FirstOrDefaultAsync(x => x.IdempotencyKeyHash == keyHash, ct);
@@ -57,6 +66,11 @@ public static class RazorpayPaymentEndpoints
             return Results.Ok(new { keyId = config["Razorpay:KeyId"], orderId = existing.RazorpayOrderId,
                 amount = existing.AmountMinor, currency = existing.Currency, status = existing.Status.ToString(), replayed = true });
         }
+        var activeOrder = await db.RazorpayPaymentOrders.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.InvoiceId == invoice.Id && x.Status == RazorpayOrderStatus.Created, ct);
+        if (activeOrder is not null)
+            return Results.Ok(new { keyId = config["Razorpay:KeyId"], orderId = activeOrder.RazorpayOrderId,
+                amount = activeOrder.AmountMinor, currency = activeOrder.Currency, status = activeOrder.Status.ToString(), replayed = true });
 
         var receipt = $"ag{invoice.Id:N}"[..32];
         using var client = clients.CreateClient("Razorpay");
