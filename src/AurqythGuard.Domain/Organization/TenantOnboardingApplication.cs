@@ -105,11 +105,12 @@ public sealed class TenantOnboardingApplication : Entity
         if (Status != TenantOnboardingStatus.Pending) throw new InvalidOperationException("Only pending applications can be rejected.");
         if (!Guid.TryParse(reviewerTenantId, out _) || !Guid.TryParse(reviewerObjectId, out _))
             throw new ArgumentException("A verified reviewer identity is required.");
+        var validatedReason = Required(reason, 1000, nameof(reason));
         Status = TenantOnboardingStatus.Rejected;
         ReviewedAt = DateTimeOffset.UtcNow;
         ReviewedByEntraTenantId = Guid.Parse(reviewerTenantId).ToString("D");
         ReviewedByEntraObjectId = Guid.Parse(reviewerObjectId).ToString("D");
-        ReviewReason = Required(reason, 1000, nameof(reason));
+        ReviewReason = validatedReason;
         Touch();
     }
 
