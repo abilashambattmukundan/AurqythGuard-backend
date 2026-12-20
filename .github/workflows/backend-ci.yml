@@ -1,7 +1,7 @@
 name: Backend CI
 on:
   push:
-    branches: [main, development/backend-foundation, integration/complete-contract-gap-closure]
+    branches: [main, development/backend-foundation, integration/complete-contract-gap-closure, feature/tenant-context-runtime-isolation]
   pull_request:
     branches: [main, integration/complete-contract-gap-closure]
   workflow_dispatch:
@@ -119,6 +119,9 @@ jobs:
       - name: Validate production Compose configuration
         env:
           POSTGRES_PASSWORD: ci-password
+          ConnectionStrings__Default: Host=postgres;Port=5432;Database=aurqythguard;Username=aurqythguard_app;Password=ci-password
+          ConnectionStrings__NotificationWorker: Host=postgres;Port=5432;Database=aurqythguard;Username=aurqythguard_worker;Password=ci-password
+          ConnectionStrings__Platform: Host=postgres;Port=5432;Database=aurqythguard;Username=aurqythguard_platform;Password=ci-password
           Entra__TenantId: 00000000-0000-0000-0000-000000000001
           Entra__ApiClientId: 00000000-0000-0000-0000-000000000002
           PlatformAdmin__EntraObjectIds__0: 00000000-0000-0000-0000-000000000003
