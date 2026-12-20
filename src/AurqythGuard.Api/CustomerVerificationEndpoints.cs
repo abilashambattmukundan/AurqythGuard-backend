@@ -262,6 +262,9 @@ public static class CustomerVerificationEndpoints
         if (customer is null)
             return Results.BadRequest(new { code = "invalid_or_expired_challenge", message = "The verification challenge is invalid or expired." });
 
+        if (challenge.VisitId is Guid otpVisitId && !await db.Visits.AnyAsync(x => x.Id == otpVisitId && x.TenantId == challenge.TenantId && x.CustomerId == challenge.CustomerId, ct))
+            return Results.BadRequest(new { code = "invalid_or_expired_challenge", message = "The verification challenge is invalid or expired." });
+
         var verified = challenge.TryVerify(HashSecret(challenge.Id, request.Code, key), DateTimeOffset.UtcNow);
         if (!verified)
         {
@@ -303,6 +306,9 @@ public static class CustomerVerificationEndpoints
             x => x.Id == challenge.CustomerId && x.TenantId == challenge.TenantId &&
                  x.Status == CustomerStatus.Active, ct);
         if (!customerExists)
+            return Results.BadRequest(new { code = "invalid_or_expired_challenge", message = "The QR challenge is invalid or expired." });
+
+        if (challenge.VisitId is not Guid qrVisitId || !await db.Visits.AnyAsync(x => x.Id == qrVisitId && x.TenantId == challenge.TenantId && x.CustomerId == challenge.CustomerId, ct))
             return Results.BadRequest(new { code = "invalid_or_expired_challenge", message = "The QR challenge is invalid or expired." });
 
         var verified = challenge.TryVerify(HashSecret(challenge.Id, request.Token, key), DateTimeOffset.UtcNow);
