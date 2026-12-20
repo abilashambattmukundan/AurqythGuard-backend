@@ -21,6 +21,7 @@ public static class TenantSubscriptionEndpoints
         platform.MapPost("/subscription-plans", CreatePlan);
         platform.MapPatch("/subscription-plans/{planId:guid}", UpdatePlan);
         platform.MapGet("/tenants", ListTenants);
+        platform.MapGet("/usage", GetPlatformUsage);
         platform.MapPost("/tenants", CreateTenant);
         platform.MapGet("/tenants/{tenantId:guid}", GetTenant);
         platform.MapPost("/tenants/{tenantId:guid}/subscription", CreateSubscription);
@@ -227,6 +228,75 @@ public static class TenantSubscriptionEndpoints
                     .FirstOrDefault()
             }).ToListAsync(ct);
         return Results.Ok(new { items, page = pageNumber, pageSize = size, total });
+    }
+
+    private static async Task<IResult> GetPlatformUsage(PlatformDbContext db, CancellationToken ct)
+    {
+        var tenants = await db.Tenants.AsNoTracking()
+            .OrderBy(x => x.Name)
+            .Select(x => new
+            {
+                tenantId = x.Id,
+                tenantName = x.Name,
+                tenantCode = x.Code,
+                isActive = x.IsActive,
+                totalEmployees = db.Employees.Count(e => e.TenantId == x.Id),
+                activeEmployees = db.Employees.Count(e => e.TenantId == x.Id && e.Status == EmploymentStatus.Active),
+                totalBranches = db.Branches.Count(b => b.TenantId == x.Id),
+                activeBranches = db.Branches.Count(b => b.TenantId == x.Id && b.IsActive),
+                subscription = db.TenantSubscriptions.Where(s => s.TenantId == x.Id)
+                    .Join(db.SubscriptionPlans, s => s.PlanId, p => p.Id,
+                        (s, p) => new
+                        {
+                            s.Status,
+                            s.BillingCycle,
+                            s.CurrentPeriodEndsAt,
+                            s.TrialEndsAt,
+                            planCode = p.Code,
+                            planName = p.Name,
+                            p.MaxEmployees,
+                            p.MaxBranches
+                        }).FirstOrDefault()
+            }).ToListAsync(ct);
+
+        var items = tenants.Select(x => new
+        {
+            x.tenantId,
+            x.tenantName,
+            x.tenantCode,
+            x.isActive,
+            x.totalEmployees,
+            x.activeEmployees,
+            employeeLimit = x.subscription?.MaxEmployees,
+            employeeUtilizationPercent = x.subscription is null || x.subscription.MaxEmployees <= 0
+                ? (decimal?)null : Math.Round((decimal)x.activeEmployees * 100m / x.subscription.MaxEmployees, 2),
+            x.totalBranches,
+            x.activeBranches,
+            branchLimit = x.subscription?.MaxBranches,
+            branchUtilizationPercent = x.subscription is null || x.subscription.MaxBranches <= 0
+                ? (decimal?)null : Math.Round((decimal)x.activeBranches * 100m / x.subscription.MaxBranches, 2),
+            subscriptionStatus = x.subscription?.Status.ToString(),
+            billingCycle = x.subscription?.BillingCycle.ToString(),
+            planCode = x.subscription?.planCode,
+            planName = x.subscription?.planName,
+            currentPeriodEndsAt = x.subscription?.CurrentPeriodEndsAt,
+            trialEndsAt = x.subscription?.TrialEndsAt
+        }).ToList();
+
+        return Results.Ok(new
+        {
+            generatedAt = DateTimeOffset.UtcNow,
+            totals = new
+            {
+                tenants = items.Count,
+                activeTenants = items.Count(x => x.isActive),
+                employees = items.Sum(x => x.totalEmployees),
+                activeEmployees = items.Sum(x => x.activeEmployees),
+                branches = items.Sum(x => x.totalBranches),
+                activeBranches = items.Sum(x => x.activeBranches)
+            },
+            items
+        });
     }
 
     private static async Task<IResult> GetTenant(Guid tenantId, PlatformDbContext db, CancellationToken ct)
