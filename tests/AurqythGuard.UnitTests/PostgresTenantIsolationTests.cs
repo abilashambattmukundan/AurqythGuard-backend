@@ -137,6 +137,60 @@ public sealed class PostgresTenantIsolationTests
         await AssertTableAccessDenied(platformConnectionString!, "public.attendance_records");
     }
 
+
+    [Fact]
+    public async Task Tenant_session_does_not_leak_when_a_pooled_connection_is_reused_by_a_new_scope()
+    {
+        var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
+        if (string.IsNullOrWhiteSpace(connectionString))
+            return;
+
+        var pooled = new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            Pooling = true,
+            MinPoolSize = 0,
+            MaxPoolSize = 1,
+            ApplicationName = "AurqythGuard-TenantPoolIsolation-" + Guid.NewGuid().ToString("N")
+        }.ConnectionString;
+
+        try
+        {
+            var firstTenant = new TenantContext();
+            var firstOptions = new DbContextOptionsBuilder<AppDbContext>()
+                .UseNpgsql(pooled)
+                .AddInterceptors(new TenantSessionInterceptor(firstTenant))
+                .Options;
+
+            await using (var firstScope = new AppDbContext(firstOptions))
+            {
+                await firstTenant.ApplyAsync(firstScope, Guid.NewGuid(), CancellationToken.None);
+                var installed = await firstScope.Database
+                    .SqlQuery<string>($"SELECT current_setting('app.tenant_id', true) AS \\"Value\\"")
+                    .SingleAsync();
+                Assert.Equal(firstTenant.TenantId!.Value.ToString("D"), installed);
+            }
+
+            // A fresh request scope has no tenant. On the next pool checkout the
+            // interceptor must overwrite any previous session value with empty.
+            var secondTenant = new TenantContext();
+            var secondOptions = new DbContextOptionsBuilder<AppDbContext>()
+                .UseNpgsql(pooled)
+                .AddInterceptors(new TenantSessionInterceptor(secondTenant))
+                .Options;
+
+            await using var secondScope = new AppDbContext(secondOptions);
+            var cleared = await secondScope.Database
+                .SqlQuery<string>($"SELECT current_setting('app.tenant_id', true) AS \\"Value\\"")
+                .SingleAsync();
+            Assert.Equal(string.Empty, cleared);
+        }
+        finally
+        {
+            await using var poolConnection = new NpgsqlConnection(pooled);
+            NpgsqlConnection.ClearPool(poolConnection);
+        }
+    }
+
     private static async Task AssertTableAccessDenied(string connectionString, string tableName)
     {
         await using var connection = new NpgsqlConnection(connectionString);
