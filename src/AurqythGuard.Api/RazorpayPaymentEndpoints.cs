@@ -20,7 +20,8 @@ public static class RazorpayPaymentEndpoints
         billing.MapPost("/invoices/{invoiceId:guid}/razorpay/order", CreateOrder);
         billing.MapPost("/razorpay/verify", VerifyCheckout);
         billing.MapGet("/invoices/{invoiceId:guid}/payments", ListPayments);
-        app.MapPost("/api/v1/webhooks/razorpay", ReceiveWebhook).AllowAnonymous();
+        app.MapPost("/api/v1/webhooks/razorpay", ReceiveWebhook).AllowAnonymous()
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1_048_576));
         return app;
     }
 
@@ -146,9 +147,11 @@ public static class RazorpayPaymentEndpoints
             string.IsNullOrWhiteSpace(signature) || string.IsNullOrWhiteSpace(eventId))
             return Results.BadRequest(new { code = "missing_webhook_headers" });
         if (request.ContentLength is > 1_048_576) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
-        using var reader = new StreamReader(request.Body, Encoding.UTF8, leaveOpen: true);
-        var raw = await reader.ReadToEndAsync(ct);
-        if (raw.Length == 0 || !VerifyHmac(raw, config["Razorpay:WebhookSecret"]!, signature.ToString()))
+        await using var buffer = new MemoryStream();
+        await request.Body.CopyToAsync(buffer, ct);
+        var raw = buffer.ToArray();
+        if (raw.Length == 0 || raw.Length > 1_048_576 ||
+            !VerifyHmac(raw, config["Razorpay:WebhookSecret"]!, signature.ToString()))
             return Results.Unauthorized();
 
         using var document = JsonDocument.Parse(raw);
@@ -159,9 +162,12 @@ public static class RazorpayPaymentEndpoints
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var stored = await db.RazorpayWebhookEvents.FirstOrDefaultAsync(x => x.EventId == eventId.ToString(), ct);
         if (stored?.ProcessedAt is not null) return Results.Ok(new { received = true, duplicate = true });
+        var payloadHash = Convert.ToHexString(SHA256.HashData(raw));
+        if (stored is not null && !string.Equals(stored.PayloadSha256, payloadHash, StringComparison.Ordinal))
+            return Results.Conflict(new { code = "webhook_event_id_payload_mismatch" });
         if (stored is null)
         {
-            stored = new RazorpayWebhookEvent(eventId.ToString(), eventType, Sha256(raw), DateTimeOffset.UtcNow);
+            stored = new RazorpayWebhookEvent(eventId.ToString(), eventType, payloadHash, DateTimeOffset.UtcNow);
             db.RazorpayWebhookEvents.Add(stored);
             await db.SaveChangesAsync(ct);
         }
@@ -184,8 +190,20 @@ public static class RazorpayPaymentEndpoints
                 var orderId = paymentEntity.GetProperty("order_id").GetString();
                 if (!string.IsNullOrWhiteSpace(orderId))
                 {
-                    var order = await db.RazorpayPaymentOrders.FirstOrDefaultAsync(x => x.RazorpayOrderId == orderId, ct);
-                    order?.MarkFailed();
+                    var order = await db.RazorpayPaymentOrders.AsNoTracking().FirstOrDefaultAsync(x => x.RazorpayOrderId == orderId, ct);
+                    var paymentId = paymentEntity.GetProperty("id").GetString();
+                    var amountMinor = paymentEntity.GetProperty("amount").GetInt64();
+                    var currency = paymentEntity.GetProperty("currency").GetString();
+                    if (order is not null && !string.IsNullOrWhiteSpace(paymentId) && amountMinor > 0 &&
+                        !string.IsNullOrWhiteSpace(currency) &&
+                        !await db.BillingPayments.AnyAsync(x => x.Provider == Provider && x.ProviderPaymentReference == paymentId, ct))
+                    {
+                        var failed = new BillingPayment(order.InvoiceId, Provider, paymentId, amountMinor / 100m,
+                            currency, DateTimeOffset.UtcNow, orderId);
+                        var reason = paymentEntity.TryGetProperty("error_code", out var errorCode) ? errorCode.GetString() : "payment_failed";
+                        failed.Fail(reason, DateTimeOffset.UtcNow);
+                        db.BillingPayments.Add(failed);
+                    }
                 }
             }
             stored.MarkProcessed(DateTimeOffset.UtcNow);
@@ -239,11 +257,14 @@ public static class RazorpayPaymentEndpoints
     private static string Sha256(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
-    private static bool VerifyHmac(string message, string secret, string supplied)
+    private static bool VerifyHmac(string message, string secret, string supplied) =>
+        VerifyHmac(Encoding.UTF8.GetBytes(message), secret, supplied);
+
+    private static bool VerifyHmac(byte[] message, string secret, string supplied)
     {
         try
         {
-            var expected = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(message));
+            var expected = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), message);
             var actual = Convert.FromHexString(supplied);
             return expected.Length == actual.Length && CryptographicOperations.FixedTimeEquals(expected, actual);
         }
