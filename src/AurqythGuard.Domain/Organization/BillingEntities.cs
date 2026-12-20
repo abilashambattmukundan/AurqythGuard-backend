@@ -77,7 +77,7 @@ public sealed class BillingPayment : Entity
     private BillingPayment() { }
 
     public BillingPayment(Guid invoiceId, string provider, string providerPaymentReference,
-        decimal amount, string currency, DateTimeOffset createdAt)
+        decimal amount, string currency, DateTimeOffset createdAt, string? providerOrderReference = null)
     {
         if (invoiceId == Guid.Empty) throw new ArgumentException("Invoice is required.");
         if (string.IsNullOrWhiteSpace(provider) || provider.Trim().Length > 40) throw new ArgumentException("Payment provider is required.");
@@ -89,12 +89,14 @@ public sealed class BillingPayment : Entity
         ProviderPaymentReference = providerPaymentReference.Trim();
         Amount = decimal.Round(amount, 2, MidpointRounding.AwayFromZero);
         Currency = currency.Trim().ToUpperInvariant(); CreatedAtProvider = createdAt;
+        ProviderOrderReference = string.IsNullOrWhiteSpace(providerOrderReference) ? null : providerOrderReference.Trim();
         Status = BillingPaymentStatus.Pending;
     }
 
     public Guid InvoiceId { get; private set; }
     public string Provider { get; private set; } = "";
     public string ProviderPaymentReference { get; private set; } = "";
+    public string? ProviderOrderReference { get; private set; }
     public decimal Amount { get; private set; }
     public string Currency { get; private set; } = "INR";
     public BillingPaymentStatus Status { get; private set; }
