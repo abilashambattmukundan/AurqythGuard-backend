@@ -170,6 +170,12 @@ public static class CustomerSelfServiceEndpoints
         var webClient = string.Equals(http.Request.Headers["X-Client-Type"].FirstOrDefault(), "web", StringComparison.OrdinalIgnoreCase);
         if (webClient)
         {
+            http.Response.Cookies.Delete("aurqythguard.refresh", new CookieOptions
+            {
+                HttpOnly = true, Secure = http.Request.IsHttps,
+                SameSite = http.Request.IsHttps ? SameSiteMode.None : SameSiteMode.Lax,
+                Path = "/api/v1/identity"
+            });
             http.Response.Cookies.Append("aurqythguard.customer.refresh", rawRefreshToken, new CookieOptions
             {
                 HttpOnly = true, Secure = http.Request.IsHttps,
