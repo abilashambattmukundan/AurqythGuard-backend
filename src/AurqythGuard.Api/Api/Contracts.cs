@@ -26,7 +26,7 @@ public sealed record AttendanceSyncRequest(IReadOnlyList<AttendanceEventRequest>
 public sealed record AttendanceSyncItemResult(string IdempotencyKey, string Outcome, Guid? AttendanceId, string? ErrorCode, string? Message);
 public sealed record AttendanceSyncResponse(int Accepted, int Duplicate, int Rejected, IReadOnlyList<AttendanceSyncItemResult> Results);
 
-public sealed record CreateVisitRequest(Guid EmployeeId, string Title, DateTimeOffset PlannedAt);
+public sealed record CreateVisitRequest(Guid EmployeeId, string Title, DateTimeOffset PlannedAt, Guid? CustomerId = null);
 public sealed record VisitTransitionRequest(string Action);
 public sealed record CreateExpenseRequest(decimal Amount, string Currency, string Description);
 public sealed record CreateEmployeeRequestInvite(Guid EmployeeId, string Email);
