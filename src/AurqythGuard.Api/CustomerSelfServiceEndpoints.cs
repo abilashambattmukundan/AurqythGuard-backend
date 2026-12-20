@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Domain.Customers;
 using AurqythGuard.Domain.Notifications;
 using AurqythGuard.Infrastructure.Notifications;
@@ -10,7 +11,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AurqythGuard.Api;
 
-public sealed record CustomerSelfServiceOtpRequest(string TenantCode, string CustomerCode, string Channel);\npublic sealed record CustomerSelfServiceOtpConfirmRequest(string TenantCode, string CustomerCode, string Channel, string Code);
+public sealed record CustomerSelfServiceOtpRequest(string TenantCode, string CustomerCode, string Channel);
+public sealed record CustomerSelfServiceOtpConfirmRequest(string TenantCode, string CustomerCode, string Channel, string Code);
 
 public static class CustomerSelfServiceEndpoints
 {
@@ -19,7 +21,10 @@ public static class CustomerSelfServiceEndpoints
         app.MapPost("/api/v1/customer-access/request-otp", RequestOtp)
             .AllowAnonymous()
             .RequireRateLimiting("auth");
-        app.MapPost("/api/v1/customer-access/confirm-otp", ConfirmOtp)\n            .AllowAnonymous()\n            .RequireRateLimiting("auth");\n        return app;
+        app.MapPost("/api/v1/customer-access/confirm-otp", ConfirmOtp)
+            .AllowAnonymous()
+            .RequireRateLimiting("auth");
+        return app;
     }
 
     private static async Task<IResult> RequestOtp(
