@@ -148,27 +148,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 <<'SQL'
-          DO $
-          DECLARE
-            table_name text;
-          BEGIN
-            FOREACH table_name IN ARRAY ARRAY['employee_workspace_items','employee_push_registrations'] LOOP
-              IF NOT EXISTS (
-                SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-                WHERE n.nspname='public' AND c.relname=table_name AND c.relrowsecurity
-              ) THEN RAISE EXCEPTION 'RLS is not enabled on %', table_name; END IF;
-              IF NOT EXISTS (
-                SELECT 1 FROM pg_policies
-                WHERE schemaname='public' AND tablename=table_name AND policyname='tenant_scope_app'
-                  AND roles @> ARRAY['aurqythguard_app']::name[]
-              ) THEN RAISE EXCEPTION 'Tenant policy missing on %', table_name; END IF;
-              IF NOT has_table_privilege('aurqythguard_app', 'public.' || table_name, 'SELECT,INSERT,UPDATE,DELETE') THEN
-                RAISE EXCEPTION 'Required app grants missing on %', table_name;
-              END IF;
-            END LOOP;
-          END $;
-          SQL
+          for table in employee_workspace_items employee_push_registrations; do
+            rls=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='$table'")
+            test "$rls" = "t"
+            policy=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='$table' AND policyname='tenant_scope_app' AND roles::text LIKE '%aurqythguard_app%' AND qual LIKE '%app.tenant_id%'")
+            test "$policy" = "1"
+            grants=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT has_table_privilege('aurqythguard_app','public.$table','SELECT,INSERT,UPDATE,DELETE')")
+            test "$grants" = "t"
+          done
 
       - name: Restore with NuGet security audit
         run: dotnet restore AurqythGuard.sln
