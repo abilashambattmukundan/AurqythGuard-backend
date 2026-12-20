@@ -25,8 +25,8 @@ public sealed class TenantOnboardingApiIntegrationTests : IClassFixture<WebAppli
     [Fact]
     public async Task PublicPlans_ExcludeInactivePlans_AndSubmissionRejectsInactivePlan()
     {
-        if (string.IsNullOrWhiteSpace(_setupConnectionString))
-            return;
+        Assert.False(string.IsNullOrWhiteSpace(_setupConnectionString),
+            "ConnectionStrings__TestSetup must be configured; PostgreSQL integration tests must not silently pass without executing.");
 
         var planId = Guid.NewGuid();
         var code = "INACTIVE_" + Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
@@ -90,8 +90,8 @@ public sealed class TenantOnboardingApiIntegrationTests : IClassFixture<WebAppli
     [Fact]
     public async Task CompanyApplication_ReplayReturnsOriginalApplicationWithoutCreatingDuplicate()
     {
-        if (string.IsNullOrWhiteSpace(_setupConnectionString))
-            return;
+        Assert.False(string.IsNullOrWhiteSpace(_setupConnectionString),
+            "ConnectionStrings__TestSetup must be configured; PostgreSQL integration tests must not silently pass without executing.");
 
         Guid planId;
         await using (var setup = new NpgsqlConnection(_setupConnectionString))
