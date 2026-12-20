@@ -139,7 +139,7 @@ Platform routes require the Entra-backed `platform-admin` policy:
 - `GET /api/v1/platform/billing/invoices/{invoiceId}` — invoice detail and outstanding balance.
 - `POST /api/v1/platform/billing/invoices/{invoiceId}/void` — void an unpaid invoice. Invoices with captured payments cannot be voided; refunds/credit notes require a separate workflow.
 
-Authenticated tenant routes:
+Tenant routes require the `tenant.manage` permission:
 
 - `GET /api/v1/billing/invoices?page=&pageSize=` — invoices belonging to the caller's tenant only.
 - `GET /api/v1/billing/invoices/{invoiceId}` — tenant-scoped invoice detail.
