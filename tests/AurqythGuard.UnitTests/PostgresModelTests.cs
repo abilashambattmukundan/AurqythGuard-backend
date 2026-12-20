@@ -10,7 +10,7 @@ public sealed class PostgresModelTests
     [Fact]
     public async Task EfModel_CanQueryMigratedPostgresTables()
     {
-        var connection = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
+        var connection = Environment.GetEnvironmentVariable("ConnectionStrings__TestSetup");
         if (string.IsNullOrWhiteSpace(connection))
             return; // Local test runs may omit PostgreSQL; CI always supplies it.
 
