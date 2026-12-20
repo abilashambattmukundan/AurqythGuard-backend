@@ -18,14 +18,17 @@ public static class ScheduleExceptionEndpoints
         return app;
     }
 
-    private static async Task<IResult> List(AppDbContext db, ICurrentActor actor,
+    private static async Task<IResult> List(AppDbContext db, ICurrentActor actor, HttpContext http,
         DateOnly? from, DateOnly? to, Guid? employeeId, CancellationToken ct)
     {
         if (actor.TenantId is not Guid tenantId) return Results.Forbid();
         if (from is not null && to is not null && to < from)
             return Results.BadRequest(new { code = "invalid_range", message = "The end date must not precede the start date." });
 
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, null, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
         var query = db.ScheduleExceptions.AsNoTracking().Where(x => x.TenantId == tenantId);
+        if (branchScope.AllowedBranchIds is not null) query = query.Where(x => branchScope.AllowedBranchIds.Contains(x.BranchId));
         if (from is not null) query = query.Where(x => x.Date >= from.Value);
         if (to is not null) query = query.Where(x => x.Date <= to.Value);
         if (employeeId is not null) query = query.Where(x => x.EmployeeId == employeeId.Value);
@@ -44,11 +47,13 @@ public static class ScheduleExceptionEndpoints
     }
 
     private static async Task<IResult> Create(CreateScheduleExceptionRequest request, AppDbContext db,
-        ICurrentActor actor, CancellationToken ct)
+        ICurrentActor actor, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is not Guid tenantId || actor.UserId is not Guid userId) return Results.Forbid();
         if (!Enum.TryParse<ScheduleExceptionType>(request.Type, true, out var type))
             return Results.BadRequest(new { code = "invalid_type", message = "Type must be DayOff, ShiftOverride or Unavailability." });
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, tenantId, request.BranchId, ct)).Allowed)
+            return Results.NotFound();
         var employeeExists = await db.Employees.AnyAsync(x => x.Id == request.EmployeeId &&
             x.TenantId == tenantId && x.BranchId == request.BranchId && x.Status == AurqythGuard.Domain.Employees.EmploymentStatus.Active, ct);
         if (!employeeExists) return Results.NotFound();

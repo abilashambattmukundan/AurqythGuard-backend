@@ -9,6 +9,23 @@ services:
     volumes:
       - aurqythguard-postgres:/var/lib/postgresql/data
       - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/001_initial.sql:/docker-entrypoint-initdb.d/001_initial.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/002_work_mode_policies.sql:/docker-entrypoint-initdb.d/002_work_mode_policies.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/003_crm_leads_followups.sql:/docker-entrypoint-initdb.d/003_crm_leads_followups.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/004_customer_verification.sql:/docker-entrypoint-initdb.d/004_customer_verification.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/005_crm_campaigns.sql:/docker-entrypoint-initdb.d/005_crm_campaigns.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/006_route_planning.sql:/docker-entrypoint-initdb.d/006_route_planning.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/007_hr_employment_history.sql:/docker-entrypoint-initdb.d/007_hr_employment_history.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/008_payroll_calculations.sql:/docker-entrypoint-initdb.d/008_payroll_calculations.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/009_document_workflow.sql:/docker-entrypoint-initdb.d/009_document_workflow.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/010_support_tickets_investigations.sql:/docker-entrypoint-initdb.d/010_support_tickets_investigations.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/011_notification_inbox_receipts.sql:/docker-entrypoint-initdb.d/011_notification_inbox_receipts.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/012_reporting_permissions.sql:/docker-entrypoint-initdb.d/012_reporting_permissions.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/013_tenant_subscriptions.sql:/docker-entrypoint-initdb.d/013_tenant_subscriptions.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/014_user_security_stamps.sql:/docker-entrypoint-initdb.d/014_user_security_stamps.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/015_user_branch_access.sql:/docker-entrypoint-initdb.d/015_user_branch_access.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/016_visit_customer_link.sql:/docker-entrypoint-initdb.d/016_visit_customer_link.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/017_customer_visit_responses.sql:/docker-entrypoint-initdb.d/017_customer_visit_responses.sql:ro
+      - ./src/AurqythGuard.Infrastructure/Persistence/Migrations/018_customer_refresh_tokens.sql:/docker-entrypoint-initdb.d/018_customer_refresh_tokens.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U aurqythguard -d aurqythguard"]
       interval: 5s
@@ -25,9 +42,14 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_HTTP_PORTS: 8080
       ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
-      ConnectionStrings__Default: Host=postgres;Port=5432;Database=aurqythguard;Username=aurqythguard;Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      ConnectionStrings__Default: ${ConnectionStrings__Default:?Set ConnectionStrings__Default in .env}
+      ConnectionStrings__NotificationWorker: ${ConnectionStrings__NotificationWorker:?Set ConnectionStrings__NotificationWorker in .env}
+      ConnectionStrings__Platform: ${ConnectionStrings__Platform:?Set ConnectionStrings__Platform in .env}
       DataProtection__KeysPath: /var/lib/aurqythguard/keyring
       Documents__Root: /var/lib/aurqythguard/documents
+      Entra__TenantId: ${Entra__TenantId:?Set Entra__TenantId in .env}
+      Entra__ApiClientId: ${Entra__ApiClientId:?Set Entra__ApiClientId in .env}
+      PlatformAdmin__EntraObjectIds__0: ${PlatformAdmin__EntraObjectIds__0:?Set PlatformAdmin__EntraObjectIds__0 in .env}
       Jwt__Issuer: ${Jwt__Issuer:?Set Jwt__Issuer in .env}
       Jwt__Audience: ${Jwt__Audience:?Set Jwt__Audience in .env}
       Jwt__SigningKey: ${Jwt__SigningKey:?Set Jwt__SigningKey in .env}

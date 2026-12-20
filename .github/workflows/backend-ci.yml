@@ -1,12 +1,14 @@
 name: Backend CI
 on:
   push:
-    branches: [main, development/backend-foundation]
+    branches: [main, development/backend-foundation, integration/complete-contract-gap-closure, feature/tenant-context-runtime-isolation, feature/secure-tenant-onboarding, feature/platform-usage-telemetry, feature/platform-support-desk-readonly, feature/platform-billing-invoice-ledger, feature/razorpay-payment-gateway]
   pull_request:
-    branches: [main]
+    branches: [main, integration/complete-contract-gap-closure, feature/tenant-context-runtime-isolation, feature/secure-tenant-onboarding, feature/platform-usage-telemetry, feature/platform-support-desk-readonly, feature/platform-billing-invoice-ledger]
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   build-test:
     runs-on: ubuntu-latest
@@ -24,30 +26,129 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
+
     env:
-      ConnectionStrings__Default: Host=localhost;Port=5432;Database=aurqythguard;Username=aurqythguard;Password=ci-password
+      ConnectionStrings__TestSetup: "Host=localhost;Port=5432;Database=aurqythguard;Username=aurqythguard;Password=ci-password"
+      ConnectionStrings__Default: "Host=localhost;Port=5432;Database=aurqythguard;Username=aurqythguard_app;Password=ci-password"
+      ConnectionStrings__NotificationWorker: "Host=localhost;Port=5432;Database=aurqythguard;Username=aurqythguard_worker;Password=ci-password"
+      ConnectionStrings__Platform: "Host=localhost;Port=5432;Database=aurqythguard;Username=aurqythguard_platform;Password=ci-password"
+
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Apply PostgreSQL schema
-        run: PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/001_initial.sql
-      - name: Apply additive PostgreSQL migrations
+
+      - name: Apply PostgreSQL migrations 001-015
+        shell: bash
         run: |
-          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/002_work_mode_policies.sql
-          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/003_crm_leads_followups.sql
+          set -euo pipefail
+          migration_dir="src/AurqythGuard.Infrastructure/Persistence/Migrations"
+          for number in $(seq 1 15); do
+            prefix=$(printf "%03d" "$number")
+            files=("$migration_dir/${prefix}_"*.sql)
+            if [ ! -f "${files[0]}" ]; then
+              echo "Missing migration ${prefix}"
+              exit 1
+            fi
+            for migration in "${files[@]}"; do
+              echo "Applying $migration"
+              PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
+            done
+          done
+
+      - name: Apply customer schema migrations 016-018
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration_dir="src/AurqythGuard.Infrastructure/Persistence/Migrations"
+          for migration in \
+            "$migration_dir/016_visit_customer_link.sql" \
+            "$migration_dir/017_customer_visit_responses.sql" \
+            "$migration_dir/018_customer_refresh_tokens.sql"; do
+            test -f "$migration"
+            PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
+          done
+
+      - name: Create least-privilege runtime roles
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE aurqythguard_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          CREATE ROLE aurqythguard_worker NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          CREATE ROLE aurqythguard_platform NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          SQL
+
+      - name: Apply PostgreSQL migration 019
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/019_pre_auth_tenant_resolution.sql
+
+      - name: Enable runtime logins
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 <<'SQL'
+          ALTER ROLE aurqythguard_app LOGIN PASSWORD 'ci-password';
+          ALTER ROLE aurqythguard_worker LOGIN PASSWORD 'ci-password';
+          ALTER ROLE aurqythguard_platform LOGIN PASSWORD 'ci-password';
+          SQL
+
+      - name: Apply PostgreSQL migrations 020-021
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration_dir="src/AurqythGuard.Infrastructure/Persistence/Migrations"
+          for migration in \
+            "$migration_dir/020_notification_worker_rls.sql" \
+            "$migration_dir/021_tenant_rls_and_platform_role.sql"; do
+            test -f "$migration"
+            PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
+          done
+
+      - name: Apply PostgreSQL migration 022
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/022_tenant_onboarding_applications.sql
+
+      - name: Apply PostgreSQL migration 023
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/023_platform_support_readonly.sql
+
+      - name: Apply PostgreSQL migration 024
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/024_platform_billing_invoice_ledger.sql
+
+      - name: Apply PostgreSQL migration 025
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/025_razorpay_payment_gateway.sql
+
       - name: Restore with NuGet security audit
         run: dotnet restore AurqythGuard.sln
-      - name: Build
+      - name: Release build
         run: dotnet build AurqythGuard.sln --configuration Release --no-restore
-      - name: Test
+      - name: Complete test suite
         run: dotnet test AurqythGuard.sln --configuration Release --no-build --logger "trx;LogFileName=test-results.trx"
       - name: Build production container
         run: docker build --pull -t aurqythguard-api:ci .
       - name: Validate production Compose configuration
         env:
           POSTGRES_PASSWORD: ci-password
+          ConnectionStrings__Default: Host=postgres;Port=5432;Database=aurqythguard;Username=aurqythguard_app;Password=ci-password
+          ConnectionStrings__NotificationWorker: Host=postgres;Port=5432;Database=aurqythguard;Username=aurqythguard_worker;Password=ci-password
+          ConnectionStrings__Platform: Host=postgres;Port=5432;Database=aurqythguard;Username=aurqythguard_platform;Password=ci-password
+          Entra__TenantId: 00000000-0000-0000-0000-000000000001
+          Entra__ApiClientId: 00000000-0000-0000-0000-000000000002
+          PlatformAdmin__EntraObjectIds__0: 00000000-0000-0000-0000-000000000003
           Jwt__Issuer: AurqythGuard
           Jwt__Audience: AurqythGuardClients
           Jwt__SigningKey: ci-only-signing-key-with-more-than-32-bytes

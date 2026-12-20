@@ -2,7 +2,7 @@ namespace AurqythGuard.Api.Api;
 public sealed record LoginRequest(string TenantCode, string Email, string Password, string? MfaCode = null);
 public sealed record LoginResponse(string AccessToken, DateTimeOffset AccessTokenExpiresAt, string? RefreshToken, DateTimeOffset? RefreshTokenExpiresAt);
 public sealed record RefreshRequest(string? RefreshToken = null);
-public sealed record BootstrapTenantOwnerRequest(string TenantName, string TenantCode, string BranchName, string BranchCode, string TimeZoneId, string EmployeeCode, string FirstName, string LastName, string Email, string Phone, string Password);
+public sealed record BootstrapTenantOwnerRequest(string TenantName, string TenantCode, string BranchName, string BranchCode, string TimeZoneId, string EmployeeCode, string FirstName, string LastName, string Email, string Phone, string EntraTenantId, string EntraObjectId);
 public sealed record RefreshResponse(string AccessToken, DateTimeOffset AccessTokenExpiresAt, string? RefreshToken, DateTimeOffset? RefreshTokenExpiresAt);
 public sealed record CreateTenantRequest(string Name, string Code);
 public sealed record AttendanceEventRequest(string EventType, DateTimeOffset OccurredAt, string Source, string IdempotencyKey, double? Latitude, double? Longitude, double? AccuracyMeters, string? EvidenceReference);
@@ -26,7 +26,7 @@ public sealed record AttendanceSyncRequest(IReadOnlyList<AttendanceEventRequest>
 public sealed record AttendanceSyncItemResult(string IdempotencyKey, string Outcome, Guid? AttendanceId, string? ErrorCode, string? Message);
 public sealed record AttendanceSyncResponse(int Accepted, int Duplicate, int Rejected, IReadOnlyList<AttendanceSyncItemResult> Results);
 
-public sealed record CreateVisitRequest(Guid EmployeeId, string Title, DateTimeOffset PlannedAt);
+public sealed record CreateVisitRequest(Guid EmployeeId, string Title, DateTimeOffset PlannedAt, Guid? CustomerId = null);
 public sealed record VisitTransitionRequest(string Action);
 public sealed record CreateExpenseRequest(decimal Amount, string Currency, string Description);
 public sealed record CreateEmployeeRequestInvite(Guid EmployeeId, string Email);

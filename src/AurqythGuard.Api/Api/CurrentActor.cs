@@ -8,5 +8,6 @@ public sealed class CurrentActor(IHttpContextAccessor accessor) : ICurrentActor
     public Guid? UserId => Parse(ClaimTypes.NameIdentifier) ?? Parse("sub");
     public Guid? TenantId => Parse("tenant_id");
     public Guid? EmployeeId => Parse("employee_id");
+    public Guid? CustomerId => Parse("customer_id");
     public bool IsAuthenticated => User?.Identity?.IsAuthenticated == true;
 }

@@ -4,7 +4,7 @@
 - Company Owner, Company Admin, HR Admin and FieldGuard Super Admin accounts authenticate only through Microsoft Entra ID. The backend rejects password login for these roles even if a legacy password hash exists.
 - Field Manager, Regional Manager, Finance Manager, Auditor, Field Employee and Customer accounts use tenant-code/email/password authentication with optional MFA. They cannot use the Entra exchange endpoint.
 - Entra access tokens are validated against the configured single Entra tenant and API application audience. The API maps the validated `oid` + `tid` pair to a pre-linked internal user; email claims are never used for automatic account linking.
-- Entra identity mappings are provisioned out-of-band by a trusted operator after verifying the intended directory object. The mapping is unique across users and immutable through the application.
+- Entra identity mappings are created during privileged tenant onboarding only after the operator supplies the intended directory tenant/object IDs. The mapping is unique across users and immutable through the application; email claims are never used for automatic linking.
 - The API issues its own short-lived AurqythGuard access token and HttpOnly refresh cookie after successful Entra authentication. All application authorization continues to use tenant-scoped database roles and permissions, not directory role claims.
 
 ## Implemented controls
@@ -14,6 +14,8 @@
 - TOTP MFA enrollment uses a Data Protection-protected secret, RFC 6238 SHA-1 verification, one-time hashed recovery codes, MFA challenge at login and explicit disable/rotation workflows.
 - First-tenant bootstrap requires a server-side enrollment secret, fixed-time comparison, PostgreSQL transaction advisory lock, rate limiting and permanent closure after a tenant exists.
 - Invitations and password-reset tokens are high entropy, stored only as hashes, expire and can be consumed once. Reset revokes sessions. Account-existence responses are generic.
+- Platform-wide tenant and subscription administration requires a validated Entra API token and an explicit server-side allowlist of administrator object IDs; all platform mutations write a separate platform audit trail.
+- Tenant API requests with a tenant claim are gated by subscription status and period/grace dates. Branch and active-employee creation checks the subscribed plan's limits.
 - Permission claims are resolved from tenant role/permission joins. Workforce and document queries scope by the authenticated tenant; employee self-service endpoints scope by employee ID.
 - Attendance idempotency uses a tenant/employee unique key. QR challenge tokens are high entropy and only token hashes are stored.
 - GPS attendance requires coordinates and accuracy; configured branch geofences are checked. Location is requested only for explicit attendance actions.
@@ -33,3 +35,22 @@
 - Validate concurrency for QR redemption, invitation acceptance, password reset consumption and expense/payroll transitions with PostgreSQL race tests.
 
 Never store plaintext passwords, raw refresh tokens, raw reset/invitation tokens, MFA recovery codes, signing keys, enrollment secrets or provider credentials in source control or application logs.
+
+
+## Billing data isolation (migration 024)
+
+- `billing_invoices` is readable by the tenant API only under the current `app.tenant_id` RLS predicate. Tenant API credentials cannot create, update, void, or delete invoices.
+- `billing_invoices` and `billing_payments` are accessible to the separately credentialed platform role under explicit platform RLS policies. The platform role has no DELETE, TRUNCATE, REFERENCES, or TRIGGER privileges on either table.
+- `billing_payments` is not accessible to tenant API or notification worker roles. Provider payment references and failure details are not exposed in tenant invoice responses.
+- Invoice issuance requires a caller-supplied idempotency key; only its SHA-256 digest is persisted. A duplicate request returns the original invoice, and a key reused for another tenant/subscription is rejected.
+- No payment capture endpoint is exposed. A future payment gateway integration must verify provider webhook signatures and reconcile provider, payment reference, invoice, currency, amount, and event idempotency before updating invoice balances. Never trust browser callbacks as proof of payment.
+
+
+## Razorpay payment security (migration 025)
+
+- Razorpay API key ID, API key secret and webhook secret are supplied only through server environment/secret manager (`Razorpay__KeyId`, `Razorpay__KeySecret`, `Razorpay__WebhookSecret`). Secret values must never enter frontend build variables, source control or logs.
+- Checkout signatures are verified server-side against the Razorpay order ID stored by AurqythGuard, not an order ID trusted from the browser. The API then fetches the payment from Razorpay and requires captured status, exact order ID, amount and currency before updating balances.
+- Webhook signatures are validated with HMAC-SHA256 against the exact raw request bytes and a constant-time comparison. Event IDs and payload digests prevent duplicate or altered replays.
+- Razorpay order and webhook inbox tables are accessible only to `aurqythguard_platform`; tenant and worker database roles cannot read or write them. Payment attempt rows are likewise platform-only.
+- Payment capture is serialized per provider order and checked against the invoice's current outstanding amount. Browser callbacks alone never mark an invoice paid.
+- Use HTTPS and configure Razorpay's webhook endpoint in Test mode before Live mode. Configure the webhook secret independently of the API key secret and rotate it deliberately with retry behavior in mind.

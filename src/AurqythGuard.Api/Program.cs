@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using System.Net;
@@ -17,9 +18,25 @@ using Microsoft.IdentityModel.Tokens;
 var builder = WebApplication.CreateBuilder(args);
 if(builder.Environment.IsProduction())
 {
-    if(string.IsNullOrWhiteSpace(builder.Configuration["Entra:TenantId"])||string.IsNullOrWhiteSpace(builder.Configuration["Entra:ApiClientId"])) throw new InvalidOperationException("Entra:TenantId and Entra:ApiClientId are required in production.");
+    if(!Guid.TryParse(builder.Configuration["Entra:TenantId"],out _)||string.IsNullOrWhiteSpace(builder.Configuration["Entra:ApiClientId"])) throw new InvalidOperationException("A single Entra directory GUID and Entra API client ID are required in production.");
+    var platformAdmins=builder.Configuration.GetSection("PlatformAdmin:EntraObjectIds").Get<string[]>() ?? Array.Empty<string>();
+    if(platformAdmins.Length==0||platformAdmins.Any(x=>!Guid.TryParse(x,out _))) throw new InvalidOperationException("Configure at least one valid Entra object ID in PlatformAdmin:EntraObjectIds for platform administration.");
     var connectionString=builder.Configuration.GetConnectionString("Default") ?? "";
     if(string.IsNullOrWhiteSpace(connectionString)||connectionString.Contains("replace",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("A real ConnectionStrings:Default value is required in production.");
+    var workerConnection=builder.Configuration.GetConnectionString("NotificationWorker") ?? "";
+    var platformConnection=builder.Configuration.GetConnectionString("Platform") ?? "";
+    if(string.IsNullOrWhiteSpace(workerConnection)||workerConnection.Contains("replace",StringComparison.OrdinalIgnoreCase)||string.Equals(workerConnection,connectionString,StringComparison.Ordinal))
+        throw new InvalidOperationException("A separately credentialed ConnectionStrings:NotificationWorker value is required in production.");
+    if(string.IsNullOrWhiteSpace(platformConnection)||platformConnection.Contains("replace",StringComparison.OrdinalIgnoreCase)||
+       string.Equals(platformConnection,connectionString,StringComparison.Ordinal)||string.Equals(platformConnection,workerConnection,StringComparison.Ordinal))
+        throw new InvalidOperationException("A separately credentialed ConnectionStrings:Platform value is required in production.");
+    var apiDbConnection=new DbConnectionStringBuilder { ConnectionString=connectionString };
+    var workerDbConnection=new DbConnectionStringBuilder { ConnectionString=workerConnection };
+    var platformDbConnection=new DbConnectionStringBuilder { ConnectionString=platformConnection };
+    if(!apiDbConnection.TryGetValue("Username",out var apiDbUser)||!string.Equals(apiDbUser?.ToString(),"aurqythguard_app",StringComparison.Ordinal)||
+       !workerDbConnection.TryGetValue("Username",out var workerDbUser)||!string.Equals(workerDbUser?.ToString(),"aurqythguard_worker",StringComparison.Ordinal)||
+       !platformDbConnection.TryGetValue("Username",out var platformDbUser)||!string.Equals(platformDbUser?.ToString(),"aurqythguard_platform",StringComparison.Ordinal))
+        throw new InvalidOperationException("Production database connections must use aurqythguard_app, aurqythguard_worker and aurqythguard_platform respectively.");
     var configuredSigningKey=builder.Configuration["Jwt:SigningKey"] ?? "";
     if(Encoding.UTF8.GetByteCount(configuredSigningKey)<32||configuredSigningKey.Contains("replace",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("A non-placeholder production JWT signing key of at least 32 bytes is required.");
     if(string.IsNullOrWhiteSpace(builder.Configuration["Jwt:Issuer"])||string.IsNullOrWhiteSpace(builder.Configuration["Jwt:Audience"])) throw new InvalidOperationException("JWT issuer and audience are required in production.");
@@ -108,8 +125,22 @@ builder.Services.AddCors(options =>
 });
 builder.Services.AddAuthorization(options =>
 {
+    options.AddPolicy("customer-portal", policy => policy.RequireAuthenticatedUser()
+        .RequireClaim("customer_portal", "true")
+        .RequireClaim("customer_id"));
     options.AddPolicy("entra-admin", policy => policy.AddAuthenticationSchemes("Entra").RequireAuthenticatedUser().RequireClaim("oid").RequireClaim("tid").RequireAssertion(context => context.User.FindFirst("scp")?.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("access_as_user", StringComparer.Ordinal) == true));
-    foreach (var permission in new[] { "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "audit.read", "payroll.manage" })
+    var platformAdminIds = builder.Configuration.GetSection("PlatformAdmin:EntraObjectIds").Get<string[]>() ?? Array.Empty<string>();
+    options.AddPolicy("platform-admin", policy => policy.AddAuthenticationSchemes("Entra").RequireAuthenticatedUser().RequireClaim("oid").RequireClaim("tid").RequireAssertion(context =>
+        context.User.FindFirst("scp")?.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("access_as_user", StringComparer.Ordinal) == true &&
+        platformAdminIds.Contains(context.User.FindFirst("oid")?.Value ?? string.Empty, StringComparer.OrdinalIgnoreCase)));
+    options.AddPolicy("branch.directory.read", policy => policy.RequireAuthenticatedUser()
+        .RequireAssertion(context => context.User.HasClaim("permission", "branch.manage") ||
+            context.User.HasClaim("permission", "branch.access.manage") ||
+            context.User.HasClaim("permission", "branch.access.all")));
+    options.AddPolicy("permission:audit.read", policy => policy.RequireAuthenticatedUser()
+        .RequireClaim("permission", "audit.read")
+        .RequireClaim("permission", "branch.access.all"));
+    foreach (var permission in new[] { "branch.access.manage", "branch.access.all", "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "payroll.manage", "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read", "route.manage", "route.read", "hr.manage", "hr.read", "documents.manage", "documents.read", "support.read", "support.manage", "support.investigate", "notifications.read", "notifications.manage", "reports.read", "reports.export" })
     {
         var code = permission;
         options.AddPolicy("permission:" + code, policy => policy.RequireAuthenticatedUser().RequireClaim("permission", code));
@@ -145,6 +176,15 @@ builder.Services.AddRateLimiter(options =>
             QueueLimit = 0,
             AutoReplenishment = true
         }));
+    options.AddPolicy("notification-receipt", httpContext => RateLimitPartition.GetFixedWindowLimiter(
+        httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 60,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0,
+            AutoReplenishment = true
+        }));
 });
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>("database");
 var app = builder.Build();
@@ -171,12 +211,30 @@ app.UseRouting();
 app.UseCors("ApiCors");
 app.UseRateLimiter();
 app.UseAuthentication();
+app.UseMiddleware<TenantSubscriptionMiddleware>();
 app.UseAuthorization();
 app.MapHealthChecks("/health/ready");
 app.MapAurqythGuardEndpoints();
 app.MapScheduleExceptionEndpoints();
 app.MapWorkModePolicyEndpoints();
 app.MapCrmLeadEndpoints();
+app.MapCustomerVerificationEndpoints();
+app.MapCustomerSelfServiceEndpoints();
+app.MapCustomerPortalEndpoints();
+app.MapCrmCampaignEndpoints();
+app.MapRoutePlanningEndpoints();
+app.MapHrLifecycleEndpoints();
+app.MapPayrollEndpoints();
+app.MapDocumentManagementEndpoints();
+app.MapSupportEndpoints();
+app.MapNotificationEndpoints();
+app.MapReportingEndpoints();
+app.MapBranchAccessEndpoints();
+app.MapTenantSubscriptionEndpoints();
+app.MapPlatformSupportEndpoints();
+app.MapPlatformBillingEndpoints();
+app.MapRazorpayPaymentEndpoints();
+app.MapTenantOnboardingEndpoints();
 app.MapAttendanceExceptionEndpoints();
 app.Run();
 
