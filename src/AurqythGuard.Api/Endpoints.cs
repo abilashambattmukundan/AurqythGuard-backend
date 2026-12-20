@@ -787,7 +787,7 @@ public static class Endpoints
         });
     }
 
-    private static async Task<IResult> Logout(RefreshRequest request, SessionService sessions, ICurrentActor actor, HttpContext context, CancellationToken ct)
+    private static async Task<IResult> Logout(RefreshRequest request, AppDbContext db, SessionService sessions, ICurrentActor actor, HttpContext context, CancellationToken ct)
     {
         if (!actor.IsAuthenticated || actor.TenantId is null) return Results.Unauthorized();
         if (actor.CustomerId is Guid customerId)
