@@ -39,6 +39,15 @@ public sealed class PayrollCalculatorTests
         Assert.Equal(16300m, result.NetPay);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(32)]
+    public void Calculate_RejectsPayableDaysOutsideSupportedMonthRange(int payableDays)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            PayrollCalculator.Calculate(30000m, 1, payableDays, []));
+    }
+
     [Fact]
     public void Calculate_RejectsDuplicateComponentCodes()
     {
