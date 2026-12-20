@@ -193,6 +193,57 @@ public sealed class PostgresTenantIsolationTests
         }
     }
 
+    [Fact]
+    public async Task Runtime_database_roles_are_non_privileged_and_have_no_role_memberships()
+    {
+        var setupConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__TestSetup");
+        if (string.IsNullOrWhiteSpace(setupConnectionString))
+            return;
+
+        await using var connection = new NpgsqlConnection(setupConnectionString);
+        await connection.OpenAsync();
+
+        await using var command = new NpgsqlCommand("""
+            SELECT r.rolname, r.rolcanlogin, r.rolsuper, r.rolinherit,
+                   r.rolcreatedb, r.rolcreaterole, r.rolbypassrls,
+                   EXISTS (
+                       SELECT 1 FROM pg_catalog.pg_auth_members m
+                       WHERE m.member = r.oid
+                   ) AS has_parent_role
+            FROM pg_catalog.pg_roles r
+            WHERE r.rolname IN (
+                'aurqythguard_app',
+                'aurqythguard_worker',
+                'aurqythguard_platform'
+            )
+            ORDER BY r.rolname;
+            """, connection);
+
+        await using var reader = await command.ExecuteReaderAsync();
+        var roles = new Dictionary<string, (bool CanLogin, bool Superuser, bool Inherit,
+            bool CreateDb, bool CreateRole, bool BypassRls, bool HasParentRole)>();
+        while (await reader.ReadAsync())
+        {
+            roles.Add(reader.GetString(0), (
+                reader.GetBoolean(1), reader.GetBoolean(2), reader.GetBoolean(3),
+                reader.GetBoolean(4), reader.GetBoolean(5), reader.GetBoolean(6),
+                reader.GetBoolean(7)));
+        }
+
+        Assert.Equal(3, roles.Count);
+        foreach (var roleName in new[] { "aurqythguard_app", "aurqythguard_worker", "aurqythguard_platform" })
+        {
+            Assert.True(roles.TryGetValue(roleName, out var role), $"Missing runtime role {roleName}.");
+            Assert.True(role.CanLogin, $"{roleName} must be LOGIN.");
+            Assert.False(role.Superuser, $"{roleName} must not be SUPERUSER.");
+            Assert.False(role.Inherit, $"{roleName} must be NOINHERIT.");
+            Assert.False(role.CreateDb, $"{roleName} must be NOCREATEDB.");
+            Assert.False(role.CreateRole, $"{roleName} must be NOCREATEROLE.");
+            Assert.False(role.BypassRls, $"{roleName} must be NOBYPASSRLS.");
+            Assert.False(role.HasParentRole, $"{roleName} must not inherit membership in another role.");
+        }
+    }
+
     private static async Task AssertTableAccessDenied(string connectionString, string tableName)
     {
         await using var connection = new NpgsqlConnection(connectionString);
