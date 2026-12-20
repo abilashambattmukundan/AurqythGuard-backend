@@ -15,7 +15,7 @@ namespace AurqythGuard.Api;
 public sealed record CustomerContactUpdateRequest(string FullName, string? Email, string? Phone);
 public sealed record CustomerVisitResponseRequest(string Message);
 public sealed record CustomerVisitOtpRequest(string Channel);
-public sealed record CustomerVisitOtpConfirmRequest(Guid ChallengeId, string Code);
+public sealed record CustomerVisitOtpConfirmRequest(Guid ChallengeId, string Code);\npublic sealed record CustomerVisitQrConfirmRequest(Guid ChallengeId, string Token);
 
 public static class CustomerPortalEndpoints
 {
@@ -28,7 +28,7 @@ public static class CustomerPortalEndpoints
         portal.MapGet("/locations", GetLocations);
         portal.MapGet("/summary", GetSummary);
         portal.MapPost("/visits/{visitId:guid}/verification/otp", RequestVisitOtp).RequireRateLimiting("auth");
-        portal.MapPost("/visits/{visitId:guid}/verification/confirm-otp", ConfirmVisitOtp).RequireRateLimiting("auth");
+        portal.MapPost("/visits/{visitId:guid}/verification/confirm-otp", ConfirmVisitOtp).RequireRateLimiting("auth");\n        portal.MapPost("/visits/{visitId:guid}/verification/confirm-qr", ConfirmVisitQr).RequireRateLimiting("qr");
         portal.MapPost("/visits/{visitId:guid}/reject", (Guid visitId, CustomerVisitResponseRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct) =>
             RecordVisitResponse(visitId, request, CustomerVisitResponseType.Rejection, db, actor, audit, http, ct));
         portal.MapPost("/visits/{visitId:guid}/feedback", (Guid visitId, CustomerVisitResponseRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct) =>
@@ -92,6 +92,52 @@ public static class CustomerPortalEndpoints
         }
         catch (DbUpdateConcurrencyException) { await transaction.RollbackAsync(ct); return Results.Conflict(new { code="challenge_already_used" }); }
         return Results.Ok(new { verified=true, visitId, verifiedAt=challenge.VerifiedAt });
+    }
+
+    private static async Task<IResult> ConfirmVisitQr(Guid visitId, CustomerVisitQrConfirmRequest request, AppDbContext db,
+        ICurrentActor actor, IConfiguration configuration, AuditWriter audit, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is not Guid tenantId || actor.CustomerId is not Guid customerId)
+            return Results.Forbid();
+        if (visitId == Guid.Empty || request.ChallengeId == Guid.Empty || string.IsNullOrWhiteSpace(request.Token) || request.Token.Length > 256)
+            return Results.BadRequest(new { code = "invalid_verification", message = "A valid visit, challenge and QR token are required." });
+
+        var challenge = await db.CustomerVerificationChallenges.FirstOrDefaultAsync(x =>
+            x.Id == request.ChallengeId && x.TenantId == tenantId && x.CustomerId == customerId &&
+            x.VisitId == visitId && x.Method == CustomerVerificationMethod.Qr, ct);
+        var key = Encoding.UTF8.GetBytes(configuration["Jwt:SigningKey"] ?? "");
+        if (challenge is null || key.Length < 32)
+            return Results.BadRequest(new { code = "invalid_or_expired_challenge", message = "The QR challenge is invalid or expired." });
+
+        var customerActive = await db.Customers.AnyAsync(x =>
+            x.Id == customerId && x.TenantId == tenantId && x.Status == CustomerStatus.Active, ct);
+        var visitExists = await db.Visits.AnyAsync(x =>
+            x.Id == visitId && x.TenantId == tenantId && x.CustomerId == customerId, ct);
+        if (!customerActive || !visitExists)
+            return Results.NotFound();
+
+        var hash = Convert.ToHexString(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes($"{challenge.Id:N}:{request.Token}")));
+        if (!challenge.TryVerify(hash, DateTimeOffset.UtcNow))
+        {
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(new { code = "challenge_already_used" }); }
+            return Results.BadRequest(new { code = "invalid_or_expired_challenge", message = "The QR challenge is invalid or expired." });
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await audit.WriteAsync(tenantId, null, "CustomerVisitQrConfirmed",
+                "CustomerVisit", visitId.ToString(), http.TraceIdentifier, ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            await transaction.RollbackAsync(ct);
+            return Results.Conflict(new { code = "challenge_already_used" });
+        }
+        return Results.Ok(new { verified = true, visitId, verifiedAt = challenge.VerifiedAt });
     }
 
     private static string MaskEmail(string value) { var at=value.IndexOf('@'); return at<=1 ? "***"+(at>=0?value[at..]:"") : value[..1]+"***"+value[at..]; }
