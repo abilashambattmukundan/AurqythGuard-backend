@@ -159,6 +159,19 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
 
 
     [Fact]
+    public async Task PublicOnboardingPlans_AreRateLimited()
+    {
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            var allowed = await _client.GetAsync("/api/v1/onboarding/plans");
+            Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        }
+
+        var limited = await _client.GetAsync("/api/v1/onboarding/plans");
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+    }
+
+    [Fact]
     public async Task OnboardingOwnerVerification_RequiresEntraAuthentication()
     {
         var response = await _client.PostAsJsonAsync(
