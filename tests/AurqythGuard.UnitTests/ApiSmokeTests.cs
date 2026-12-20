@@ -173,4 +173,58 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
         var response = await _client.PostAsync($"/api/v1/payroll/{Guid.NewGuid()}/publish", content: null);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
+
+    [Fact]
+    public async Task PayrollRegister_AuthenticatedWithoutPermission_IsForbidden()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/payroll?page=1&pageSize=25");
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer", CreateAccessToken(new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString())));
+
+        var response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PayrollCalculation_AuthenticatedWithoutPermission_IsForbidden()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/payroll/calculate")
+        {
+            Content = JsonContent.Create(new
+            {
+                employeeId = Guid.NewGuid(),
+                year = 2026,
+                month = 12,
+                monthlyBasic = 30000m,
+                paidDays = 30,
+                payableDays = 30,
+                currency = "INR",
+                reference = "TEST-2026-12",
+                components = Array.Empty<object>()
+            })
+        };
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer", CreateAccessToken(new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString())));
+
+        var response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PayrollPublication_AuthenticatedWithoutPermission_IsForbidden()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/payroll/{Guid.NewGuid()}/publish")
+        {
+            Content = JsonContent.Create(new { })
+        };
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer", CreateAccessToken(new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString())));
+
+        var response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
 }
