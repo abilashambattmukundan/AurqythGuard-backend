@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using System.Net;
@@ -22,6 +23,20 @@ if(builder.Environment.IsProduction())
     if(platformAdmins.Length==0||platformAdmins.Any(x=>!Guid.TryParse(x,out _))) throw new InvalidOperationException("Configure at least one valid Entra object ID in PlatformAdmin:EntraObjectIds for platform administration.");
     var connectionString=builder.Configuration.GetConnectionString("Default") ?? "";
     if(string.IsNullOrWhiteSpace(connectionString)||connectionString.Contains("replace",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("A real ConnectionStrings:Default value is required in production.");
+    var workerConnection=builder.Configuration.GetConnectionString("NotificationWorker") ?? "";
+    var platformConnection=builder.Configuration.GetConnectionString("Platform") ?? "";
+    if(string.IsNullOrWhiteSpace(workerConnection)||workerConnection.Contains("replace",StringComparison.OrdinalIgnoreCase)||string.Equals(workerConnection,connectionString,StringComparison.Ordinal))
+        throw new InvalidOperationException("A separately credentialed ConnectionStrings:NotificationWorker value is required in production.");
+    if(string.IsNullOrWhiteSpace(platformConnection)||platformConnection.Contains("replace",StringComparison.OrdinalIgnoreCase)||
+       string.Equals(platformConnection,connectionString,StringComparison.Ordinal)||string.Equals(platformConnection,workerConnection,StringComparison.Ordinal))
+        throw new InvalidOperationException("A separately credentialed ConnectionStrings:Platform value is required in production.");
+    var apiDbConnection=new DbConnectionStringBuilder { ConnectionString=connectionString };
+    var workerDbConnection=new DbConnectionStringBuilder { ConnectionString=workerConnection };
+    var platformDbConnection=new DbConnectionStringBuilder { ConnectionString=platformConnection };
+    if(!apiDbConnection.TryGetValue("Username",out var apiDbUser)||!string.Equals(apiDbUser?.ToString(),"aurqythguard_app",StringComparison.Ordinal)||
+       !workerDbConnection.TryGetValue("Username",out var workerDbUser)||!string.Equals(workerDbUser?.ToString(),"aurqythguard_worker",StringComparison.Ordinal)||
+       !platformDbConnection.TryGetValue("Username",out var platformDbUser)||!string.Equals(platformDbUser?.ToString(),"aurqythguard_platform",StringComparison.Ordinal))
+        throw new InvalidOperationException("Production database connections must use aurqythguard_app, aurqythguard_worker and aurqythguard_platform respectively.");
     var configuredSigningKey=builder.Configuration["Jwt:SigningKey"] ?? "";
     if(Encoding.UTF8.GetByteCount(configuredSigningKey)<32||configuredSigningKey.Contains("replace",StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("A non-placeholder production JWT signing key of at least 32 bytes is required.");
     if(string.IsNullOrWhiteSpace(builder.Configuration["Jwt:Issuer"])||string.IsNullOrWhiteSpace(builder.Configuration["Jwt:Audience"])) throw new InvalidOperationException("JWT issuer and audience are required in production.");
