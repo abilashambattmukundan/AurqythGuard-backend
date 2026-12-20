@@ -244,12 +244,18 @@ public static class CustomerVerificationEndpoints
     }
 
     private static async Task<IResult> ConfirmOtp(
-        ConfirmCustomerVerificationRequest request, AppDbContext db, IConfiguration configuration,
+        ConfirmCustomerVerificationRequest request, AppDbContext db, ITenantContext tenantContext, IConfiguration configuration,
         AuditWriter audit, ITokenService tokenService, HttpContext http, CancellationToken ct)
     {
         if (request.ChallengeId == Guid.Empty || string.IsNullOrWhiteSpace(request.Code) ||
             request.Code.Length != 6 || request.Code.Any(x => !char.IsAsciiDigit(x)))
             return Results.BadRequest(new { code = "invalid_verification", message = "A valid challenge identifier and six-digit code are required." });
+
+        var tenantId = await db.Database.SqlQuery<Guid?>(
+            $"SELECT public.app_resolve_customer_challenge_tenant({request.ChallengeId}, {CustomerVerificationMethod.Otp.ToString()}) AS \"Value\"").SingleOrDefaultAsync(ct);
+        if (tenantId is null)
+            return Results.BadRequest(new { code = "invalid_or_expired_challenge", message = "The verification challenge is invalid or expired." });
+        await tenantContext.ApplyAsync(db, tenantId.Value, ct);
 
         var challenge = await db.CustomerVerificationChallenges.FirstOrDefaultAsync(
             x => x.Id == request.ChallengeId && x.Method == CustomerVerificationMethod.Otp, ct);
@@ -301,11 +307,17 @@ public static class CustomerVerificationEndpoints
     }
 
     private static async Task<IResult> ConfirmQr(
-        ConfirmCustomerQrRequest request, AppDbContext db, IConfiguration configuration,
+        ConfirmCustomerQrRequest request, AppDbContext db, ITenantContext tenantContext, IConfiguration configuration,
         AuditWriter audit, HttpContext http, CancellationToken ct)
     {
         if (request.ChallengeId == Guid.Empty || string.IsNullOrWhiteSpace(request.Token))
             return Results.BadRequest(new { code = "invalid_verification", message = "A challenge identifier and QR token are required." });
+
+        var tenantId = await db.Database.SqlQuery<Guid?>(
+            $"SELECT public.app_resolve_customer_challenge_tenant({request.ChallengeId}, {CustomerVerificationMethod.Qr.ToString()}) AS \"Value\"").SingleOrDefaultAsync(ct);
+        if (tenantId is null)
+            return Results.BadRequest(new { code = "invalid_or_expired_challenge", message = "The QR challenge is invalid or expired." });
+        await tenantContext.ApplyAsync(db, tenantId.Value, ct);
 
         var challenge = await db.CustomerVerificationChallenges.FirstOrDefaultAsync(
             x => x.Id == request.ChallengeId && x.Method == CustomerVerificationMethod.Qr, ct);
