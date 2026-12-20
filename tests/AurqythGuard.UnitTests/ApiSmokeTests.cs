@@ -157,6 +157,31 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
+
+    [Fact]
+    public async Task OnboardingOwnerVerification_RequiresEntraAuthentication()
+    {
+        var response = await _client.PostAsJsonAsync(
+            $"/api/v1/onboarding/applications/{Guid.NewGuid()}/verify-owner", new { });
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/v1/platform/onboarding/applications")]
+    [InlineData("POST", "/api/v1/platform/onboarding/applications/00000000-0000-0000-0000-000000000001/approve")]
+    [InlineData("POST", "/api/v1/platform/onboarding/applications/00000000-0000-0000-0000-000000000001/reject")]
+    public async Task PlatformOnboardingReview_RequiresPlatformAdminAuthentication(string method, string path)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(method), path)
+        {
+            Content = method == "POST"
+                ? JsonContent.Create(new { reason = "test", tenantCode = "TEST", branchName = "Main", branchCode = "MAIN", timeZoneId = "UTC", employeeCode = "OWN-001" })
+                : null
+        };
+        var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
     private static string CreateAccessToken(params Claim[] claims)
     {
         const string signingKey = "integration-tests-only-signing-key-at-least-32-bytes";
