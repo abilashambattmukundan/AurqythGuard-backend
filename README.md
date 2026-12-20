@@ -25,14 +25,14 @@ The exact routes and access policies are documented in [docs/API_ENDPOINTS.md](d
 The employee mobile API now provides a tenant- and employee-scoped self-service foundation for assigned CRM lead follow-ups, email possession OTP, route/territory/campaign/report work records, support and onboarding requests, schedule and attendance exception views, privacy preferences, notification publishing, visit/expense evidence, published payslip PDF output, document-version acknowledgements and protected push-token registration. These foundations are not a complete CRM customer master, geospatial route optimizer, legal-identity verification, native FCM/APNs delivery pipeline, certified electronic signature service, statutory payroll engine, document retention/legal-hold system, analytics warehouse, fraud investigation suite or full HR lifecycle.
 
 Production release gates remain open:
-1. PostgreSQL row-level security and adversarial tenant-isolation tests.
-2. Versioned automated database migrations and tested upgrades/rollback.
-3. Private multi-node object storage, malware scanning, retention and deletion controls.
-4. Configured real notification providers and delivery receipts.
-5. Complete privileged-mutation and identity/security audit coverage.
-6. PostgreSQL race/concurrency tests for security tokens, QR, approvals and payroll.
-7. Production secrets/KMS, shared encrypted Data Protection keys, TLS/proxy, backups and restore drills.
-8. Monitoring, load testing, penetration testing and validation against a deployed environment.
+1. Apply the ordered PostgreSQL migrations to each operator-managed database and verify RLS policies, grants, migration state, backups and restore. CI validates migrations 001–027 and selected tenant-isolation cases on disposable PostgreSQL; it does not upgrade an existing production database.
+2. Complete the remaining PostgreSQL race/concurrency tests for MFA recovery, invitation acceptance, QR redemption, attendance sync, onboarding approval and payroll/expense transitions.
+3. Configure Razorpay Test Mode credentials and webhook secret, then validate real successful/failed test transactions and webhook reconciliation. CI does not use merchant credentials or prove a real provider transaction.
+4. Configure real FCM/APNs/email/SMS providers and delivery receipts behind the signed notification webhook adapter.
+5. Replace local document storage for multi-node use with private object storage, malware scanning, retention/deletion controls and encrypted backups.
+6. Extend privileged-mutation, authentication/security and administrative-read audit coverage.
+7. Publish/version OpenAPI and complete paired React and Flutter API contract/E2E validation.
+8. Provision production secrets/KMS, shared encrypted Data Protection keys, TLS/proxy, backups, monitoring, restore drills, load tests and independent penetration testing.
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/SECURITY.md](docs/SECURITY.md). The repository must not be described as production-ready until these gates are completed and verified.
 
@@ -41,7 +41,7 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/SECURITY.md](docs/SECURITY.md).
 1. Install the .NET 10 SDK and Docker.
 2. Copy `.env.example` to `.env` and replace all placeholders with unique secrets. Never commit `.env`.
 3. Start PostgreSQL with `docker compose up -d`.
-4. Apply the initial schema to a new database as described in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+4. Apply the ordered SQL migrations and provision the three least-privilege runtime roles exactly as described in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 5. Run:
 
 ```bash
@@ -51,7 +51,7 @@ dotnet test AurqythGuard.sln -c Release
 dotnet run --project src/AurqythGuard.Api
 ```
 
-The initial SQL script is not a versioned migration system. Existing databases require a backup and a deliberate schema-upgrade procedure.
+The schema is maintained as ordered SQL migration files, not an automatically tracked EF migration runner. Fresh-volume initialization applies migrations 001–018; migrations 019–027 and upgrades to existing databases require a deliberate schema-owner procedure, backup and migration-state verification.
 
 ## Notification delivery
 
