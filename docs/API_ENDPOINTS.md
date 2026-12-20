@@ -100,7 +100,7 @@ This is a hand-maintained route list, not a generated OpenAPI document. Request/
 | --- | --- | --- | --- |
 | GET | `/api/v1/onboarding/plans` | Public + rate limited (10 requests/minute/IP) | Active plans and public pricing/limits only |
 | POST | `/api/v1/onboarding/companies` | Public + rate limited | Submit an application; requires an `Idempotency-Key` header |
-| POST | `/api/v1/onboarding/applications/{applicationId}/verify-owner` | Entra API access token with `access_as_user` scope | Bind the application to the authenticated Entra identity; token email must match the submitted owner email |
+| POST | `/api/v1/onboarding/applications/{applicationId}/verify-owner` | Entra API access token with `access_as_user` scope + rate limited (10 requests/minute/IP) | Bind the application to the authenticated Entra identity; token email must match the submitted owner email |
 | GET | `/api/v1/platform/onboarding/applications` | Platform admin | Paginated application queue; optional status/page/pageSize |
 | POST | `/api/v1/platform/onboarding/applications/{applicationId}/approve` | Platform admin | Atomically provision tenant, branch, Entra-linked owner, owner role/permissions and subscription |
 | POST | `/api/v1/platform/onboarding/applications/{applicationId}/reject` | Platform admin | Reject a pending application with a reason |
