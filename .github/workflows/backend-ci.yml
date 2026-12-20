@@ -1,9 +1,9 @@
 name: Backend CI
 on:
   push:
-    branches: [main, development/backend-foundation, integration/complete-contract-gap-closure, feature/tenant-context-runtime-isolation, feature/secure-tenant-onboarding, feature/platform-usage-telemetry, feature/platform-support-desk-readonly, feature/platform-billing-invoice-ledger]
+    branches: [main, development/backend-foundation, integration/complete-contract-gap-closure, feature/tenant-context-runtime-isolation, feature/secure-tenant-onboarding, feature/platform-usage-telemetry, feature/platform-support-desk-readonly, feature/platform-billing-invoice-ledger, feature/razorpay-payment-gateway]
   pull_request:
-    branches: [main, integration/complete-contract-gap-closure, feature/tenant-context-runtime-isolation, feature/secure-tenant-onboarding, feature/platform-usage-telemetry, feature/platform-support-desk-readonly]
+    branches: [main, integration/complete-contract-gap-closure, feature/tenant-context-runtime-isolation, feature/secure-tenant-onboarding, feature/platform-usage-telemetry, feature/platform-support-desk-readonly, feature/platform-billing-invoice-ledger]
   workflow_dispatch:
 
 permissions:
@@ -125,6 +125,12 @@ jobs:
         run: |
           set -euo pipefail
           PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/024_platform_billing_invoice_ledger.sql
+
+      - name: Apply PostgreSQL migration 025
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/025_razorpay_payment_gateway.sql
 
       - name: Restore with NuGet security audit
         run: dotnet restore AurqythGuard.sln
