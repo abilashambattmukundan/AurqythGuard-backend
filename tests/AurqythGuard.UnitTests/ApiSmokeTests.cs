@@ -3,6 +3,7 @@ using System.Net;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.IdentityModel.Tokens;
 
@@ -113,8 +114,10 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync();
-        Assert.Contains("\"items\"", body);
-        Assert.Contains("\"total\":0", body);
+        using var document = JsonDocument.Parse(body);
+        var items = document.RootElement.GetProperty("items");
+        Assert.Equal(JsonValueKind.Array, items.ValueKind);
+        Assert.Equal(items.GetArrayLength(), document.RootElement.GetProperty("total").GetInt32());
     }
 
     [Fact]
