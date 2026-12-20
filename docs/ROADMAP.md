@@ -13,7 +13,7 @@
 - GitHub Actions restore, NuGet audit, PostgreSQL schema apply, Release build, tests and Docker build; GHCR publish workflow on main/tags.
 
 ## Remaining before production release
-1. Enable PostgreSQL RLS with a non-owner application database role and dedicated worker role; add adversarial tenant isolation tests.
+1. Validate the migration-021 PostgreSQL RLS policies with adversarial cross-tenant integration tests using the real non-owner API, worker and platform roles; retain least-privilege and no-role-membership checks.
 2. Replace local document storage with private object storage for multi-node deployment; add malware scanning, retention and deletion workflows.
 3. Configure the signed webhook receiver and real FCM/APNs/email/SMS providers using secrets stored outside the repository.
 4. Extend audit coverage to every privileged mutation, authentication event and administrative access required by policy.
