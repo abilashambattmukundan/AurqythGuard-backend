@@ -81,4 +81,37 @@ public sealed class PostgresSecurityDefinerPrivilegeTests
         Assert.True(expected.Keys.All(found.Contains),
             "One or more expected tenant-resolution SECURITY DEFINER functions are missing.");
     }
+
+    [Fact]
+    public async Task Platform_role_has_no_select_privilege_on_sensitive_columns_of_limited_insert_tables()
+    {
+        var setupConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__TestSetup");
+        if (string.IsNullOrWhiteSpace(setupConnectionString))
+            return;
+
+        await using var connection = new NpgsqlConnection(setupConnectionString);
+        await connection.OpenAsync();
+
+        await using var command = new NpgsqlCommand("""
+            SELECT c.relname, a.attname
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+            WHERE n.nspname = 'public'
+              AND c.relname IN ('users', 'roles', 'employee_employment_events', 'user_roles', 'role_permissions')
+              AND a.attnum > 0
+              AND NOT a.attisdropped
+              AND a.attname <> 'id'
+              AND has_column_privilege('aurqythguard_platform', c.oid, a.attnum, 'SELECT')
+            ORDER BY c.relname, a.attnum;
+            """, connection);
+
+        await using var reader = await command.ExecuteReaderAsync();
+        var unexpected = new List<string>();
+        while (await reader.ReadAsync())
+            unexpected.Add($"public.{reader.GetString(0)}.{reader.GetString(1)}");
+
+        Assert.Empty(unexpected);
+    }
+
 }
