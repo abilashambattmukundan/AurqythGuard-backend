@@ -46,6 +46,7 @@ public static class DependencyInjection
         services.AddScoped<SessionService>();
         services.AddScoped<AuditWriter>();
         services.AddSingleton<IEmployeeDocumentStorage, LocalEmployeeDocumentStorage>();
+        services.AddHttpClient("Razorpay", client => { client.BaseAddress = new Uri("https://api.razorpay.com/v1/"); client.Timeout = TimeSpan.FromSeconds(20); });
         services.AddSingleton<HttpClient>();
         services.AddSingleton<INotificationSender, WebhookNotificationSender>();
         services.AddSingleton<INotificationPayloadProtector, NotificationPayloadProtector>();
