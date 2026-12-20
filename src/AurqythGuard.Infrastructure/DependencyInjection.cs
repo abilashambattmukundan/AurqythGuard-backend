@@ -15,8 +15,22 @@ public static class DependencyInjection
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
         var connection = configuration.GetConnectionString("Default");
+        services.AddScoped<TenantContext>();
+        services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<TenantContext>());
+        services.AddScoped<TenantSessionInterceptor>();
         if (!string.IsNullOrWhiteSpace(connection))
-            services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connection));
+            services.AddDbContext<AppDbContext>((sp, options) =>
+                options.UseNpgsql(connection).AddInterceptors(sp.GetRequiredService<TenantSessionInterceptor>()));
+
+        var workerConnection = configuration.GetConnectionString("NotificationWorker");
+        if (string.IsNullOrWhiteSpace(workerConnection)) workerConnection = connection;
+        if (!string.IsNullOrWhiteSpace(workerConnection))
+            services.AddDbContext<NotificationWorkerDbContext>(options => options.UseNpgsql(workerConnection));
+
+        var platformConnection = configuration.GetConnectionString("Platform");
+        if (string.IsNullOrWhiteSpace(platformConnection)) platformConnection = connection;
+        if (!string.IsNullOrWhiteSpace(platformConnection))
+            services.AddDbContext<PlatformDbContext>(options => options.UseNpgsql(platformConnection));
 
         var section = configuration.GetSection(JwtOptions.SectionName);
         var jwt = new JwtOptions
