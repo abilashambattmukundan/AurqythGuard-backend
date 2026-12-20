@@ -85,3 +85,36 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
         Assert.Equal("no-referrer", response.Headers.GetValues("Referrer-Policy").Single());
     }
 }
+
+    [Fact]
+    public async Task PayrollRegister_RequiresPayrollManagementPermission()
+    {
+        var response = await _client.GetAsync("/api/v1/payroll?page=1&pageSize=25");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PayrollCalculation_RequiresPayrollManagementPermission()
+    {
+        var response = await _client.PostAsJsonAsync("/api/v1/payroll/calculate", new
+        {
+            employeeId = Guid.NewGuid(),
+            year = 2026,
+            month = 12,
+            monthlyBasic = 30000m,
+            paidDays = 30,
+            payableDays = 30,
+            currency = "INR",
+            reference = "TEST-2026-12",
+            components = Array.Empty<object>()
+        });
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PayrollPublication_RequiresPayrollManagementPermission()
+    {
+        var response = await _client.PostAsync($"/api/v1/payroll/{Guid.NewGuid()}/publish", content: null);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+}
