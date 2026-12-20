@@ -22,7 +22,7 @@ BEGIN
         RAISE EXCEPTION 'aurqythguard_app must be NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE.';
     END IF;
 
-    SELECT rolname, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolinherit
+    SELECT rolname, rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolinherit
       INTO worker_role
       FROM pg_roles WHERE rolname = 'aurqythguard_worker';
 
