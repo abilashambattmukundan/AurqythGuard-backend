@@ -1,7 +1,7 @@
 using System;
 using System.Net;
 using System.Net.Http;
-using System.Net.Http.Json;
+using System.Text;
 using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace AurqythGuard.UnitTests;
@@ -36,17 +36,18 @@ public sealed class EmployeeMobileApiSmokeTests : IClassFixture<WebApplicationFa
     [Fact]
     public async Task CustomerVerificationChallenge_RequiresAuthentication()
     {
-        var response = await _client.PostAsJsonAsync("/api/v1/customer-verifications/challenges",
-            new { customerReference = "TEST-001", email = "customer@example.test" });
+        using var content = new StringContent("{\"customerReference\":\"TEST-001\",\"email\":\"customer@example.test\"}", Encoding.UTF8, "application/json");
+        var response = await _client.PostAsync("/api/v1/customer-verifications/challenges", content);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]
     public async Task VisitLocationEvidence_RequiresAuthentication()
     {
-        var response = await _client.PostAsJsonAsync($"/api/v1/visits/me/{Guid.NewGuid()}/location",
-            new { latitude = 11.25, longitude = 75.78, accuracyMeters = 10,
-                capturedAt = DateTimeOffset.UtcNow, @event = "start" });
+        var payload = System.Text.Json.JsonSerializer.Serialize(new { latitude = 11.25, longitude = 75.78,
+            accuracyMeters = 10, capturedAt = DateTimeOffset.UtcNow, @event = "start" });
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        var response = await _client.PostAsync($"/api/v1/visits/me/{Guid.NewGuid()}/location", content);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 }
