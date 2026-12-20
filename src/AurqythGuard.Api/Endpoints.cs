@@ -678,7 +678,27 @@ public static class Endpoints
 
     private static async Task<IResult> GetCurrentIdentity(AppDbContext db, ICurrentActor actor, CancellationToken ct)
     {
-        if (actor.UserId is null || actor.TenantId is null) return Results.Unauthorized();
+        if (actor.TenantId is null) return Results.Unauthorized();
+        if (actor.CustomerId is Guid customerId)
+        {
+            var customer = await db.Customers.AsNoTracking().FirstOrDefaultAsync(
+                x => x.Id == customerId && x.TenantId == actor.TenantId && x.Status == AurqythGuard.Domain.Customers.CustomerStatus.Active, ct);
+            if (customer is null) return Results.Unauthorized();
+            return Results.Ok(new
+            {
+                id = customer.Id,
+                userId = customer.Id,
+                displayName = customer.FullName,
+                email = customer.Email ?? "",
+                role = "Customer",
+                tenantId = customer.TenantId,
+                employeeId = (Guid?)null,
+                branchId = customer.BranchId,
+                branchName = (string?)null,
+                permissions = Array.Empty<string>()
+            });
+        }
+        if (actor.UserId is null) return Results.Unauthorized();
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(
             x => x.Id == actor.UserId && x.TenantId == actor.TenantId && x.IsActive, ct);
         if (user is null) return Results.Unauthorized();
