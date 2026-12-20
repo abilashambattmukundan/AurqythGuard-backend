@@ -227,7 +227,7 @@ public static class TenantOnboardingEndpoints
         application.Approve(tenant.Id, reviewerTenantId, reviewerObjectId);
         db.PlatformAuditEntries.Add(new PlatformAuditEntry(reviewerTenantId, reviewerObjectId,
             "tenant_onboarding.approved", "tenant_onboarding_application", application.Id.ToString(),
-            System.Text.Json.JsonSerializer.Serialize(new { tenant.Id, tenant.Code, owner.Id, plan.Code }),
+            System.Text.Json.JsonSerializer.Serialize(new { TenantId = tenant.Id, TenantCode = tenant.Code, OwnerUserId = owner.Id, PlanCode = plan.Code }),
             http.TraceIdentifier));
 
         try
