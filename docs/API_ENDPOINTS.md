@@ -127,7 +127,7 @@ These routes require a Microsoft Entra access token for the API with the `access
 
 Tenant API access is gated by subscription state and period dates. Trial and active subscriptions are allowed until their respective end dates; past-due subscriptions remain allowed only through the configured grace period. Suspended, cancelled, expired or missing subscriptions are blocked. Branch and active-employee creation checks the plan limits.
 
-The initial one-time `/api/v1/identity/bootstrap-owner` request also requires `EntraTenantId` and `EntraObjectId`; the owner is linked to that verified directory identity and does not receive an application password. The platform tenant-provisioning route creates subsequent tenant owners the same way.\n\nThe included plans are starter defaults and must be reviewed before commercial use. Payment collection, invoicing, tax calculation, provider webhooks and automated recurring billing are not implemented by these endpoints; external billing references can be stored for a future payment-provider integration.
+The initial one-time `/api/v1/identity/bootstrap-owner` request also requires `EntraTenantId` and `EntraObjectId`; the owner is linked to that verified directory identity and does not receive an application password. The platform tenant-provisioning route creates subsequent tenant owners the same way.\n\nThe included plans are starter defaults and must be reviewed before commercial use. Razorpay checkout and signed webhook reconciliation are documented in the billing integration section below; tax calculation and automated recurring billing remain separate capabilities.
 
 
 ## Platform billing and tenant invoices (migration 024)
@@ -144,4 +144,24 @@ Tenant routes require the `tenant.manage` permission:
 - `GET /api/v1/billing/invoices?page=&pageSize=` — invoices belonging to the caller's tenant only.
 - `GET /api/v1/billing/invoices/{invoiceId}` — tenant-scoped invoice detail.
 
-Migration `024_platform_billing_invoice_ledger.sql` adds immutable invoice price snapshots and a provider-neutral payment ledger. Tenant API access is read-only for invoices; payment rows are restricted to the separately credentialed platform role. This increment does **not** integrate a payment gateway, accept payment confirmations, calculate GST, or issue legally compliant tax invoices. Payment capture must only be recorded by a future verified provider webhook after signature, amount, currency, invoice and idempotency checks.
+Migration `024_platform_billing_invoice_ledger.sql` adds immutable invoice price snapshots and a provider-neutral payment ledger. Tenant API access is read-only for invoices; payment rows are restricted to the separately credentialed platform role. GST calculation and legally compliant tax-invoice certification remain outside this API; tax values are supplied explicitly by an authorized platform administrator.
+
+
+## Razorpay payment gateway (migration 025)
+
+Configure these server-side environment variables or secret-manager references; never commit live values:
+
+- `Razorpay__KeyId`
+- `Razorpay__KeySecret`
+- `Razorpay__WebhookSecret`
+
+Tenant routes require `tenant.manage` and an authenticated tenant identity. Billing routes remain accessible during subscription lapse so an outstanding invoice can be paid:
+
+- `POST /api/v1/billing/invoices/{invoiceId}/razorpay/order` — body `{ "idempotencyKey": "client-generated-unique-value" }`. The server calculates the exact outstanding invoice balance in paise and creates the Razorpay order using server credentials. Response includes `keyId`, `orderId`, `amount`, `currency`, and invoice identifiers for Checkout.
+- `POST /api/v1/billing/razorpay/verify` — body `{ "orderId": "order_...", "paymentId": "pay_...", "signature": "..." }`. The server verifies the Checkout HMAC using its stored Razorpay order ID, fetches the payment from Razorpay, requires `captured` status and exact order/amount/currency matches, then reconciles the invoice.
+- `GET /api/v1/billing/invoices/{invoiceId}/payments` — tenant-scoped payment-attempt history. Provider references are not exposed.
+- `POST /api/v1/webhooks/razorpay` — public Razorpay endpoint. Verifies `X-Razorpay-Signature` over the exact raw request bytes, requires `x-razorpay-event-id`, enforces a 1 MiB request limit, and deduplicates event deliveries. Subscribe to `payment.captured`, `payment.failed`, and `order.paid` events in the Razorpay Dashboard.
+
+Only captured payments with matching order, invoice amount and currency update invoice balances. Order creation is idempotent within AurqythGuard using a SHA-256 idempotency-key digest and PostgreSQL advisory lock. Payment reconciliation is serialized per Razorpay order. Webhook event IDs and payload digests are persisted in the platform-only inbox. `payment.failed` records a failed attempt but does not irreversibly fail the order, allowing a later successful attempt.
+
+Razorpay order amounts use currency subunits (paise for INR). Checkout currently rejects non-INR invoices. Configure a HTTPS webhook URL in Razorpay Dashboard using the same webhook secret stored in `Razorpay__WebhookSecret`. Use test-mode keys and a test-mode webhook before enabling live credentials. See [Razorpay order creation and payment signature verification](https://razorpay.com/docs/payments/payment-gateway/quick-integration/integration-steps) and [Razorpay webhook signature, retries and idempotency guidance](https://razorpay.com/docs/webhooks).
