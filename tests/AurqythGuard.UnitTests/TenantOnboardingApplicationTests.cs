@@ -20,6 +20,23 @@ public sealed class TenantOnboardingApplicationTests
         Assert.Null(application.ProvisionedTenantId);
     }
 
+
+    [Fact]
+    public void Owner_verification_is_bound_to_one_pending_application_identity()
+    {
+        var application = Create();
+        var tenantId = Guid.NewGuid().ToString();
+        var objectId = Guid.NewGuid().ToString();
+
+        application.VerifyOwner(tenantId, objectId);
+        Assert.Equal(tenantId, application.VerifiedOwnerEntraTenantId);
+        Assert.Equal(objectId, application.VerifiedOwnerEntraObjectId);
+        Assert.NotNull(application.OwnerVerifiedAt);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            application.VerifyOwner(Guid.NewGuid().ToString(), Guid.NewGuid().ToString()));
+    }
+
     [Fact]
     public void Approval_requires_verified_reviewer_identity_and_tenant()
     {
