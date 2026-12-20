@@ -1,6 +1,7 @@
 using AurqythGuard.Domain.Employees;
 using AurqythGuard.Domain.Identity;
 using AurqythGuard.Domain.Organization;
+using AurqythGuard.Domain.Operations;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
