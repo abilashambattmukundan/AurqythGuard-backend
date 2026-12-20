@@ -19,7 +19,7 @@ CREATE TABLE public.tenant_onboarding_applications (
     provisioned_tenant_id uuid NULL REFERENCES public.tenants(id) ON DELETE RESTRICT,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
-    version integer NOT NULL DEFAULT 1,
+    version bigint NOT NULL DEFAULT 1,
     CONSTRAINT ck_tenant_onboarding_billing_cycle CHECK (billing_cycle IN ('Monthly', 'Annual')),
     CONSTRAINT ck_tenant_onboarding_status CHECK (status IN ('Pending', 'Approved', 'Rejected')),
     CONSTRAINT ck_tenant_onboarding_review_state CHECK (
