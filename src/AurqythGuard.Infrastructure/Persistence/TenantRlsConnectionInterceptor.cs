@@ -6,8 +6,9 @@ namespace AurqythGuard.Infrastructure.Persistence;
 
 /// <summary>
 /// Installs the authenticated tenant identifier on every EF-opened database
-/// connection. A blank value is always installed for anonymous, platform, and
-/// background contexts so a pooled connection cannot retain a prior tenant.
+/// connection. Every open overwrites the session setting, including with an
+/// empty value for anonymous, platform, or background contexts, preventing a
+/// pooled connection from carrying a prior request's tenant.
 /// </summary>
 public sealed class TenantRlsConnectionInterceptor(ICurrentActor actor) : DbConnectionInterceptor
 {
@@ -20,23 +21,6 @@ public sealed class TenantRlsConnectionInterceptor(ICurrentActor actor) : DbConn
             ? id.ToString("D")
             : string.Empty;
 
-        await SetTenantContextAsync(connection, tenantId, cancellationToken);
-        await base.ConnectionOpenedAsync(connection, eventData, cancellationToken);
-    }
-
-    public override async Task ConnectionClosedAsync(
-        DbConnection connection,
-        ConnectionEndEventData eventData,
-        CancellationToken cancellationToken = default)
-    {
-        await base.ConnectionClosedAsync(connection, eventData, cancellationToken);
-    }
-
-    private static async Task SetTenantContextAsync(
-        DbConnection connection,
-        string tenantId,
-        CancellationToken cancellationToken)
-    {
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT set_config('app.tenant_id', @tenant_id, false)";
         var parameter = command.CreateParameter();
@@ -44,5 +28,7 @@ public sealed class TenantRlsConnectionInterceptor(ICurrentActor actor) : DbConn
         parameter.Value = tenantId;
         command.Parameters.Add(parameter);
         await command.ExecuteScalarAsync(cancellationToken);
+
+        await base.ConnectionOpenedAsync(connection, eventData, cancellationToken);
     }
 }
