@@ -48,7 +48,7 @@ Never store plaintext passwords, raw refresh tokens, raw reset/invitation tokens
 
 ## Public onboarding security (migration 022)
 
-- Public plan listing, application submission and Entra owner verification use the `auth` fixed-window rate-limit policy (10 requests/minute per remote IP). Owner verification additionally requires a validated Entra API token with the `access_as_user` scope and a matching owner email. Platform review and tenant provisioning require the separately allowlisted platform-admin policy.
+- Public plan listing uses the `public-plans` fixed-window policy (10 requests/minute per remote IP); application submission and Entra owner verification use the `auth` fixed-window policy (10 requests/minute per remote IP). Owner verification additionally requires a validated Entra API token with the `access_as_user` scope and a matching owner email. Platform review and tenant provisioning require the separately allowlisted platform-admin policy.
 - Application submissions require an idempotency key; only its SHA-256 digest is persisted. Owner identity is bound to the verified Entra `tid` + `oid`, not automatically linked from an email claim.
 
 ## Razorpay payment security (migration 025)
