@@ -241,6 +241,7 @@ app.MapPlatformBillingEndpoints();
 app.MapRazorpayPaymentEndpoints();
 app.MapTenantOnboardingEndpoints();
 app.MapAttendanceExceptionEndpoints();
+app.MapEmployeeMobileEndpoints();
 app.Run();
 
 public partial class Program;

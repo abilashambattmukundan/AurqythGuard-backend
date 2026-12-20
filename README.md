@@ -11,6 +11,7 @@ ASP.NET Core API for AurqythGuard workforce operations. This repository is maint
 - PBKDF2-SHA256 password hashing, tenant-owner bootstrap, MFA and permission grants
 - Attendance, QR, GPS geofence, schedules, offline batch sync and correction workflows
 - Employee tasks, visits, leave, expenses, payroll records, employee documents and audit history
+- Employee-scoped mobile self-service APIs for schedules, attendance exceptions, requests, CRM follow-ups, visit/expense evidence, privacy preferences, document acknowledgements and protected push-token registration
 - Notification outbox and signed HTTPS webhook adapter
 
 ## Implemented API capabilities
@@ -21,7 +22,7 @@ The exact routes and access policies are documented in [docs/API_ENDPOINTS.md](d
 
 ## Known product and production gaps
 
-The backend does not yet provide complete customer verification/CRM, route and territory management, attendance/schedule exception management, full HR lifecycle and support workflows, statutory payroll calculations and payslip generation, document signing and retention, notification inbox/delivery receipts, reporting/export, fraud investigations, or platform-wide tenant/subscription administration.
+The employee mobile API now provides a tenant- and employee-scoped self-service foundation for assigned CRM lead follow-ups, email possession OTP, route/territory/campaign/report work records, support and onboarding requests, schedule and attendance exception views, privacy preferences, notification publishing, visit/expense evidence, published payslip PDF output, document-version acknowledgements and protected push-token registration. These foundations are not a complete CRM customer master, geospatial route optimizer, legal-identity verification, native FCM/APNs delivery pipeline, certified electronic signature service, statutory payroll engine, document retention/legal-hold system, analytics warehouse, fraud investigation suite or full HR lifecycle.
 
 Production release gates remain open:
 1. PostgreSQL row-level security and adversarial tenant-isolation tests.
@@ -58,4 +59,4 @@ The default sender is a logging adapter and does not deliver end-user push, emai
 
 ## Mobile application boundary
 
-No Flutter repository or native mobile client is changed by this backend work.
+The Flutter client is maintained separately in the AurqythGuard-Flutter repository. This backend PR adds server-side API contracts only; Flutter integration and paired client/API release validation remain separate work.

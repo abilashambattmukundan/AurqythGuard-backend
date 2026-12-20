@@ -85,7 +85,7 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 - Location live data is derived from recent GPS attendance events; the heatmap aggregates rounded coordinates. It is not a continuous GPS tracking feed.
 - Employee document uploads accept PDF, PNG and JPEG only, verify file signatures and enforce a 25 MB maximum. The default filesystem provider is single-node only.
 - Notification delivery posts signed JSON to the configured HTTPS webhook. The receiver must verify HMAC-SHA256 and deduplicate the Idempotency-Key header.
-- All self-service data routes filter by authenticated tenant and employee. PostgreSQL RLS is not yet enabled.
+- Employee self-service endpoints derive tenant and employee identity from the authenticated session; callers cannot choose another employee. Tenant-scoped database access is additionally protected by PostgreSQL RLS. The employee mobile workspace and push-token tables receive explicit tenant policies in migrations 026–027; custom tenant GUCs are defense-in-depth filters, not a substitute for parameterization and authorization.
 
 This is a hand-maintained route list, not a generated OpenAPI document. Request/response schemas are defined in `src/AurqythGuard.Api/Api/Contracts.cs`.
 
@@ -165,3 +165,42 @@ Tenant routes require `tenant.manage` and an authenticated tenant identity. Bill
 Only captured payments with matching order, invoice amount and currency update invoice balances. Order creation is idempotent within AurqythGuard using a SHA-256 idempotency-key digest and PostgreSQL advisory lock. Payment reconciliation is serialized per Razorpay order. Webhook event IDs and payload digests are persisted in the platform-only inbox. `payment.failed` records a failed attempt but does not irreversibly fail the order, allowing a later successful attempt.
 
 Razorpay order amounts use currency subunits (paise for INR). Checkout currently rejects non-INR invoices. Configure a HTTPS webhook URL in Razorpay Dashboard using the same webhook secret stored in `Razorpay__WebhookSecret`. Use test-mode keys and a test-mode webhook before enabling live credentials. See [Razorpay order creation and payment signature verification](https://razorpay.com/docs/payments/payment-gateway/quick-integration/integration-steps) and [Razorpay webhook signature, retries and idempotency guidance](https://razorpay.com/docs/webhooks).
+
+
+## Employee mobile self-service APIs
+
+All employee routes below require an authenticated application session. Tenant and employee IDs are derived from the validated actor context; clients cannot submit another employee's identity. Manager routes also require the listed permission.
+
+| Method | Route | Access / behavior |
+|---|---|---|
+| GET/POST | /mobile/{category} | List own workspace records by category. Generic creation is limited to supported categories; notifications, document-signatures, privacy-preferences, visit-evidence and customer-verifications must use their dedicated secure workflows. |
+| PATCH | /mobile/{category}/{id} | Transition an owned workspace record through allowed lifecycle states. |
+| GET | /mobile/admin/{category} | List tenant workflow records; request.manage |
+| POST | /mobile/admin | Assign a supported workflow item to an active employee in the same tenant; request.manage |
+| PATCH | /mobile/admin/{category}/{id} | Transition manager-controlled workflow records; request.manage |
+| POST | /notifications | Publish an employee notification and queue webhook delivery; employee.manage |
+| GET/POST | /requests/me | Read or submit own employee requests. |
+| GET | /requests | List tenant employee requests; request.manage |
+| POST | /requests/{requestId}/resolve | Resolve a tenant employee request; request.manage |
+| GET | /schedules/me | Read own schedules and schedule exceptions. |
+| GET | /attendance/exceptions/me | Read own attendance exceptions. |
+| GET | /reimbursements/me | Read own approved expense claims eligible for reimbursement. |
+| GET | /payroll/me/{payrollId}/pdf | Download own published payroll record as a PDF. |
+| GET | /crm/leads/me | Read CRM leads assigned to the authenticated employee. |
+| POST | /crm/leads/{leadId}/follow-ups/me | Create a follow-up for an assigned lead. |
+| POST | /customer-verifications/challenges | Create an expiring email-possession OTP challenge; rate limited. |
+| POST | /customer-verifications/{id}/verify | Verify a six-digit code; five-minute expiry, five attempts and single use. |
+| POST | /visits/me/{visitId}/evidence | Upload PDF/JPEG/PNG evidence for an owned visit; max 15 MB. |
+| GET | /visits/me/{visitId}/evidence/{evidenceId} | Download evidence only when visit, document, tenant and employee ownership match. |
+| POST | /visits/me/{visitId}/location | Record explicit visit-start/complete GPS evidence after the matching visit state transition. |
+| POST | /expenses/me/{expenseId}/evidence | Upload a receipt for an owned expense claim. |
+| GET | /expenses/me/{expenseId}/evidence/{evidenceId} | Download a receipt only when claim, document, tenant and employee ownership match. |
+| POST | /documents/me/{documentId}/acknowledge | Acknowledge the current employee document version with explicit consent. |
+| GET/PUT | /privacy/me | Read or update employee location, push and product-update preferences. |
+| POST | /devices/push-token | Register or rotate an Android/iOS push token; token material is protected with ASP.NET Core Data Protection. |
+| GET | /devices/push-token/me | List own active device metadata; token material is never returned. |
+| DELETE | /devices/push-token/me/{deviceId} | Revoke own push registration and clear protected token material. |
+
+Workspace categories are workflow records, not substitutes for specialist systems. Email OTP verifies inbox possession only, not legal identity. Push-token registration stores protected device tokens but does not itself provide FCM/APNs credentials or delivery. Visit and expense evidence accepts PDF, PNG and JPEG up to 15 MB and verifies file signatures. The default document storage provider remains single-node only.
+
+Employee workspace and push-registration data are stored in the tenant-scoped tables created by migrations 026 and 027. Apply those migrations as the schema owner after migrations 019–025; they grant the tenant API role only the required table operations and enable row-level security with the authenticated tenant GUC.
