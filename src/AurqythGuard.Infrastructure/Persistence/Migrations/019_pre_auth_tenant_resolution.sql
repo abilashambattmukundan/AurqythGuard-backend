@@ -12,6 +12,19 @@ AS $$
     LIMIT 1
 $$;
 
+CREATE OR REPLACE FUNCTION public.app_resolve_customer_refresh_tenant(p_token_hash text)
+RETURNS uuid
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $
+    SELECT tenant_id FROM public.customer_refresh_tokens
+    WHERE token_hash = p_token_hash
+    LIMIT 1
+$;
+
+REVOKE ALL ON FUNCTION public.app_resolve_customer_refresh_tenant(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.app_resolve_customer_refresh_tenant(text) TO aurqythguard_app;
+
 CREATE OR REPLACE FUNCTION public.app_resolve_invitation_tenant(p_token_hash text)
 RETURNS uuid
 LANGUAGE sql STABLE SECURITY DEFINER
