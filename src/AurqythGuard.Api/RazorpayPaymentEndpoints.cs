@@ -102,7 +102,7 @@ public static class RazorpayPaymentEndpoints
             .FirstOrDefaultAsync(x => x.Order.RazorpayOrderId == request.OrderId && x.Invoice.TenantId == actor.TenantId, ct);
         if (order is null) return Results.NotFound();
         var message = $"{order.Order.RazorpayOrderId}|{request.PaymentId}";
-        if (!VerifyHmac(message, config["Razorpay:KeySecret"]!, request.Signature))
+        if (!RazorpaySignature.VerifyCheckout(order.Order.RazorpayOrderId, request.PaymentId, config["Razorpay:KeySecret"]!, request.Signature))
             return Results.BadRequest(new { code = "invalid_payment_signature" });
 
         using var client = clients.CreateClient("Razorpay");
@@ -151,7 +151,7 @@ public static class RazorpayPaymentEndpoints
         await request.Body.CopyToAsync(buffer, ct);
         var raw = buffer.ToArray();
         if (raw.Length == 0 || raw.Length > 1_048_576 ||
-            !VerifyHmac(raw, config["Razorpay:WebhookSecret"]!, signature.ToString()))
+            !RazorpaySignature.VerifyWebhook(raw, config["Razorpay:WebhookSecret"]!, signature.ToString()))
             return Results.Unauthorized();
 
         using var document = JsonDocument.Parse(raw);
@@ -257,19 +257,6 @@ public static class RazorpayPaymentEndpoints
     private static string Sha256(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
-    private static bool VerifyHmac(string message, string secret, string supplied) =>
-        VerifyHmac(Encoding.UTF8.GetBytes(message), secret, supplied);
-
-    private static bool VerifyHmac(byte[] message, string secret, string supplied)
-    {
-        try
-        {
-            var expected = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), message);
-            var actual = Convert.FromHexString(supplied);
-            return expected.Length == actual.Length && CryptographicOperations.FixedTimeEquals(expected, actual);
-        }
-        catch (FormatException) { return false; }
-    }
 }
 
 public sealed record CreateRazorpayOrderRequest(string IdempotencyKey);
