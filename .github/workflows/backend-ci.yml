@@ -1,7 +1,7 @@
 name: Backend CI
 on:
   push:
-    branches: [main, development/backend-foundation]
+    branches: [main, development/backend-foundation, integration/complete-contract-gap-closure]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -37,6 +37,20 @@ jobs:
         run: |
           PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/002_work_mode_policies.sql
           PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/003_crm_leads_followups.sql
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/004_customer_verification.sql
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/005_crm_campaigns.sql
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/006_route_planning.sql
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/007_hr_employment_history.sql
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/008_payroll_calculations.sql
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/009_document_workflow.sql
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/010_support_tickets_investigations.sql
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/011_notification_inbox_receipts.sql
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/012_reporting_permissions.sql
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/013_tenant_subscriptions.sql
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/014_user_security_stamps.sql
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/015_user_branch_access.sql
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/016_visit_customer_link.sql
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/017_customer_visit_responses.sql
       - name: Restore with NuGet security audit
         run: dotnet restore AurqythGuard.sln
       - name: Build
