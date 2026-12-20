@@ -191,7 +191,7 @@ public static class CustomerSelfServiceEndpoints
             tokenType = "Bearer",
             expiresInSeconds = 900,
             refreshToken = webClient ? null : rawRefreshToken,
-            refreshTokenExpiresAt = webClient ? null : refreshExpiry
+            refreshTokenExpiresAt = webClient ? (DateTimeOffset?)null : refreshExpiry
         });
     }
 
