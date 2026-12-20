@@ -233,6 +233,7 @@ app.MapBranchAccessEndpoints();
 app.MapTenantSubscriptionEndpoints();
 app.MapPlatformSupportEndpoints();
 app.MapPlatformBillingEndpoints();
+app.MapRazorpayPaymentEndpoints();
 app.MapTenantOnboardingEndpoints();
 app.MapAttendanceExceptionEndpoints();
 app.Run();
