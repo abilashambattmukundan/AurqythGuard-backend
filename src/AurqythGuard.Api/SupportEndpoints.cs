@@ -29,13 +29,25 @@ public static class SupportEndpoints
 
     private static async Task<IResult> CreateTicket(CreateSupportTicketRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
     {
-        if (actor.TenantId is null || actor.UserId is null || request.BranchId == Guid.Empty) return Results.Forbid();
-        var branch = await db.Branches.AsNoTracking().AnyAsync(x => x.Id == request.BranchId && x.TenantId == actor.TenantId && x.IsActive, ct);
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        Guid? branchId = request.BranchId;
+        if (actor.EmployeeId is Guid employeeId)
+        {
+            var employeeBranchId = await db.Employees.AsNoTracking()
+                .Where(x => x.Id == employeeId && x.TenantId == actor.TenantId)
+                .Select(x => (Guid?)x.BranchId).FirstOrDefaultAsync(ct);
+            if (employeeBranchId is null) return Results.Forbid();
+            if (branchId is not null && branchId != employeeBranchId) return Results.Forbid();
+            branchId = employeeBranchId;
+        }
+        if (branchId is null || branchId == Guid.Empty)
+            return Results.BadRequest(new ApiError("branch_required", "A valid branch is required to create a support ticket.", null));
+        var branch = await db.Branches.AsNoTracking().AnyAsync(x => x.Id == branchId && x.TenantId == actor.TenantId && x.IsActive, ct);
         if (!branch) return Results.NotFound();
-        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, request.BranchId, ct);
+        var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, branchId, ct);
         if (!branchScope.Allowed) return Results.NotFound();
         SupportTicket ticket;
-        try { ticket = new SupportTicket(actor.TenantId.Value, request.BranchId, actor.UserId.Value, actor.EmployeeId, request.Subject, request.Description, request.Category, request.Priority ?? "Normal"); }
+        try { ticket = new SupportTicket(actor.TenantId.Value, branchId.Value, actor.UserId.Value, actor.EmployeeId, request.Subject, request.Description, request.Category, request.Priority ?? "Normal"); }
         catch (ArgumentException ex) { return Results.BadRequest(new ApiError("invalid_ticket", ex.Message, null)); }
         db.SupportTickets.Add(ticket);
         await db.SaveChangesAsync(ct);
@@ -231,7 +243,7 @@ public static class SupportEndpoints
     }
 }
 
-public sealed record CreateSupportTicketRequest(Guid BranchId, string Subject, string Description, string Category, string? Priority = null);
+public sealed record CreateSupportTicketRequest(Guid? BranchId, string Subject, string Description, string Category, string? Priority = null);
 public sealed record AddSupportMessageRequest(string Body, bool IsInternal = false);
 public sealed record ChangeWorkflowStateRequest(string Action);
 public sealed record AssignSupportTicketRequest(Guid? UserId);
