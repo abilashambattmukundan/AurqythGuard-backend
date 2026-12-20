@@ -204,6 +204,7 @@ app.MapScheduleExceptionEndpoints();
 app.MapWorkModePolicyEndpoints();
 app.MapCrmLeadEndpoints();
 app.MapCustomerVerificationEndpoints();
+app.MapCustomerSelfServiceEndpoints();
 app.MapCustomerPortalEndpoints();
 app.MapCrmCampaignEndpoints();
 app.MapRoutePlanningEndpoints();
