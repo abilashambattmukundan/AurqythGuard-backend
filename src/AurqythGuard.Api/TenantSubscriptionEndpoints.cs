@@ -125,7 +125,10 @@ public static class TenantSubscriptionEndpoints
         await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(7412381)", ct);
         if (await db.Tenants.AnyAsync(x => x.Code == request.TenantCode.Trim().ToUpperInvariant(), ct))
             return Results.Conflict(new { code = "tenant_code_exists" });
-        if (await db.Users.AnyAsync(x => x.EntraTenantId == ownerEntraTenantId && x.EntraObjectId == ownerEntraObjectId, ct))
+        var entraIdentityExists = await db.Database.SqlQuery<bool>(
+            $"SELECT public.app_platform_entra_identity_exists({ownerEntraTenantId}, {ownerEntraObjectId}) AS \"Value\"")
+            .SingleAsync(ct);
+        if (entraIdentityExists)
             return Results.Conflict(new { code = "entra_identity_linked", message = "This Entra identity is already linked to an application user." });
 
         var trialPlan = await db.SubscriptionPlans.FirstOrDefaultAsync(x => x.Code == "TRIAL", ct);
