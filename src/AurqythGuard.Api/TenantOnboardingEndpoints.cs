@@ -90,8 +90,7 @@ public static class TenantOnboardingEndpoints
             throw;
         }
 
-        return Results.Accepted($"/api/v1/onboarding/companies/{application.Id}",
-            new { applicationId = application.Id, status = application.Status.ToString(), replayed = false });
+        return Results.Accepted(value: new { applicationId = application.Id, status = application.Status.ToString(), replayed = false });
     }
 
 
@@ -265,7 +264,8 @@ public static class TenantOnboardingEndpoints
             {
                 x.Id, x.CompanyName, x.Industry, x.Website, x.OwnerName, x.OwnerEmail,
                 x.OwnerPhone, x.PlanId, x.BillingCycle, x.Status, x.CreatedAt,
-                x.ReviewedAt, x.ReviewReason, x.ProvisionedTenantId
+                x.ReviewedAt, x.ReviewReason, x.ProvisionedTenantId,
+                ownerVerified = x.OwnerVerifiedAt != null
             }).ToListAsync(ct);
         return Results.Ok(new { items, page = pageNumber, pageSize = size, total });
     }
