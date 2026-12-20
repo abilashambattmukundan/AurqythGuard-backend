@@ -13,7 +13,7 @@ public sealed class PostgresConcurrencyTests
     [Fact]
     public async Task PasswordResetToken_ConcurrentConsumptionAllowsOnlyOneWriter()
     {
-        var connectionString=Environment.GetEnvironmentVariable("ConnectionStrings__Default");
+        var connectionString=Environment.GetEnvironmentVariable("ConnectionStrings__TestSetup");
         if(string.IsNullOrWhiteSpace(connectionString))return;
         await using var connection=new NpgsqlConnection(connectionString);
         var options=new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options;
