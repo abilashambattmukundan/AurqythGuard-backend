@@ -245,7 +245,7 @@ public static class CustomerVerificationEndpoints
 
     private static async Task<IResult> ConfirmOtp(
         ConfirmCustomerVerificationRequest request, AppDbContext db, IConfiguration configuration,
-        AuditWriter audit, HttpContext http, CancellationToken ct)
+        AuditWriter audit, ITokenService tokenService, HttpContext http, CancellationToken ct)
     {
         if (request.ChallengeId == Guid.Empty || string.IsNullOrWhiteSpace(request.Code) ||
             request.Code.Length != 6 || request.Code.Any(x => !char.IsAsciiDigit(x)))
@@ -287,7 +287,17 @@ public static class CustomerVerificationEndpoints
             await transaction.RollbackAsync(ct);
             return Results.Conflict(new { code = "challenge_already_used" });
         }
-        return Results.Ok(new { verified = true, customerId = challenge.CustomerId, visitId = challenge.VisitId, verifiedAt = challenge.VerifiedAt });
+        var accessToken = tokenService.CreateCustomerAccessToken(challenge.CustomerId, challenge.TenantId);
+        return Results.Ok(new
+        {
+            verified = true,
+            customerId = challenge.CustomerId,
+            visitId = challenge.VisitId,
+            verifiedAt = challenge.VerifiedAt,
+            accessToken,
+            tokenType = "Bearer",
+            expiresInSeconds = 900
+        });
     }
 
     private static async Task<IResult> ConfirmQr(
