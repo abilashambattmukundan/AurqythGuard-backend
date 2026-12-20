@@ -92,6 +92,7 @@ public static class PayrollEndpoints
         if (request.Year is < 2000 or > 2200 || request.Month is < 1 or > 12)
             return Results.BadRequest(new ApiError("invalid_period", "Payroll year or month is invalid.", null));
         if (string.IsNullOrWhiteSpace(request.Currency) || request.Currency.Trim().Length != 3 ||
+            !request.Currency.Trim().All(char.IsAsciiLetter) ||
             string.IsNullOrWhiteSpace(request.Reference) || request.Reference.Trim().Length > 120)
             return Results.BadRequest(new ApiError("invalid_payroll_metadata", "A three-letter currency and payroll reference are required.", null));
 
