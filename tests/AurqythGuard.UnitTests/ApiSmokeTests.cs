@@ -182,6 +182,13 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
+    [Fact]
+    public async Task PlatformUsage_RequiresPlatformAdminAuthentication()
+    {
+        var response = await _client.GetAsync("/api/v1/platform/usage");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
     private static string CreateAccessToken(params Claim[] claims)
     {
         const string signingKey = "integration-tests-only-signing-key-at-least-32-bytes";
