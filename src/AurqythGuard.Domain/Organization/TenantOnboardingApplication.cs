@@ -64,6 +64,28 @@ public sealed class TenantOnboardingApplication : Entity
     public string? ReviewReason { get; private set; }
     public Guid? ProvisionedTenantId { get; private set; }
 
+    public string? VerifiedOwnerEntraTenantId { get; private set; }
+    public string? VerifiedOwnerEntraObjectId { get; private set; }
+    public DateTimeOffset? OwnerVerifiedAt { get; private set; }
+
+    public void VerifyOwner(string entraTenantId, string entraObjectId)
+    {
+        if (Status != TenantOnboardingStatus.Pending) throw new InvalidOperationException("Only pending applications can be verified.");
+        if (!Guid.TryParse(entraTenantId, out _) || !Guid.TryParse(entraObjectId, out _))
+            throw new ArgumentException("A verified Entra identity is required.");
+        var tenantId = Guid.Parse(entraTenantId).ToString("D");
+        var objectId = Guid.Parse(entraObjectId).ToString("D");
+        if (VerifiedOwnerEntraObjectId is not null &&
+            (!string.Equals(VerifiedOwnerEntraTenantId, tenantId, StringComparison.OrdinalIgnoreCase) ||
+             !string.Equals(VerifiedOwnerEntraObjectId, objectId, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("This application is already bound to a different owner identity.");
+        VerifiedOwnerEntraTenantId = tenantId;
+        VerifiedOwnerEntraObjectId = objectId;
+        OwnerVerifiedAt = DateTimeOffset.UtcNow;
+        Touch();
+    }
+
+
     public void Approve(Guid tenantId, string reviewerTenantId, string reviewerObjectId)
     {
         if (Status != TenantOnboardingStatus.Pending) throw new InvalidOperationException("Only pending applications can be approved.");
