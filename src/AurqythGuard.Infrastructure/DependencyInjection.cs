@@ -16,7 +16,12 @@ public static class DependencyInjection
     {
         var connection = configuration.GetConnectionString("Default");
         if (!string.IsNullOrWhiteSpace(connection))
-            services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connection));
+        {
+            services.AddScoped<TenantRlsConnectionInterceptor>();
+            services.AddDbContext<AppDbContext>((serviceProvider, options) =>
+                options.UseNpgsql(connection)
+                    .AddInterceptors(serviceProvider.GetRequiredService<TenantRlsConnectionInterceptor>()));
+        }
 
         var section = configuration.GetSection(JwtOptions.SectionName);
         var jwt = new JwtOptions
