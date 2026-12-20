@@ -15,7 +15,8 @@ namespace AurqythGuard.Api;
 public sealed record CustomerContactUpdateRequest(string FullName, string? Email, string? Phone);
 public sealed record CustomerVisitResponseRequest(string Message);
 public sealed record CustomerVisitOtpRequest(string Channel);
-public sealed record CustomerVisitOtpConfirmRequest(Guid ChallengeId, string Code);\npublic sealed record CustomerVisitQrConfirmRequest(Guid ChallengeId, string Token);
+public sealed record CustomerVisitOtpConfirmRequest(Guid ChallengeId, string Code);
+public sealed record CustomerVisitQrConfirmRequest(Guid ChallengeId, string Token);
 
 public static class CustomerPortalEndpoints
 {
@@ -28,7 +29,8 @@ public static class CustomerPortalEndpoints
         portal.MapGet("/locations", GetLocations);
         portal.MapGet("/summary", GetSummary);
         portal.MapPost("/visits/{visitId:guid}/verification/otp", RequestVisitOtp).RequireRateLimiting("auth");
-        portal.MapPost("/visits/{visitId:guid}/verification/confirm-otp", ConfirmVisitOtp).RequireRateLimiting("auth");\n        portal.MapPost("/visits/{visitId:guid}/verification/confirm-qr", ConfirmVisitQr).RequireRateLimiting("qr");
+        portal.MapPost("/visits/{visitId:guid}/verification/confirm-otp", ConfirmVisitOtp).RequireRateLimiting("auth");
+        portal.MapPost("/visits/{visitId:guid}/verification/confirm-qr", ConfirmVisitQr).RequireRateLimiting("qr");
         portal.MapPost("/visits/{visitId:guid}/reject", (Guid visitId, CustomerVisitResponseRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct) =>
             RecordVisitResponse(visitId, request, CustomerVisitResponseType.Rejection, db, actor, audit, http, ct));
         portal.MapPost("/visits/{visitId:guid}/feedback", (Guid visitId, CustomerVisitResponseRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct) =>
