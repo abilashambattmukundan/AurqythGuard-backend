@@ -1,25 +1,28 @@
 # Backend completion and release gates
 
-## Implemented in the current development branch
-- Tenant, branch, employee and user models; one-time owner bootstrap; tenant-scoped login; role/permission policies.
-- JWT access tokens, hashed rotating refresh sessions, replay revocation, logout and password-reset session revocation.
-- PBKDF2 password hashing, 15-minute account lockout after repeated failed logins, TOTP MFA and one-time recovery codes.
-- Employee invitations and acceptance, generic password-reset request/completion, rate limiting and baseline security headers.
-- Attendance events and idempotent offline batch sync; QR issue/redeem; branch geofence checks; timezone/overnight schedules; correction review.
-- Employee tasks, leave, visits, employee requests/expense approval, payroll draft/publication and audit-history APIs.
-- Employee document upload/list/download/soft-delete with strict content types, size limit and local storage provider abstraction.
-- Signed HTTPS notification webhook adapter, idempotent outbox delivery, PostgreSQL row claiming and stale-lease recovery.
-- PostgreSQL schema initialization, EF model query tests, API smoke tests, Docker image and Compose deployment configuration.
-- GitHub Actions restore, NuGet audit, PostgreSQL schema apply, Release build, tests and Docker build; GHCR publish workflow on main/tags.
+## Implemented and validated in the current main branch
+
+- Tenant, branch, employee and user models; Entra-only owner bootstrap; tenant-scoped login; role/permission policies.
+- JWT access tokens, hashed rotating refresh sessions, replay revocation, logout, password-reset session revocation, PBKDF2 password hashing, TOTP MFA and one-time recovery codes.
+- Employee invitations, password-reset flows, rate limiting and baseline security headers.
+- Attendance events, idempotent offline sync, QR issue/redeem, geofence checks, timezone/overnight schedules and correction review.
+- Employee tasks, leave, visits, requests, expense approval, payroll draft/publication and audit-history APIs. Payroll records are not a statutory payroll engine.
+- Employee document upload/list/download/soft-delete with content validation and a local storage provider abstraction.
+- Tenant onboarding application submission, Entra owner binding, platform review and transactional tenant provisioning.
+- Platform subscription lifecycle, invoice ledger and Razorpay order creation, server-side checkout verification, signed webhook reconciliation and payment history.
+- Employee mobile self-service APIs and protected push-token registration. The separate Flutter client still needs paired integration validation.
+- PostgreSQL RLS and least-privilege runtime roles through ordered migrations 019–027. CI applies the migration chain, checks runtime-role grants/RLS policies, runs tenant-isolation and selected concurrency tests, builds Release, runs the complete unit suite and builds the production container.
+- Docker/Compose configuration and GHCR image publishing. Publishing an image does not deploy it to an environment.
 
 ## Remaining before production release
-1. Enable PostgreSQL RLS with a non-owner application database role and dedicated worker role; add adversarial tenant isolation tests.
-2. Replace local document storage with private object storage for multi-node deployment; add malware scanning, retention and deletion workflows.
-3. Configure the signed webhook receiver and real FCM/APNs/email/SMS providers using secrets stored outside the repository.
-4. Extend audit coverage to every privileged mutation, authentication event and administrative access required by policy.
-5. Convert the initial SQL script to versioned automated migrations and test forward/rollback upgrades against existing data.
-6. Add PostgreSQL concurrency/race tests for MFA recovery consumption, invitation acceptance, password reset, QR single-use redemption, attendance sync and payroll/expense approvals.
-7. Provision production host/platform, TLS reverse proxy, encrypted Data Protection key storage, secrets, backups, monitoring, restore drills, load testing and penetration testing.
-8. Publish and version the OpenAPI contract; integrate the Flutter client only in a separate phase after backend review.
+
+1. Apply migrations 019–027 to each operator-managed database as the schema owner; verify migration state, grants, RLS policies, backup and restore before enabling the API. Existing database upgrades remain a controlled manual operation; a migration ledger/automated upgrade and rollback workflow is not yet provided.
+2. Complete the PostgreSQL concurrency/race-test matrix for MFA recovery consumption, invitation acceptance, QR single-use redemption, attendance sync, onboarding approval and payroll/expense transitions. Existing tests cover selected concurrency and tenant-isolation cases, not every workflow.
+3. Configure Razorpay Test Mode credentials and webhook secret in a secure environment; execute and record successful, failed, duplicate-webhook and reconciliation-conflict test transactions before considering Live Mode.
+4. Configure a trusted notification receiver and real FCM/APNs/email/SMS providers, credentials, delivery receipts and privacy-safe payload rendering.
+5. Replace local document storage for multi-node deployments with private object storage, malware scanning, retention/deletion controls and encrypted backups.
+6. Extend audit coverage to every privileged mutation, authentication/security event and administrative read required by policy.
+7. Publish and version the OpenAPI contract, then complete paired API contract and end-to-end validation for the React frontend and separate Flutter client.
+8. Provision production infrastructure, secrets/KMS, shared encrypted Data Protection keys, TLS/reverse proxy, backups, monitoring, restore drills, load tests and independent security/penetration testing.
 
 The repository is not declared production-ready until these gates are completed and a real deployment environment is validated.
