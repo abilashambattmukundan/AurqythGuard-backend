@@ -42,15 +42,18 @@ public sealed class SupportWorkflowTests
     }
 
     [Fact]
-    public void Investigation_enforces_lifecycle()
+    public void Investigation_requires_rationale_for_close_and_reopen()
     {
         var investigation = new SupportInvestigation(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Root cause", "Investigate service failure.");
         investigation.Transition("start");
         Assert.Equal("InProgress", investigation.Status);
-        investigation.Transition("close");
+        var manager = Guid.NewGuid();
+        Assert.Throws<ArgumentException>(() => investigation.Close(manager, "Resolved", " "));
+        investigation.Close(manager, "Resolved", "Evidence reviewed and action completed.");
         Assert.Equal("Closed", investigation.Status);
         Assert.Throws<InvalidOperationException>(() => investigation.Transition("close"));
-        investigation.Transition("reopen");
+        Assert.Throws<ArgumentException>(() => investigation.Reopen(manager, " "));
+        investigation.Reopen(manager, "New evidence requires review.");
         Assert.Equal("Open", investigation.Status);
     }
 
