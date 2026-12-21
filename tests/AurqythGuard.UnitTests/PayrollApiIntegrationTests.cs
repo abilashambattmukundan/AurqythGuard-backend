@@ -169,6 +169,7 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
         {
             await using var cleanup = new AppDbContext(setupOptions);
             await cleanup.AuditEntries.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
+            await cleanup.PayrollSalaryStructures.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
             await cleanup.PayrollRecords.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
             await cleanup.TenantSubscriptions.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
             await cleanup.Users.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
