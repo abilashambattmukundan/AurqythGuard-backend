@@ -132,6 +132,7 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 | CSV exports | GET | /exports/crm-leads.csv | reports.export; audited; excludes contact email and phone |
 | CSV exports | GET | /exports/visits.csv | reports.export; audited |
 | CSV exports | GET | /exports/expenses.csv | reports.export; audited |
+| XLSX exports | GET | /exports/attendance.xlsx, /exports/employees.xlsx, /exports/crm-leads.xlsx, /exports/visits.xlsx, /exports/expenses.xlsx | reports.export; audited Open XML workbooks; same tenant/branch scope and 50,000-row cap |
 
 ## Important behavior
 
