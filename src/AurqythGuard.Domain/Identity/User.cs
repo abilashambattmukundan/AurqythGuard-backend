@@ -16,6 +16,13 @@ public sealed class User : Entity
     public string NormalizedEmail { get; private set; } = "";
     public string PasswordHash { get; private set; } = "";
     public string DisplayName { get; private set; } = "";
+    public string NotificationPreferencesJson { get; private set; } = "{}";
+    public void SetNotificationPreferencesJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json) || json.Length > 4096) throw new ArgumentException("Notification preferences JSON is required and must not exceed 4096 characters.", nameof(json));
+        NotificationPreferencesJson = json;
+        Touch();
+    }
     public string SecurityStamp { get; private set; } = Guid.NewGuid().ToString("N");
     public string? EntraObjectId { get; private set; }
     public string? EntraTenantId { get; private set; }
