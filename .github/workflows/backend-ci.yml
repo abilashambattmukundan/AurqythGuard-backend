@@ -150,6 +150,12 @@ jobs:
           set -euo pipefail
           PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/028_notification_preferences_and_acknowledgements.sql
 
+      - name: Apply PostgreSQL migration 029
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/029_notification_preference_delivery_enforcement.sql
+
       - name: Verify employee mobile tenant RLS and runtime grants
         shell: bash
         run: |
