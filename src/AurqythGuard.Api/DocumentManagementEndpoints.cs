@@ -52,12 +52,16 @@ public static class DocumentManagementEndpoints
             return Results.Conflict(new ApiError("document_version_sequence", $"The next immutable template version must be {expectedVersion}.", null));
 
         var active = await db.DocumentTemplates.FirstOrDefaultAsync(x => x.TenantId == actor.TenantId && x.Code == code && x.IsActive, ct);
-        active?.Deactivate();
         var template = new DocumentTemplate(actor.TenantId.Value, code, request.Title, request.Version,
             request.Content, request.RetentionDays, request.RequiresSignature);
-        db.DocumentTemplates.Add(template);
         try
         {
+            if (active is not null)
+            {
+                active.Deactivate();
+                await db.SaveChangesAsync(ct);
+            }
+            db.DocumentTemplates.Add(template);
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
         }
