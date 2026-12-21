@@ -16,6 +16,7 @@ using Npgsql;
 
 namespace AurqythGuard.UnitTests;
 
+[Collection("PostgreSQL shared database")]
 public sealed class TenantOnboardingLifecycleIntegrationTests : IClassFixture<WebApplicationFactory<Program>>
 {
     private const string SigningKey = "integration-tests-only-entra-signing-key-at-least-32-bytes";
