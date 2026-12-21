@@ -216,6 +216,17 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("GET", "/api/v1/identity/sessions")]
+    [InlineData("DELETE", "/api/v1/identity/sessions/00000000-0000-0000-0000-000000000001")]
+    [InlineData("POST", "/api/v1/identity/sessions/revoke-all")]
+    public async Task IdentitySessionHistory_RequiresAuthentication(string method, string path)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(method), path);
+        var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
     private static string CreateAccessToken(params Claim[] claims)
     {
         const string signingKey = "integration-tests-only-signing-key-at-least-32-bytes";
