@@ -59,6 +59,20 @@ public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, INotif
                 receipt = new NotificationDeliveryReceipt(message.TenantId, message.Id, message.UserId, message.Channel);
                 db.NotificationDeliveryReceipts.Add(receipt);
             }
+
+            var preferences = message.UserId is null || IsSensitiveTemplate(message.Template)
+                ? null
+                : await LoadPreferencesAsync(db, message, ct);
+            var category = ReadCategory(message.Payload);
+            var suppressionReason = GetSuppressionReason(message.Channel, category, preferences);
+            if (suppressionReason is not null)
+            {
+                message.MarkSuppressed(suppressionReason);
+                receipt.MarkSuppressed(suppressionReason);
+                await db.SaveChangesAsync(ct);
+                continue;
+            }
+
             receipt.BeginAttempt(DateTimeOffset.UtcNow);
             await db.SaveChangesAsync(ct);
 
@@ -71,7 +85,7 @@ public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, INotif
                 var deliveredAt = DateTimeOffset.UtcNow;
                 message.MarkDelivered();
                 receipt.MarkAccepted(deliveredAt);
-                if (message.UserId is not null && TryCreateInboxItem(message, out var inboxItem))
+                if (message.UserId is not null && preferences?.InAppEnabled != false && TryCreateInboxItem(message, out var inboxItem))
                 {
                     var exists = await db.NotificationInbox.AnyAsync(x => x.OutboxId == message.Id, ct);
                     if (!exists) db.NotificationInbox.Add(inboxItem!);
@@ -89,11 +103,84 @@ public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, INotif
         }
     }
 
+    private static async Task<NotificationPreferenceSnapshot?> LoadPreferencesAsync(
+        NotificationWorkerDbContext db, NotificationOutbox message, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT set_config('app.tenant_id', {message.TenantId.ToString()}, true)", ct);
+        var json = await db.Users.AsNoTracking()
+            .Where(x => x.Id == message.UserId && x.TenantId == message.TenantId)
+            .Select(x => x.NotificationPreferencesJson)
+            .SingleOrDefaultAsync(ct);
+        await transaction.CommitAsync(ct);
+        if (string.IsNullOrWhiteSpace(json) || json == "{}") return new NotificationPreferenceSnapshot();
+        try
+        {
+            return JsonSerializer.Deserialize<NotificationPreferenceSnapshot>(
+                json, new JsonSerializerOptions(JsonSerializerDefaults.Web)) ?? new NotificationPreferenceSnapshot();
+        }
+        catch (JsonException)
+        {
+            logger.LogWarning("Invalid notification preferences JSON for tenant {TenantId} user {UserId}; defaults are used.",
+                message.TenantId, message.UserId);
+            return new NotificationPreferenceSnapshot();
+        }
+    }
+
+    private static bool IsSensitiveTemplate(string template)
+    {
+        var normalized = template.Trim().ToLowerInvariant();
+        return new[] { "otp", "password", "reset", "invitation", "token", "verification" }
+            .Any(value => normalized.Contains(value, StringComparison.Ordinal));
+    }
+
+    private static string ReadCategory(string payload)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            if (document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("category", out var category)
+                && category.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(category.GetString()))
+                return category.GetString()!;
+        }
+        catch (JsonException) { }
+        return "General";
+    }
+
+    private static string? GetSuppressionReason(string channel, string category, NotificationPreferenceSnapshot? preferences)
+    {
+        if (preferences is null) return null;
+        if (preferences.Categories is not null)
+        {
+            var categorySetting = preferences.Categories.FirstOrDefault(x =>
+                string.Equals(x.Key, category, StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrEmpty(categorySetting.Key) && !categorySetting.Value)
+                return "Suppressed by the user's notification category preference.";
+        }
+        var normalized = channel.Trim().ToLowerInvariant();
+        if (normalized == "email" && !preferences.EmailEnabled)
+            return "Suppressed by the user's email notification preference.";
+        if (normalized == "push" && !preferences.PushEnabled)
+            return "Suppressed by the user's push notification preference.";
+        if ((normalized == "inapp" || normalized == "in-app") && !preferences.InAppEnabled)
+            return "Suppressed by the user's in-app notification preference.";
+        return null;
+    }
+
+    private sealed record NotificationPreferenceSnapshot(
+        bool EmailEnabled = true,
+        bool PushEnabled = true,
+        bool InAppEnabled = true,
+        Dictionary<string, bool>? Categories = null);
+
     private static bool TryCreateInboxItem(NotificationOutbox message, out NotificationInboxItem? item)
     {
         item = null;
         var template = message.Template.Trim().ToLowerInvariant();
-        if (new[] { "otp", "password", "reset", "invitation", "token", "verification" }.Any(x => template.Contains(x, StringComparison.Ordinal)))
+        if (IsSensitiveTemplate(template))
             return false;
 
         var title = template.Replace('-', ' ').Replace('_', ' ');
