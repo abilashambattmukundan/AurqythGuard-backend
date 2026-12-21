@@ -83,7 +83,22 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
                 await setup.SaveChangesAsync();
             }
 
-            var adminA = CreateClientFor(userA, tenantA.Id, employeeA.Id, "payroll.manage", "branch.access.all");
+            var adminA = CreateClientFor(userA, tenantA.Id, employeeA.Id, "payroll.manage", "payroll.structure.manage", "branch.access.all");
+
+            var createStructure = await adminA.PostAsJsonAsync("/api/v1/payroll/salary-structures", new
+            {
+                branchId = branchA.Id,
+                employeeId = employeeA.Id,
+                name = "Integration salary structure",
+                monthlyBasic = 42000m,
+                currency = "INR",
+                effectiveFrom = "2026-11-01",
+                effectiveTo = (string?)null,
+                components = Array.Empty<object>()
+            });
+            Assert.Equal(HttpStatusCode.Created, createStructure.StatusCode);
+            var structureBody = await createStructure.Content.ReadAsStringAsync();
+            Assert.Contains("42000", structureBody, StringComparison.Ordinal);
             var calculate = await adminA.PostAsJsonAsync("/api/v1/payroll/calculate", new
             {
                 employeeId = employeeA.Id,
@@ -122,6 +137,9 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
 
             var breakdown = await adminA.GetAsync($"/api/v1/payroll/{payrollId}/breakdown");
             Assert.Equal(HttpStatusCode.OK, breakdown.StatusCode);
+            var breakdownBody = await breakdown.Content.ReadAsStringAsync();
+            Assert.Contains("salaryStructureId", breakdownBody, StringComparison.Ordinal);
+            Assert.Contains("42000", breakdownBody, StringComparison.Ordinal);
 
             var publish = await adminA.PostAsync($"/api/v1/payroll/{payrollId}/publish", content: null);
             Assert.Equal(HttpStatusCode.OK, publish.StatusCode);
