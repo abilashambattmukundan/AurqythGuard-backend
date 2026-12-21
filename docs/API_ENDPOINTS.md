@@ -64,7 +64,7 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 | Devices | DELETE | /devices/{deviceId} | Authenticated self |
 | Audit | GET | /audit | audit.read |
 | Dashboard | GET | /dashboard/overview | Authenticated; employee-read or own-employee scope |
-| Reports | GET | /reports/overview | reports.read; optional from/to/branchId |
+| Notifications | GET/PUT | /notifications/preferences | Authenticated self; per-user channel/category preferences |\n| Notifications | POST | /notifications/inbox/{notificationId}/acknowledgement | Authenticated owner; idempotent acknowledgement and read state |\n| Reports | GET | /reports/overview | reports.read; optional from/to/branchId |
 | Reports | GET | /reports/attendance | reports.read; daily and event/status aggregates |
 | Reports | GET | /reports/crm | reports.read; lead status, source and consent aggregates |
 | Reports | GET | /reports/visits | reports.read; visit-state aggregates |
