@@ -43,7 +43,6 @@ public static class EmployeeMobileEndpoints
         group.MapGet("/schedules/me",MySchedules);
         group.MapGet("/attendance/exceptions/me",MyAttendanceExceptions);
         group.MapGet("/reimbursements/me",MyReimbursements);
-        group.MapGet("/payroll/me/{payrollId:guid}/pdf",DownloadPayslip);
         group.MapGet("/crm/leads/me",MyLeads);
         group.MapPost("/crm/leads/{leadId:guid}/follow-ups/me",CreateMyLeadFollowUp);
         group.MapPost("/visits/me/{visitId:guid}/evidence",UploadVisitEvidence).DisableAntiforgery();
@@ -365,18 +364,6 @@ public static class EmployeeMobileEndpoints
         var items=await db.ExpenseClaims.AsNoTracking().Where(x=>x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.State==WorkflowState.Approved)
             .OrderByDescending(x=>x.ReviewedAt).Select(x=>new{id=x.Id,x.Amount,x.Currency,x.Description,status=x.State.ToString(),approvedAt=x.ReviewedAt,note=x.ReviewNote}).ToListAsync(ct);
         return Results.Ok(new{items});
-    }
-
-    private static async Task<IResult> DownloadPayslip(Guid payrollId,AppDbContext db,ICurrentActor actor,CancellationToken ct)
-    {
-        if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
-        var p=await db.PayrollRecords.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==payrollId&&x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.State=="Published",ct);
-        if(p is null)return Results.NotFound();
-        var lines=new[]{ "AURQYTH GUARD - PAYSLIP",$"Period: {p.Month:D2}/{p.Year}",$"Reference: {p.Reference}",
-            $"Gross: {p.GrossAmount:0.00} {p.Currency}",$"Deductions: {p.DeductionAmount:0.00} {p.Currency}",
-            $"Net pay: {p.NetAmount:0.00} {p.Currency}",$"Published: {p.PublishedAt:O}" };
-        var bytes=CreatePdf(lines);
-        return Results.File(bytes,"application/pdf",$"payslip-{p.Year}-{p.Month:D2}.pdf");
     }
 
     private static async Task<IResult> MyLeads(AppDbContext db,ICurrentActor actor,CancellationToken ct)
