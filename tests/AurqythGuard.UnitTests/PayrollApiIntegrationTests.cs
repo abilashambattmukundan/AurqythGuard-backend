@@ -173,6 +173,13 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
                 $"GET /api/v1/payroll/me returned {(int)employeePayroll.StatusCode} ({employeePayroll.StatusCode}). Response: {employeePayrollBody}");
             Assert.Contains(payrollId.ToString(), employeePayrollBody, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("\"netAmount\"", employeePayrollBody, StringComparison.Ordinal);
+            var employeePayslip = await adminA.GetAsync($"/api/v1/payroll/me/{payrollId}/pdf");
+            Assert.Equal(HttpStatusCode.OK, employeePayslip.StatusCode);
+            Assert.Equal("application/pdf", employeePayslip.Content.Headers.ContentType?.MediaType);
+            var employeePayslipBytes = await employeePayslip.Content.ReadAsByteArrayAsync();
+            Assert.True(employeePayslipBytes.Length > 100);
+            Assert.Equal("%PDF-", Encoding.ASCII.GetString(employeePayslipBytes, 0, 5));
+
             var payslip = await adminA.GetAsync($"/api/v1/payroll/{payrollId}/payslip.pdf");
             Assert.Equal(HttpStatusCode.OK, payslip.StatusCode);
             Assert.Equal("application/pdf", payslip.Content.Headers.ContentType?.MediaType);
@@ -201,6 +208,8 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
             var adminB = CreateClientFor(userB, tenantB.Id, employeeB.Id, "payroll.manage", "branch.access.all");
             var crossTenantBreakdown = await adminB.GetAsync($"/api/v1/payroll/{payrollId}/breakdown");
             Assert.Equal(HttpStatusCode.NotFound, crossTenantBreakdown.StatusCode);
+            var crossTenantSelfServicePayslip = await adminB.GetAsync($"/api/v1/payroll/me/{payrollId}/pdf");
+            Assert.Equal(HttpStatusCode.NotFound, crossTenantSelfServicePayslip.StatusCode);
             var crossTenantPayslip = await adminB.GetAsync($"/api/v1/payroll/{payrollId}/payslip.pdf");
             Assert.Equal(HttpStatusCode.NotFound, crossTenantPayslip.StatusCode);
         }
