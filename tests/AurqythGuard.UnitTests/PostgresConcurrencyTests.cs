@@ -117,4 +117,88 @@ public sealed class PostgresConcurrencyTests
             await cleanupTransaction.CommitAsync();
         }
     }
+
+    [Fact]
+    public async Task RefreshSession_ConcurrentRevocationIsAtomicAndIdempotent()
+    {
+        var appConnection = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
+        if (string.IsNullOrWhiteSpace(appConnection))
+            return;
+
+        var setupConnection = Environment.GetEnvironmentVariable("ConnectionStrings__TestSetup");
+        Assert.False(string.IsNullOrWhiteSpace(setupConnection),
+            "ConnectionStrings__TestSetup is required when PostgreSQL integration tests are enabled.");
+
+        var suffix = Guid.NewGuid().ToString("N");
+        var email = $"session-{suffix}@example.test";
+        var tenant = new Tenant("Session Tenant", "ST" + suffix[..10].ToUpperInvariant());
+        var branch = new Branch(tenant.Id, "Session Branch", "SB" + suffix[..8], "UTC");
+        var employee = new Employee(tenant.Id, branch.Id, "S" + suffix[..8].ToUpperInvariant(),
+            "Session", "User", email, "000");
+        var user = new User(tenant.Id, employee.Id, email, "test-hash", "Session User");
+        var token = new RefreshToken(tenant.Id, user.Id, new string('D', 64),
+            DateTimeOffset.UtcNow.AddDays(7), "device-session", "integration-test-agent", "192.0.2.50");
+
+        var setupOptions = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(setupConnection).Options;
+        var appOptions = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(appConnection).Options;
+
+        try
+        {
+            await using (var setupDb = new AppDbContext(setupOptions))
+            {
+                setupDb.Tenants.Add(tenant);
+                await setupDb.SaveChangesAsync();
+                setupDb.Branches.Add(branch);
+                await setupDb.SaveChangesAsync();
+                setupDb.Employees.Add(employee);
+                await setupDb.SaveChangesAsync();
+                setupDb.Users.Add(user);
+                await setupDb.SaveChangesAsync();
+                setupDb.RefreshTokens.Add(token);
+                await setupDb.SaveChangesAsync();
+            }
+
+            async Task<int> RevokeAsync()
+            {
+                await using var db = new AppDbContext(appOptions);
+                await using var transaction = await db.Database.BeginTransactionAsync();
+                await db.Database.ExecuteSqlInterpolatedAsync(
+                    $"SELECT set_config('app.tenant_id', {tenant.Id.ToString("D")}, true)");
+                var now = DateTimeOffset.UtcNow;
+                var affected = await db.RefreshTokens
+                    .Where(x => x.Id == token.Id && x.TenantId == tenant.Id &&
+                        x.UserId == user.Id && x.RevokedAt == null)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(x => x.RevokedAt, now)
+                        .SetProperty(x => x.ReplacedByTokenHash, (string?)null)
+                        .SetProperty(x => x.UpdatedAt, now)
+                        .SetProperty(x => x.Version, x => x.Version + 1));
+                await transaction.CommitAsync();
+                return affected;
+            }
+
+            var results = await Task.WhenAll(RevokeAsync(), RevokeAsync());
+            Assert.Equal(1, results.Sum());
+
+            await using var verifyDb = new AppDbContext(setupOptions);
+            var persisted = await verifyDb.RefreshTokens.SingleAsync(x => x.Id == token.Id);
+            Assert.NotNull(persisted.RevokedAt);
+            Assert.Equal(2, persisted.Version);
+        }
+        finally
+        {
+            await using var cleanupDb = new AppDbContext(setupOptions);
+            await cleanupDb.Database.ExecuteSqlInterpolatedAsync(
+                $"DELETE FROM refresh_tokens WHERE tenant_id = {tenant.Id}");
+            await cleanupDb.Database.ExecuteSqlInterpolatedAsync(
+                $"DELETE FROM users WHERE tenant_id = {tenant.Id}");
+            await cleanupDb.Database.ExecuteSqlInterpolatedAsync(
+                $"DELETE FROM employees WHERE tenant_id = {tenant.Id}");
+            await cleanupDb.Database.ExecuteSqlInterpolatedAsync(
+                $"DELETE FROM branches WHERE tenant_id = {tenant.Id}");
+            await cleanupDb.Database.ExecuteSqlInterpolatedAsync(
+                $"DELETE FROM tenants WHERE id = {tenant.Id}");
+        }
+    }
+
 }
