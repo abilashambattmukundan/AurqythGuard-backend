@@ -1,4 +1,5 @@
 using AurqythGuard.Application.Abstractions;
+using Microsoft.AspNetCore.Mvc;
 using AurqythGuard.Domain.Operations;
 using AurqythGuard.Infrastructure.Persistence;
 using AurqythGuard.Infrastructure.Storage;
@@ -54,7 +55,7 @@ public static class EmployeeDocumentEndpoints
         return Results.Ok(new { items });
     }
 
-    private static async Task<IResult> UploadForEmployee(Guid employeeId, IFormFile? file, AppDbContext db,
+    private static async Task<IResult> UploadForEmployee(Guid employeeId, [FromForm(Name = "file")] IFormFile? file, AppDbContext db,
         ICurrentActor actor, HttpContext http, IEmployeeDocumentStorage storage, AuditWriter audit,
         CancellationToken ct)
     {
@@ -77,7 +78,11 @@ public static class EmployeeDocumentEndpoints
         if (!new[] { "application/pdf", "image/png", "image/jpeg" }.Contains(contentType))
             return Results.BadRequest(new { code = "unsupported_document_type", message = "Only PDF, PNG and JPEG documents are supported." });
 
-        await using var input = file.OpenReadStream();
+        await using var input = new MemoryStream(checked((int)file.Length));
+        await file.CopyToAsync(input, ct);
+        if (input.Length != file.Length)
+            return Results.BadRequest(new { code = "invalid_document_size", message = "The uploaded document length could not be verified." });
+        input.Position = 0;
         var header = new byte[8];
         var read = await input.ReadAsync(header.AsMemory(0, header.Length), ct);
         if (!HasValidSignature(contentType, header, read))
