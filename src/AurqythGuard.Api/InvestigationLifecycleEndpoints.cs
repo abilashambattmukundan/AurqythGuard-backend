@@ -83,6 +83,7 @@ public static class InvestigationLifecycleEndpoints
         var investigation = await FindInvestigation(db, actor, investigationId, ct);
         if (investigation is null) return Results.NotFound();
         if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, investigation.TenantId, investigation.BranchId, ct)).Allowed) return Results.NotFound();
+        await ExpireExplanationRequests(db, actor.TenantId!.Value, DateTimeOffset.UtcNow, investigationId: investigationId, ct: ct);
         var items = await db.InvestigationExplanationRequests.AsNoTracking()
             .Where(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId)
             .OrderByDescending(x => x.CreatedAt)
@@ -97,6 +98,7 @@ public static class InvestigationLifecycleEndpoints
         var investigation = await FindInvestigation(db, actor, investigationId, ct);
         if (investigation is null) return Results.NotFound();
         if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, investigation.TenantId, investigation.BranchId, ct)).Allowed) return Results.NotFound();
+        await ExpireCustomerConfirmations(db, actor.TenantId!.Value, DateTimeOffset.UtcNow, investigationId: investigationId, ct: ct);
         var items = await db.InvestigationCustomerConfirmations.AsNoTracking()
             .Where(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId)
             .OrderByDescending(x => x.CreatedAt)
@@ -127,6 +129,7 @@ public static class InvestigationLifecycleEndpoints
     private static async Task<IResult> ListMyExplanationRequests(AppDbContext db, ICurrentActor actor, CancellationToken ct)
     {
         if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
+        await ExpireExplanationRequests(db, actor.TenantId!.Value, DateTimeOffset.UtcNow, employeeId: actor.EmployeeId, ct: ct);
         var items = await db.InvestigationExplanationRequests.AsNoTracking()
             .Where(x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId)
             .OrderByDescending(x => x.CreatedAt)
@@ -139,11 +142,21 @@ public static class InvestigationLifecycleEndpoints
         AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
+        await ExpireExplanationRequests(db, actor.TenantId.Value, DateTimeOffset.UtcNow, employeeId: actor.EmployeeId, ct: ct);
         var item = await db.InvestigationExplanationRequests.FirstOrDefaultAsync(x => x.Id == requestId && x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId, ct);
         if (item is null) return Results.NotFound();
         try { item.Respond(actor.EmployeeId.Value, request.Response); await db.SaveChangesAsync(ct); }
         catch (ArgumentException ex) { return Results.BadRequest(new ApiError("invalid_explanation", ex.Message, null)); }
-        catch (InvalidOperationException ex) { await db.SaveChangesAsync(ct); return Results.Conflict(new ApiError("explanation_closed", ex.Message, null)); }
+        catch (InvalidOperationException ex)
+        {
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(new ApiError("response_already_processed", "The request changed concurrently. Refresh and review its current status.", null)); }
+            return Results.Conflict(new ApiError("explanation_closed", ex.Message, null));
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Results.Conflict(new ApiError("response_already_processed", "The request changed concurrently. Refresh and review its current status.", null));
+        }
         await audit.WriteAsync(item.TenantId, actor.UserId, "support.investigation.explanation_submitted", "investigation_explanation_request", item.Id.ToString(), http.TraceIdentifier, ct);
         return Results.Ok(new { item.Id, status = item.Status.ToString(), item.RespondedAt });
     }
@@ -170,6 +183,7 @@ public static class InvestigationLifecycleEndpoints
     private static async Task<IResult> ListMyCustomerConfirmations(AppDbContext db, ICurrentActor actor, CancellationToken ct)
     {
         if (actor.TenantId is null || actor.CustomerId is null) return Results.Forbid();
+        await ExpireCustomerConfirmations(db, actor.TenantId!.Value, DateTimeOffset.UtcNow, customerId: actor.CustomerId, ct: ct);
         var items = await db.InvestigationCustomerConfirmations.AsNoTracking()
             .Where(x => x.TenantId == actor.TenantId && x.CustomerId == actor.CustomerId)
             .OrderByDescending(x => x.CreatedAt)
@@ -182,11 +196,21 @@ public static class InvestigationLifecycleEndpoints
         AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
     {
         if (actor.TenantId is null || actor.CustomerId is null) return Results.Forbid();
+        await ExpireCustomerConfirmations(db, actor.TenantId.Value, DateTimeOffset.UtcNow, customerId: actor.CustomerId, ct: ct);
         var item = await db.InvestigationCustomerConfirmations.FirstOrDefaultAsync(x => x.Id == requestId && x.TenantId == actor.TenantId && x.CustomerId == actor.CustomerId, ct);
         if (item is null) return Results.NotFound();
         try { item.Respond(actor.CustomerId.Value, request.Confirmed, request.Response); await db.SaveChangesAsync(ct); }
         catch (ArgumentException ex) { return Results.BadRequest(new ApiError("invalid_confirmation_response", ex.Message, null)); }
-        catch (InvalidOperationException ex) { await db.SaveChangesAsync(ct); return Results.Conflict(new ApiError("confirmation_closed", ex.Message, null)); }
+        catch (InvalidOperationException ex)
+        {
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(new ApiError("response_already_processed", "The request changed concurrently. Refresh and review its current status.", null)); }
+            return Results.Conflict(new ApiError("confirmation_closed", ex.Message, null));
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Results.Conflict(new ApiError("response_already_processed", "The request changed concurrently. Refresh and review its current status.", null));
+        }
         await audit.WriteAsync(item.TenantId, actor.UserId, "support.investigation.customer_confirmation_submitted", "investigation_customer_confirmation", item.Id.ToString(), http.TraceIdentifier, ct);
         return Results.Ok(new { item.Id, item.Confirmed, status = item.Status.ToString(), item.RespondedAt });
     }
@@ -251,6 +275,33 @@ public static class InvestigationLifecycleEndpoints
         catch (InvalidOperationException ex) { return Results.Conflict(new ApiError("appeal_already_reviewed", ex.Message, null)); }
         await audit.WriteAsync(appeal.TenantId, actor.UserId, "support.investigation.appeal_reviewed", "investigation_appeal", appeal.Id.ToString(), http.TraceIdentifier, ct);
         return Results.Ok(new { appeal.Id, status = appeal.Status.ToString(), appeal.ReviewedAt, appeal.ReviewNote });
+    }
+
+
+    private static Task<int> ExpireExplanationRequests(AppDbContext db, Guid tenantId, DateTimeOffset now,
+        Guid? employeeId = null, Guid? investigationId = null, CancellationToken ct = default)
+    {
+        var query = db.InvestigationExplanationRequests.Where(x =>
+            x.TenantId == tenantId && x.Status == InvestigationRequestStatus.Pending && x.DueAt <= now);
+        if (employeeId is not null) query = query.Where(x => x.EmployeeId == employeeId);
+        if (investigationId is not null) query = query.Where(x => x.InvestigationId == investigationId);
+        return query.ExecuteUpdateAsync(setters => setters
+            .SetProperty(x => x.Status, InvestigationRequestStatus.Expired)
+            .SetProperty(x => x.UpdatedAt, now)
+            .SetProperty(x => x.Version, x => x.Version + 1), ct);
+    }
+
+    private static Task<int> ExpireCustomerConfirmations(AppDbContext db, Guid tenantId, DateTimeOffset now,
+        Guid? customerId = null, Guid? investigationId = null, CancellationToken ct = default)
+    {
+        var query = db.InvestigationCustomerConfirmations.Where(x =>
+            x.TenantId == tenantId && x.Status == InvestigationRequestStatus.Pending && x.DueAt <= now);
+        if (customerId is not null) query = query.Where(x => x.CustomerId == customerId);
+        if (investigationId is not null) query = query.Where(x => x.InvestigationId == investigationId);
+        return query.ExecuteUpdateAsync(setters => setters
+            .SetProperty(x => x.Status, InvestigationRequestStatus.Expired)
+            .SetProperty(x => x.UpdatedAt, now)
+            .SetProperty(x => x.Version, x => x.Version + 1), ct);
     }
 
     private static Task<SupportInvestigation?> FindInvestigation(AppDbContext db, ICurrentActor actor, Guid id, CancellationToken ct)

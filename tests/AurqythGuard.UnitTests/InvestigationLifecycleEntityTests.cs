@@ -58,4 +58,32 @@ public sealed class InvestigationLifecycleEntityTests
         Assert.NotNull(appeal.ReviewedAt);
         Assert.Throws<InvalidOperationException>(() => appeal.Review(reviewer, "reject", "No"));
     }
+
+    [Fact]
+    public void Explanation_request_expires_once_when_deadline_passes()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var item = new InvestigationExplanationRequest(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            Guid.NewGuid(), "Please explain the recorded discrepancy.", now.AddHours(1));
+
+        Assert.False(item.ExpireIfDue(now));
+        Assert.True(item.ExpireIfDue(now.AddHours(1)));
+        Assert.Equal(InvestigationRequestStatus.Expired, item.Status);
+        Assert.False(item.ExpireIfDue(now.AddHours(2)));
+        Assert.Throws<InvalidOperationException>(() => item.Respond(item.EmployeeId, "Too late"));
+    }
+
+    [Fact]
+    public void Customer_confirmation_expires_without_becoming_a_negative_confirmation()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var item = new InvestigationCustomerConfirmation(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            Guid.NewGuid(), "Please confirm the visit.", now.AddMinutes(30));
+
+        Assert.True(item.ExpireIfDue(now.AddMinutes(31)));
+        Assert.Equal(InvestigationRequestStatus.Expired, item.Status);
+        Assert.Null(item.Confirmed);
+        Assert.Null(item.RespondedAt);
+        Assert.Throws<InvalidOperationException>(() => item.Respond(item.CustomerId, false, "Late response"));
+    }
 }

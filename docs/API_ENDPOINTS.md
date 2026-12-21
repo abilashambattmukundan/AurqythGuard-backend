@@ -50,6 +50,7 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 | Investigation appeals | GET | /support/investigations/{investigationId}/appeals | support.investigate; branch-scoped review queue |
 | Investigation appeals | POST | /support/investigation-appeals/{appealId}/review | support.investigate; accept/reject with reason |
 | Investigation appeals | GET | /support/investigation-appeals/me | Authenticated employee self; own appeal history |
+| Investigation request expiry | GET | Employee/customer request-list and response routes | Overdue pending requests are persisted as Expired; expired requests cannot be answered and are not treated as negative confirmations |
 
 | Geofence | GET | /branches/{branchId}/geofence | branch.manage |
 | Location | GET | /locations/live | employee.read; latest GPS attendance point per employee, previous 12 hours |

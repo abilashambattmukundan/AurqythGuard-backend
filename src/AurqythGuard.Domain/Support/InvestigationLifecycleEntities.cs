@@ -76,12 +76,19 @@ public sealed class InvestigationExplanationRequest : Entity
     public InvestigationRequestStatus Status { get; private set; }
     public string? Response { get; private set; }
     public DateTimeOffset? RespondedAt { get; private set; }
+    public bool ExpireIfDue(DateTimeOffset now)
+    {
+        if (Status != InvestigationRequestStatus.Pending || DueAt > now) return false;
+        Status = InvestigationRequestStatus.Expired;
+        Touch();
+        return true;
+    }
     public void Respond(Guid employeeId, string response)
     {
         if (employeeId != EmployeeId) throw new InvalidOperationException("Only the requested employee can respond.");
         if (Status != InvestigationRequestStatus.Pending)
             throw new InvalidOperationException("This explanation request is no longer open.");
-        if (DateTimeOffset.UtcNow > DueAt) { Status = InvestigationRequestStatus.Expired; Touch(); throw new InvalidOperationException("This explanation request has expired."); }
+        if (ExpireIfDue(DateTimeOffset.UtcNow)) throw new InvalidOperationException("This explanation request has expired.");
         if (string.IsNullOrWhiteSpace(response) || response.Trim().Length > 5000)
             throw new ArgumentException("An explanation up to 5000 characters is required.");
         Response=response.Trim(); RespondedAt=DateTimeOffset.UtcNow; Status=InvestigationRequestStatus.Responded; Touch();
@@ -114,12 +121,19 @@ public sealed class InvestigationCustomerConfirmation : Entity
     public bool? Confirmed { get; private set; }
     public string? Response { get; private set; }
     public DateTimeOffset? RespondedAt { get; private set; }
+    public bool ExpireIfDue(DateTimeOffset now)
+    {
+        if (Status != InvestigationRequestStatus.Pending || DueAt > now) return false;
+        Status = InvestigationRequestStatus.Expired;
+        Touch();
+        return true;
+    }
     public void Respond(Guid customerId, bool confirmed, string? response)
     {
         if (customerId != CustomerId) throw new InvalidOperationException("Only the requested customer can respond.");
         if (Status != InvestigationRequestStatus.Pending)
             throw new InvalidOperationException("This confirmation request is no longer open.");
-        if (DateTimeOffset.UtcNow > DueAt) { Status = InvestigationRequestStatus.Expired; Touch(); throw new InvalidOperationException("This confirmation request has expired."); }
+        if (ExpireIfDue(DateTimeOffset.UtcNow)) throw new InvalidOperationException("This confirmation request has expired.");
         if (response?.Trim().Length > 2000) throw new ArgumentException("Response must not exceed 2000 characters.");
         Confirmed=confirmed; Response=string.IsNullOrWhiteSpace(response)?null:response.Trim();
         RespondedAt=DateTimeOffset.UtcNow; Status=InvestigationRequestStatus.Responded; Touch();
