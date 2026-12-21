@@ -111,7 +111,7 @@ public sealed class EmployeeDocumentApiIntegrationTests : IClassFixture<WebAppli
 
             var download = await adminA.GetAsync($"/api/v1/documents/{documentId}");
             Assert.Equal(HttpStatusCode.OK, download.StatusCode);
-            Assert.Equal("private, no-store", download.Headers.CacheControl?.ToString());
+            Assert.Equal(new[] { "no-store", "private" }, download.Headers.CacheControl?.ToString()?.Split(", ", StringSplitOptions.RemoveEmptyEntries));
             Assert.Equal("nosniff", download.Headers.GetValues("X-Content-Type-Options").Single());
             Assert.Equal(pdf, await download.Content.ReadAsByteArrayAsync());
 
