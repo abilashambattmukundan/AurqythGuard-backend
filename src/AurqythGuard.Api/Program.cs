@@ -255,6 +255,7 @@ app.MapPayrollEndpoints();
 app.MapDocumentManagementEndpoints();
 app.MapEmployeeDocumentEndpoints();
 app.MapSupportEndpoints();
+app.MapInvestigationLifecycleEndpoints();
 app.MapNotificationEndpoints();
 app.MapReportingEndpoints();
 app.MapBranchAccessEndpoints();
