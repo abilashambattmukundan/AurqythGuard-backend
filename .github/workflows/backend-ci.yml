@@ -181,6 +181,26 @@ jobs:
           echo "Geofence alert tenant RLS: $result"
           test "$result" = "PASS"
 
+      - name: Apply investigation lifecycle migration 033
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration="src/AurqythGuard.Infrastructure/Persistence/Migrations/033_investigation_response_and_appeal_lifecycle.sql"
+          test -f "$migration"
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
+
+      - name: Verify investigation lifecycle tenant RLS and runtime grants
+        shell: bash
+        run: |
+          set -euo pipefail
+          for table in investigation_risk_signals investigation_explanation_requests investigation_customer_confirmations investigation_appeals; do
+            rls=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='$table'")
+            test "$rls" = "t"
+            policy=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='$table' AND policyname='tenant_scope_app' AND roles::text LIKE '%aurqythguard_app%' AND qual LIKE '%app.tenant_id%'")
+            test "$policy" = "1"
+            PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -c "SELECT has_table_privilege('aurqythguard_app', 'public.$table', 'SELECT,INSERT,UPDATE,DELETE')" | grep -q t
+          done
+
       - name: Verify employee mobile and payroll tenant RLS and runtime grants
         shell: bash
         run: |
