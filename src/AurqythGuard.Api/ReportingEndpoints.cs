@@ -22,6 +22,7 @@ public static class ReportingEndpoints
         api.MapGet("/reports/attendance", AttendanceReport).RequireAuthorization("permission:reports.read");
         api.MapGet("/reports/crm", CrmReport).RequireAuthorization("permission:reports.read");
         api.MapGet("/reports/visits", VisitReport).RequireAuthorization("permission:reports.read");
+        api.MapGet("/reports/performance", PerformanceReport).RequireAuthorization("permission:reports.read");
 
         api.MapGet("/exports/attendance.csv", ExportAttendance).RequireAuthorization("permission:reports.export");
         api.MapGet("/exports/employees.csv", ExportEmployees).RequireAuthorization("permission:reports.export");
@@ -181,6 +182,72 @@ public static class ReportingEndpoints
             .Select(g => new { status = g.Key.ToString(), count = g.Count() })
             .OrderBy(x => x.status).ToListAsync(ct);
         return Results.Ok(new { period = new { from = start, to = end }, branchId, total = statuses.Sum(x => x.count), statuses });
+    }
+
+
+    private static async Task<IResult> PerformanceReport(AppDbContext db, ICurrentActor actor, DateOnly? from,
+        DateOnly? to, Guid? branchId, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var range = ResolveRange(from, to);
+        if (range is null) return InvalidRange();
+        var tenantId = actor.TenantId.Value;
+        var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
+        branchId = branchScope.SelectedBranchId;
+        var (start, end) = range.Value;
+        var now = DateTimeOffset.UtcNow;
+        var tasks = db.TaskAssignments.AsNoTracking().Where(x => x.TenantId == tenantId &&
+            x.CreatedAt >= StartUtc(start) && x.CreatedAt < EndExclusiveUtc(end));
+        if (branchScope.AllowedBranchIds is not null)
+            tasks = tasks.Where(x => branchScope.AllowedBranchIds.Contains(x.BranchId));
+
+        var assigned = await tasks.CountAsync(ct);
+        var completed = await tasks.CountAsync(x => x.Status == WorkItemStatus.Completed, ct);
+        var inProgress = await tasks.CountAsync(x => x.Status == WorkItemStatus.InProgress, ct);
+        var accepted = await tasks.CountAsync(x => x.Status == WorkItemStatus.Accepted, ct);
+        var cancelled = await tasks.CountAsync(x => x.Status == WorkItemStatus.Cancelled, ct);
+        var overdue = await tasks.CountAsync(x => x.DueAt != null && x.DueAt < now &&
+            x.Status != WorkItemStatus.Completed && x.Status != WorkItemStatus.Cancelled, ct);
+        var completionRate = assigned == 0 ? 0m : Math.Round((decimal)completed * 100m / assigned, 2);
+
+        var employeePerformance = await (from task in tasks
+            join employee in db.Employees.AsNoTracking()
+                on new { task.TenantId, task.EmployeeId } equals new { employee.TenantId, EmployeeId = employee.Id }
+            group task by new { employee.Id, employee.EmployeeCode, employee.FirstName, employee.LastName } into groupTasks
+            let total = groupTasks.Count()
+            let done = groupTasks.Count(x => x.Status == WorkItemStatus.Completed)
+            orderby done descending, total descending
+            select new
+            {
+                employeeId = groupTasks.Key.Id,
+                employeeCode = groupTasks.Key.EmployeeCode,
+                employeeName = groupTasks.Key.FirstName + " " + groupTasks.Key.LastName,
+                assigned = total,
+                completed = done,
+                inProgress = groupTasks.Count(x => x.Status == WorkItemStatus.InProgress),
+                overdue = groupTasks.Count(x => x.DueAt != null && x.DueAt < now &&
+                    x.Status != WorkItemStatus.Completed && x.Status != WorkItemStatus.Cancelled),
+                completionRate = total == 0 ? 0m : Math.Round((decimal)done * 100m / total, 2)
+            }).Take(100).ToListAsync(ct);
+
+        var completedTasks = db.TaskAssignments.AsNoTracking().Where(x => x.TenantId == tenantId &&
+            x.CompletedAt != null && x.CompletedAt >= StartUtc(start) && x.CompletedAt < EndExclusiveUtc(end));
+        if (branchScope.AllowedBranchIds is not null)
+            completedTasks = completedTasks.Where(x => branchScope.AllowedBranchIds.Contains(x.BranchId));
+        var daily = await completedTasks.GroupBy(x => x.CompletedAt!.Value.Date)
+            .Select(group => new { date = group.Key, completed = group.Count() })
+            .OrderBy(x => x.date).ToListAsync(ct);
+
+        return Results.Ok(new
+        {
+            generatedAt = now,
+            period = new { from = start, to = end },
+            branchId,
+            totals = new { assigned, accepted, inProgress, completed, cancelled, overdue, completionRate },
+            employees = employeePerformance,
+            daily
+        });
     }
 
     private static async Task<IResult> ExportAttendance(AppDbContext db, ICurrentActor actor, AuditWriter audit,
