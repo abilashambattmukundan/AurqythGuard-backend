@@ -103,7 +103,7 @@ public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, INotif
         }
     }
 
-    private static async Task<NotificationPreferenceSnapshot?> LoadPreferencesAsync(
+    private async Task<NotificationPreferenceSnapshot?> LoadPreferencesAsync(
         NotificationWorkerDbContext db, NotificationOutbox message, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
