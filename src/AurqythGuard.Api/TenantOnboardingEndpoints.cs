@@ -6,6 +6,7 @@ using AurqythGuard.Domain.Identity;
 using AurqythGuard.Api.Security;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace AurqythGuard.Api;
 
@@ -138,8 +139,10 @@ public static class TenantOnboardingEndpoints
 
     private static async Task<IResult> ApproveApplication(
         Guid applicationId, ApproveTenantOnboardingRequest request,
-        PlatformDbContext db, IConfiguration configuration, HttpContext http, CancellationToken ct)
+        PlatformDbContext db, IConfiguration configuration, HttpContext http,
+        ILoggerFactory loggerFactory, CancellationToken ct)
     {
+        var logger = loggerFactory.CreateLogger("AurqythGuard.Api.TenantOnboarding");
         var reviewerTenantId = http.User.FindFirst("tid")?.Value;
         var reviewerObjectId = http.User.FindFirst("oid")?.Value;
         if (reviewerTenantId is null || reviewerObjectId is null) return Results.Forbid();
@@ -238,9 +241,13 @@ public static class TenantOnboardingEndpoints
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex)
         {
             await transaction.RollbackAsync(ct);
+            var postgres = ex.GetBaseException() as PostgresException;
+            logger.LogError(ex,
+                "Tenant onboarding provisioning failed. PostgreSQL SQLSTATE: {SqlState}; constraint: {ConstraintName}; table: {TableName}.",
+                postgres?.SqlState, postgres?.ConstraintName, postgres?.TableName);
             return Results.Conflict(new { code = "tenant_onboarding_provisioning_conflict" });
         }
         return Results.Created($"/api/v1/platform/tenants/{tenant.Id}",
