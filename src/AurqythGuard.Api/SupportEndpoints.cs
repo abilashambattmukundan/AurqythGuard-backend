@@ -250,6 +250,8 @@ public static class SupportEndpoints
         if (!scope.Allowed) return Results.NotFound();
         if (file is null || file.Length <= 0 || file.Length > MaxInvestigationEvidenceBytes)
             return Results.BadRequest(new ApiError("invalid_evidence_size", "A non-empty evidence file up to 25 MB is required.", null));
+        if (description?.Trim().Length > 5000)
+            return Results.BadRequest(new ApiError("invalid_evidence_description", "Evidence description must not exceed 5000 characters.", null));
 
         var name = Path.GetFileName(file.FileName ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(name) || name.Length > 240)
