@@ -296,10 +296,10 @@ public static class ReportingEndpoints
                 completedStops = groupStops.Count(x => x.Status == RouteStopStatus.Completed),
                 skippedStops = groupStops.Count(x => x.Status == RouteStopStatus.Skipped)
             }).ToListAsync(ct);
-        var stopsByTerritory = stopGroups.ToDictionary(x => x.territoryId, x => x);
+        var stopsByTerritory = stopGroups.Where(x => x.territoryId is not null).ToDictionary(x => x.territoryId!.Value, x => x);
         var territories = routeGroups.Select(group =>
         {
-            stopsByTerritory.TryGetValue(group.territoryId, out var stopGroup);
+            var stopGroup = group.territoryId is Guid territoryId && stopsByTerritory.TryGetValue(territoryId, out var found) ? found : null;
             var totalStops = stopGroup?.stops ?? 0;
             var completedStops = stopGroup?.completedStops ?? 0;
             return new
