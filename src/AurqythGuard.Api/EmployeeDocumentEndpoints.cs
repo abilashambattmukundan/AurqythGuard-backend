@@ -85,6 +85,7 @@ public static class EmployeeDocumentEndpoints
         input.Position = 0;
 
         string? storageKey = null;
+        var metadataPersisted = false;
         try
         {
             storageKey = await storage.SaveAsync(input, file.Length, ct);
@@ -92,6 +93,7 @@ public static class EmployeeDocumentEndpoints
                 storageKey, file.Length, actor.UserId.Value);
             db.EmployeeDocuments.Add(document);
             await db.SaveChangesAsync(ct);
+            metadataPersisted = true;
             await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "employee_document.uploaded",
                 "employee_document", document.Id.ToString(), http.TraceIdentifier, ct);
             return Results.Created($"/api/v1/documents/{document.Id}",
@@ -99,7 +101,7 @@ public static class EmployeeDocumentEndpoints
         }
         catch
         {
-            if (!string.IsNullOrWhiteSpace(storageKey))
+            if (!metadataPersisted && !string.IsNullOrWhiteSpace(storageKey))
             {
                 try { await storage.DeleteAsync(storageKey, CancellationToken.None); } catch { /* preserve original failure */ }
             }
