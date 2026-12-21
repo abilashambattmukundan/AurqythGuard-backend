@@ -26,7 +26,8 @@ public static class GeofenceAlertEndpoints
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
         var query = db.GeofenceAlerts.AsNoTracking().Where(x => x.TenantId == actor.TenantId);
-        if (scope.AllowedBranchIds is not null) query = query.Where(x => scope.AllowedBranchIds.Contains(x.BranchId));
+        if (scope.SelectedBranchId is not null) query = query.Where(x => x.BranchId == scope.SelectedBranchId);
+        else if (scope.AllowedBranchIds is not null) query = query.Where(x => scope.AllowedBranchIds.Contains(x.BranchId));
         if (!string.IsNullOrWhiteSpace(status))
         {
             if (!Enum.TryParse<GeofenceAlertStatus>(status, true, out var parsed))
