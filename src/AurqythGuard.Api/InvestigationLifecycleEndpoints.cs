@@ -133,7 +133,7 @@ public static class InvestigationLifecycleEndpoints
         var items = await db.InvestigationExplanationRequests.AsNoTracking()
             .Where(x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId)
             .OrderByDescending(x => x.CreatedAt)
-            .Select(x => new { x.Id, x.InvestigationId, x.Question, x.DueAt, status = x.Status.ToString(), x.Response, x.RespondedAt, x.CancelledAt, x.CancellationReason })
+            .Select(x => new { x.Id, x.InvestigationId, x.Question, x.DueAt, status = x.Status.ToString(), x.Response, x.RespondedAt, x.CreatedAt, x.CancelledAt, x.CancellationReason })
             .ToListAsync(ct);
         return Results.Ok(new { items });
     }
@@ -187,7 +187,7 @@ public static class InvestigationLifecycleEndpoints
         var items = await db.InvestigationCustomerConfirmations.AsNoTracking()
             .Where(x => x.TenantId == actor.TenantId && x.CustomerId == actor.CustomerId)
             .OrderByDescending(x => x.CreatedAt)
-            .Select(x => new { x.Id, x.Question, x.DueAt, status = x.Status.ToString(), x.Confirmed, x.Response, x.RespondedAt, x.CancelledAt, x.CancellationReason })
+            .Select(x => new { x.Id, x.Question, x.DueAt, status = x.Status.ToString(), x.Confirmed, x.Response, x.RespondedAt, x.CreatedAt, x.CancelledAt, x.CancellationReason })
             .ToListAsync(ct);
         return Results.Ok(new { items });
     }
