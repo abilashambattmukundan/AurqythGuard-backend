@@ -10,6 +10,7 @@ using AurqythGuard.Domain.Operations;
 using AurqythGuard.Domain.Organization;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
@@ -35,7 +36,7 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
             Environment.SetEnvironmentVariable("Jwt__Audience", "AurqythGuardClients");
         }
 
-        _client = factory.CreateClient();
+        _client = factory.WithWebHostBuilder(builder => builder.UseEnvironment("Testing")).CreateClient();
     }
 
     [Fact]
@@ -84,7 +85,38 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
                 await setup.SaveChangesAsync();
             }
 
-            var adminA = CreateClientFor(userA, tenantA.Id, employeeA.Id, "payroll.manage", "branch.access.all");
+            var adminA = CreateClientFor(userA, tenantA.Id, employeeA.Id, "payroll.manage", "payroll.structure.manage", "payroll.tax.manage", "branch.access.all");
+
+            var createStructure = await adminA.PostAsJsonAsync("/api/v1/payroll/salary-structures", new
+            {
+                branchId = branchA.Id,
+                employeeId = employeeA.Id,
+                name = "Integration salary structure",
+                monthlyBasic = 42000m,
+                currency = "INR",
+                effectiveFrom = "2026-11-01",
+                effectiveTo = (string?)null,
+                components = Array.Empty<object>()
+            });
+            Assert.Equal(HttpStatusCode.Created, createStructure.StatusCode);
+            var structureBody = await createStructure.Content.ReadAsStringAsync();
+            Assert.Contains("42000", structureBody, StringComparison.Ordinal);
+            var createTaxConfiguration = await adminA.PostAsJsonAsync("/api/v1/payroll/tax-configurations", new
+            {
+                branchId = branchA.Id,
+                name = "Integration statutory deductions",
+                effectiveFrom = "2026-11-01",
+                effectiveTo = (string?)null,
+                components = new[]
+                {
+                    new { code = "TEST_TAX", name = "Test statutory deduction", kind = "Deduction",
+                        method = "Fixed", value = 1000m, isStatutory = true, isTaxable = false }
+                }
+            });
+            Assert.Equal(HttpStatusCode.Created, createTaxConfiguration.StatusCode);
+            var taxConfigurationBody = await createTaxConfiguration.Content.ReadAsStringAsync();
+            Assert.Contains("TEST_TAX", taxConfigurationBody, StringComparison.Ordinal);
+
             var calculate = await adminA.PostAsJsonAsync("/api/v1/payroll/calculate", new
             {
                 employeeId = employeeA.Id,
@@ -98,6 +130,7 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
                 components = Array.Empty<object>()
             });
             Assert.Equal(HttpStatusCode.Created, calculate.StatusCode);
+            var calculateBody = await calculate.Content.ReadAsStringAsync();
             var created = await calculate.Content.ReadFromJsonAsync<PayrollCreatedResponse>();
             Assert.NotNull(created);
             payrollId = created.Id;
@@ -123,9 +156,44 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
 
             var breakdown = await adminA.GetAsync($"/api/v1/payroll/{payrollId}/breakdown");
             Assert.Equal(HttpStatusCode.OK, breakdown.StatusCode);
+            var breakdownBody = await breakdown.Content.ReadAsStringAsync();
+            Assert.Contains("salaryStructureId", breakdownBody, StringComparison.Ordinal);
+            Assert.Contains("42000", breakdownBody, StringComparison.Ordinal);
+            Assert.Contains("taxConfigurationId", breakdownBody, StringComparison.Ordinal);
+            Assert.Contains("TEST_TAX", breakdownBody, StringComparison.Ordinal);
+            Assert.Contains("1000", breakdownBody, StringComparison.Ordinal);
 
-            var publish = await adminA.PostAsync($"/api/v1/payroll/{payrollId}/publish", content: null);
-            Assert.Equal(HttpStatusCode.OK, publish.StatusCode);
+            var payslipBeforePublish = await adminA.GetAsync($"/api/v1/payroll/{payrollId}/payslip.pdf");
+            Assert.Equal(HttpStatusCode.NotFound, payslipBeforePublish.StatusCode);
+
+            // Two simultaneous publish attempts must never both report success.
+            var publishAttempts = await Task.WhenAll(
+                adminA.PostAsync($"/api/v1/payroll/{payrollId}/publish", content: null),
+                adminA.PostAsync($"/api/v1/payroll/{payrollId}/publish", content: null));
+            Assert.Single(publishAttempts, response => response.StatusCode == HttpStatusCode.OK);
+            Assert.Single(publishAttempts, response => response.StatusCode == HttpStatusCode.Conflict);
+            var employeePayroll = await adminA.GetAsync("/api/v1/payroll/me");
+            var employeePayrollBody = await employeePayroll.Content.ReadAsStringAsync();
+            Assert.True(employeePayroll.StatusCode == HttpStatusCode.OK,
+                $"GET /api/v1/payroll/me returned {(int)employeePayroll.StatusCode} ({employeePayroll.StatusCode}). Response: {employeePayrollBody}");
+            Assert.Contains(payrollId.ToString(), employeePayrollBody, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("\"netAmount\"", employeePayrollBody, StringComparison.Ordinal);
+            var employeePayslip = await adminA.GetAsync($"/api/v1/payroll/me/{payrollId}/pdf");
+            var employeePayslipResponse = await employeePayslip.Content.ReadAsStringAsync();
+            Assert.True(employeePayslip.StatusCode == HttpStatusCode.OK,
+                $"GET /api/v1/payroll/me/{payrollId}/pdf returned {(int)employeePayslip.StatusCode} ({employeePayslip.StatusCode}). Response: {employeePayslipResponse}");
+            Assert.Equal("application/pdf", employeePayslip.Content.Headers.ContentType?.MediaType);
+            var employeePayslipBytes = await employeePayslip.Content.ReadAsByteArrayAsync();
+            Assert.True(employeePayslipBytes.Length > 100);
+            Assert.Equal("%PDF-", Encoding.ASCII.GetString(employeePayslipBytes, 0, 5));
+
+            var payslip = await adminA.GetAsync($"/api/v1/payroll/{payrollId}/payslip.pdf");
+            Assert.Equal(HttpStatusCode.OK, payslip.StatusCode);
+            Assert.Equal("application/pdf", payslip.Content.Headers.ContentType?.MediaType);
+            var payslipBytes = await payslip.Content.ReadAsByteArrayAsync();
+            Assert.True(payslipBytes.Length > 100);
+            Assert.Equal("%PDF-", Encoding.ASCII.GetString(payslipBytes, 0, 5));
+            Assert.Contains("PAYSLIP", Encoding.ASCII.GetString(payslipBytes), StringComparison.Ordinal);
             var publishAgain = await adminA.PostAsync($"/api/v1/payroll/{payrollId}/publish", content: null);
             Assert.Equal(HttpStatusCode.Conflict, publishAgain.StatusCode);
 
@@ -147,11 +215,17 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
             var adminB = CreateClientFor(userB, tenantB.Id, employeeB.Id, "payroll.manage", "branch.access.all");
             var crossTenantBreakdown = await adminB.GetAsync($"/api/v1/payroll/{payrollId}/breakdown");
             Assert.Equal(HttpStatusCode.NotFound, crossTenantBreakdown.StatusCode);
+            var crossTenantSelfServicePayslip = await adminB.GetAsync($"/api/v1/payroll/me/{payrollId}/pdf");
+            Assert.Equal(HttpStatusCode.NotFound, crossTenantSelfServicePayslip.StatusCode);
+            var crossTenantPayslip = await adminB.GetAsync($"/api/v1/payroll/{payrollId}/payslip.pdf");
+            Assert.Equal(HttpStatusCode.NotFound, crossTenantPayslip.StatusCode);
         }
         finally
         {
             await using var cleanup = new AppDbContext(setupOptions);
             await cleanup.AuditEntries.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
+            await cleanup.PayrollTaxConfigurations.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
+            await cleanup.PayrollSalaryStructures.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
             await cleanup.PayrollRecords.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
             await cleanup.TenantSubscriptions.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
             await cleanup.Users.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();

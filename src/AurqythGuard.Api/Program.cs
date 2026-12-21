@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.HttpOverrides;
 using System.Net;
 using System.Security.Claims;
@@ -145,7 +146,7 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("permission:audit.read", policy => policy.RequireAuthenticatedUser()
         .RequireClaim("permission", "audit.read")
         .RequireClaim("permission", "branch.access.all"));
-    foreach (var permission in new[] { "branch.access.manage", "branch.access.all", "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "payroll.manage", "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read", "route.manage", "route.read", "hr.manage", "hr.read", "documents.manage", "documents.read", "support.read", "support.manage", "support.investigate", "notifications.read", "notifications.manage", "reports.read", "reports.export" })
+    foreach (var permission in new[] { "branch.access.manage", "branch.access.all", "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "payroll.manage", "payroll.structure.manage", "payroll.tax.manage", "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read", "route.manage", "route.read", "hr.manage", "hr.read", "documents.manage", "documents.read", "support.read", "support.manage", "support.investigate", "notifications.read", "notifications.manage", "reports.read", "reports.export" })
     {
         var code = permission;
         options.AddPolicy("permission:" + code, policy => policy.RequireAuthenticatedUser().RequireClaim("permission", code));
@@ -205,9 +206,21 @@ var app = builder.Build();
 app.UseForwardedHeaders();
 app.UseExceptionHandler(handler => handler.Run(async context =>
 {
+    var exception = context.Features.Get<IExceptionHandlerPathFeature>()?.Error;
+    if (exception is not null)
+    {
+        context.RequestServices.GetRequiredService<ILogger<Program>>().LogError(
+            exception,
+            "Unhandled request exception for {Method} {Path}. TraceId {TraceId}",
+            context.Request.Method,
+            context.Request.Path,
+            context.TraceIdentifier);
+    }
+
     context.Response.StatusCode = StatusCodes.Status500InternalServerError;
     context.Response.ContentType = "application/problem+json";
-    await context.Response.WriteAsJsonAsync(new { title = "An unexpected error occurred.", status = 500, traceId = context.TraceIdentifier });
+    var diagnosticDetail = app.Environment.IsEnvironment("Testing") ? exception?.Message : null;
+    await context.Response.WriteAsJsonAsync(new { title = "An unexpected error occurred.", status = 500, traceId = context.TraceIdentifier, detail = diagnosticDetail });
 }));
 if(!app.Environment.IsDevelopment())
 {
@@ -240,6 +253,7 @@ app.MapRoutePlanningEndpoints();
 app.MapHrLifecycleEndpoints();
 app.MapPayrollEndpoints();
 app.MapDocumentManagementEndpoints();
+app.MapEmployeeDocumentEndpoints();
 app.MapSupportEndpoints();
 app.MapNotificationEndpoints();
 app.MapReportingEndpoints();

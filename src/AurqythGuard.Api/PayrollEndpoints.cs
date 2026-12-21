@@ -14,12 +14,86 @@ public static class PayrollEndpoints
     {
         var api = app.MapGroup("/api/v1/payroll");
         api.MapGet("", List).RequireAuthorization("permission:payroll.manage");
+        api.MapGet("/salary-structures", ListSalaryStructures).RequireAuthorization("permission:payroll.structure.manage");
+        api.MapPost("/salary-structures", CreateSalaryStructure).RequireAuthorization("permission:payroll.structure.manage");
+        api.MapPost("/salary-structures/{structureId:guid}/deactivate", DeactivateSalaryStructure).RequireAuthorization("permission:payroll.structure.manage");
+        api.MapGet("/tax-configurations", ListTaxConfigurations).RequireAuthorization("permission:payroll.tax.manage");
+        api.MapPost("/tax-configurations", CreateTaxConfiguration).RequireAuthorization("permission:payroll.tax.manage");
+        api.MapPost("/tax-configurations/{configurationId:guid}/deactivate", DeactivateTaxConfiguration).RequireAuthorization("permission:payroll.tax.manage");
         api.MapGet("/employees", ListEmployees).RequireAuthorization("permission:payroll.manage");
         api.MapPost("/calculate", Calculate).RequireAuthorization("permission:payroll.manage");
         api.MapPost("/{payrollId:guid}/publish", Publish).RequireAuthorization("permission:payroll.manage");
         api.MapGet("/{payrollId:guid}/breakdown", GetBreakdown).RequireAuthorization("permission:payroll.manage");
+        api.MapGet("/{payrollId:guid}/payslip.pdf", DownloadPayslip).RequireAuthorization("permission:payroll.manage");
+        api.MapGet("/me", ListMyPayroll).RequireAuthorization();
+        api.MapGet("/me/{payrollId:guid}/pdf", DownloadMyPayslip).RequireAuthorization();
         api.MapGet("/me/{payrollId:guid}/breakdown", GetMyBreakdown).RequireAuthorization();
         return app;
+    }
+
+    private static async Task<IResult> ListTaxConfigurations(
+        Guid? branchId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, branchId, ct);
+        if (!scope.Allowed) return Results.Forbid();
+        var query = db.PayrollTaxConfigurations.AsNoTracking().Where(x => x.TenantId == actor.TenantId);
+        if (scope.AllowedBranchIds is not null) query = query.Where(x => scope.AllowedBranchIds.Contains(x.BranchId));
+        if (branchId.HasValue) query = query.Where(x => x.BranchId == branchId.Value);
+        var items = await query.OrderBy(x => x.BranchId).ThenByDescending(x => x.EffectiveFrom)
+            .Select(x => new { x.Id, x.BranchId, x.Name, x.EffectiveFrom, x.EffectiveTo,
+                x.ComponentsJson, x.IsActive, x.Version, x.CreatedAt })
+            .ToListAsync(ct);
+        return Results.Ok(new { items, total = items.Count });
+    }
+
+    private static async Task<IResult> CreateTaxConfiguration(
+        CreatePayrollTaxConfigurationRequest request, AppDbContext db, ICurrentActor actor,
+        HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        if (request.BranchId == Guid.Empty) return Results.BadRequest(new ApiError("invalid_tax_configuration", "A branch is required.", null));
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, request.BranchId, ct);
+        if (!scope.Allowed) return Results.NotFound();
+
+        PayrollTaxConfiguration configuration;
+        try
+        {
+            configuration = new PayrollTaxConfiguration(actor.TenantId.Value, request.BranchId,
+                request.Name, request.EffectiveFrom, request.EffectiveTo,
+                JsonSerializer.Serialize(request.Components ?? []), actor.UserId.Value);
+        }
+        catch (ArgumentException exception)
+        {
+            return Results.BadRequest(new ApiError("invalid_tax_configuration", exception.Message, null));
+        }
+        catch (JsonException)
+        {
+            return Results.BadRequest(new ApiError("invalid_tax_configuration", "Tax component data is invalid.", null));
+        }
+
+        db.PayrollTaxConfigurations.Add(configuration);
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/payroll/tax-configurations/{configuration.Id}", new
+        {
+            configuration.Id, configuration.BranchId, configuration.Name, configuration.EffectiveFrom,
+            configuration.EffectiveTo, configuration.ComponentsJson, configuration.IsActive,
+            configuration.Version, configuration.CreatedAt
+        });
+    }
+
+    private static async Task<IResult> DeactivateTaxConfiguration(
+        Guid configurationId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var configuration = await db.PayrollTaxConfigurations
+            .FirstOrDefaultAsync(x => x.Id == configurationId && x.TenantId == actor.TenantId, ct);
+        if (configuration is null) return Results.NotFound();
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, configuration.BranchId, ct);
+        if (!scope.Allowed) return Results.NotFound();
+        configuration.Deactivate();
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { configuration.Id, configuration.IsActive, configuration.Version, configuration.UpdatedAt });
     }
 
     private static async Task<IResult> ListEmployees(
@@ -36,7 +110,7 @@ public static class PayrollEndpoints
             query = query.Where(x => scope.AllowedBranchIds.Contains(x.BranchId));
 
         var items = await query.OrderBy(x => x.FirstName).ThenBy(x => x.LastName).ThenBy(x => x.EmployeeCode)
-            .Select(x => new { x.Id, x.EmployeeCode, x.FirstName, x.LastName, fullName = (x.FirstName + " " + x.LastName).Trim() })
+            .Select(x => new { x.Id, x.BranchId, x.EmployeeCode, x.FirstName, x.LastName, fullName = (x.FirstName + " " + x.LastName).Trim() })
             .ToListAsync(ct);
         return Results.Ok(new { items, total = items.Count });
     }
@@ -104,11 +178,37 @@ public static class PayrollEndpoints
         if (employee.Status != EmploymentStatus.Active)
             return Results.Conflict(new ApiError("employee_inactive", "Payroll can only be calculated for an active employee.", null));
 
+        var periodStart = new DateOnly(request.Year, request.Month, 1);
+        var salaryStructure = await db.PayrollSalaryStructures.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.BranchId == employee.BranchId &&
+                        x.IsActive && x.EffectiveFrom <= periodStart &&
+                        (x.EffectiveTo == null || x.EffectiveTo >= periodStart) &&
+                        (x.EmployeeId == request.EmployeeId || x.EmployeeId == null))
+            .OrderByDescending(x => x.EmployeeId != null)
+            .ThenByDescending(x => x.EffectiveFrom)
+            .ThenByDescending(x => x.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+
+        var monthlyBasic = salaryStructure?.MonthlyBasic ?? request.MonthlyBasic;
+        var components = salaryStructure is null
+            ? (request.Components ?? []).ToList()
+            : JsonSerializer.Deserialize<List<PayrollComponentInput>>(salaryStructure.ComponentsJson) ?? [];
+        var taxConfiguration = await db.PayrollTaxConfigurations.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.BranchId == employee.BranchId &&
+                        x.IsActive && x.EffectiveFrom <= periodStart &&
+                        (x.EffectiveTo == null || x.EffectiveTo >= periodStart))
+            .OrderByDescending(x => x.EffectiveFrom).ThenByDescending(x => x.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+        var taxComponents = taxConfiguration is null
+            ? []
+            : JsonSerializer.Deserialize<List<PayrollComponentInput>>(taxConfiguration.ComponentsJson) ?? [];
+        components.AddRange(taxComponents);
+
         PayrollCalculationResult calculation;
         try
         {
             calculation = PayrollCalculator.Calculate(
-                request.MonthlyBasic, request.PaidDays, request.PayableDays, request.Components ?? []);
+                monthlyBasic, request.PaidDays, request.PayableDays, components);
         }
         catch (ArgumentException)
         {
@@ -123,6 +223,12 @@ public static class PayrollEndpoints
         {
             schemaVersion = 1,
             calculatedAt = DateTimeOffset.UtcNow,
+            salaryStructureId = salaryStructure?.Id,
+            salaryStructureVersion = salaryStructure?.Version,
+            salaryStructureName = salaryStructure?.Name,
+            taxConfigurationId = taxConfiguration?.Id,
+            taxConfigurationVersion = taxConfiguration?.Version,
+            taxConfigurationName = taxConfiguration?.Name,
             calculation.MonthlyBasic,
             calculation.ProratedBasic,
             calculation.PaidDays,
@@ -138,7 +244,7 @@ public static class PayrollEndpoints
         var payroll = new PayrollRecord(
             actor.TenantId.Value, request.EmployeeId, request.Year, request.Month,
             calculation.GrossEarnings, calculation.EmployeeDeductions,
-            request.Currency.Trim().ToUpperInvariant(), request.Reference.Trim(), snapshot);
+            (salaryStructure?.Currency ?? request.Currency).Trim().ToUpperInvariant(), request.Reference.Trim(), snapshot);
         db.PayrollRecords.Add(payroll);
         try
         {
@@ -212,6 +318,75 @@ public static class PayrollEndpoints
         });
     }
 
+
+    private static async Task<IResult> DownloadPayslip(
+        Guid payrollId, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+
+        var payroll = await db.PayrollRecords.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == payrollId && x.TenantId == actor.TenantId && x.State == "Published", ct);
+        if (payroll is null) return Results.NotFound();
+
+        var employee = await db.Employees.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == payroll.EmployeeId && x.TenantId == actor.TenantId, ct);
+        if (employee is null ||
+            !(await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, employee.BranchId, ct)).Allowed)
+            return Results.NotFound();
+
+        if (string.IsNullOrWhiteSpace(payroll.BreakdownJson))
+            return Results.Conflict(new ApiError("payslip_snapshot_missing", "The published payroll snapshot is unavailable.", null));
+
+        var pdf = PayrollPayslipPdf.Render(employee, payroll);
+        http.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+        http.Response.Headers.Pragma = "no-cache";
+        await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "payroll.payslip.downloaded", "payroll",
+            payroll.Id.ToString(), http.TraceIdentifier, ct);
+        return Results.File(pdf, "application/pdf",
+            $"payslip-{employee.EmployeeCode}-{payroll.Year}-{payroll.Month:00}.pdf");
+    }
+
+    private static async Task<IResult> ListMyPayroll(
+        AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
+        var items = await db.PayrollRecords.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId && x.State == "Published")
+            .OrderByDescending(x => x.Year).ThenByDescending(x => x.Month)
+            .Select(x => new { x.Id, x.Year, x.Month, netAmount = x.NetAmount, x.Currency, state = x.State, x.PublishedAt })
+            .ToListAsync(ct);
+        return Results.Ok(new { items, total = items.Count });
+    }
+
+    private static async Task<IResult> DownloadMyPayslip(
+        Guid payrollId, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.EmployeeId is null || actor.UserId is null)
+            return Results.Forbid();
+
+        var payroll = await db.PayrollRecords.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == payrollId &&
+                x.TenantId == actor.TenantId &&
+                x.EmployeeId == actor.EmployeeId &&
+                x.State == "Published", ct);
+        if (payroll is null) return Results.NotFound();
+
+        var employee = await db.Employees.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == actor.EmployeeId && x.TenantId == actor.TenantId, ct);
+        if (employee is null) return Results.NotFound();
+
+        if (string.IsNullOrWhiteSpace(payroll.BreakdownJson))
+            return Results.Conflict(new ApiError("payslip_snapshot_missing", "The published payroll snapshot is unavailable.", null));
+
+        var pdf = PayrollPayslipPdf.Render(employee, payroll);
+        http.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+        http.Response.Headers.Pragma = "no-cache";
+        await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "payroll.payslip.self_service_downloaded",
+            "payroll", payroll.Id.ToString(), http.TraceIdentifier, ct);
+        return Results.File(pdf, "application/pdf",
+            $"payslip-{employee.EmployeeCode}-{payroll.Year}-{payroll.Month:00}.pdf");
+    }
+
     private static async Task<IResult> GetMyBreakdown(
         Guid payrollId, AppDbContext db, ICurrentActor actor, CancellationToken ct)
     {
@@ -230,7 +405,105 @@ public static class PayrollEndpoints
             breakdown = payroll.BreakdownJson is null ? (JsonElement?)null : JsonDocument.Parse(payroll.BreakdownJson).RootElement
         });
     }
+
+    private static async Task<IResult> ListSalaryStructures(
+        Guid? branchId, Guid? employeeId, AppDbContext db, ICurrentActor actor,
+        HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        if (employeeId.HasValue)
+        {
+            var employeeBranch = await db.Employees.AsNoTracking()
+                .Where(x => x.Id == employeeId && x.TenantId == actor.TenantId)
+                .Select(x => (Guid?)x.BranchId).FirstOrDefaultAsync(ct);
+            if (employeeBranch is null) return Results.NotFound();
+            if (branchId.HasValue && branchId.Value != employeeBranch.Value) return Results.BadRequest();
+            branchId = employeeBranch;
+        }
+
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, branchId, ct);
+        if (!scope.Allowed) return Results.Forbid();
+        var query = db.PayrollSalaryStructures.AsNoTracking().Where(x => x.TenantId == actor.TenantId);
+        if (scope.AllowedBranchIds is not null) query = query.Where(x => scope.AllowedBranchIds.Contains(x.BranchId));
+        if (branchId.HasValue) query = query.Where(x => x.BranchId == branchId.Value);
+        if (employeeId.HasValue) query = query.Where(x => x.EmployeeId == employeeId || x.EmployeeId == null);
+        var items = await query.OrderBy(x => x.BranchId).ThenBy(x => x.EmployeeId)
+            .ThenByDescending(x => x.EffectiveFrom)
+            .Select(x => new { x.Id, x.BranchId, x.EmployeeId, x.Name, x.MonthlyBasic, x.Currency,
+                x.EffectiveFrom, x.EffectiveTo, x.ComponentsJson, x.IsActive, x.Version, x.CreatedAt })
+            .ToListAsync(ct);
+        return Results.Ok(new { items, total = items.Count });
+    }
+
+    private static async Task<IResult> CreateSalaryStructure(
+        CreatePayrollSalaryStructureRequest request, AppDbContext db, ICurrentActor actor,
+        HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        if (request.BranchId == Guid.Empty || string.IsNullOrWhiteSpace(request.Currency) ||
+            request.Currency.Trim().Length != 3 || !request.Currency.Trim().All(char.IsAsciiLetter))
+            return Results.BadRequest(new ApiError("invalid_salary_structure", "A branch and three-letter currency are required.", null));
+
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, request.BranchId, ct);
+        if (!scope.Allowed) return Results.NotFound();
+        if (request.EmployeeId.HasValue && !await db.Employees.AsNoTracking()
+            .AnyAsync(x => x.Id == request.EmployeeId && x.TenantId == actor.TenantId && x.BranchId == request.BranchId, ct))
+            return Results.NotFound();
+
+        PayrollSalaryStructure structure;
+        try
+        {
+            structure = new PayrollSalaryStructure(actor.TenantId.Value, request.BranchId, request.EmployeeId,
+                request.Name, request.MonthlyBasic, request.Currency, request.EffectiveFrom, request.EffectiveTo,
+                JsonSerializer.Serialize(request.Components ?? []), actor.UserId.Value);
+        }
+        catch (ArgumentException exception)
+        {
+            return Results.BadRequest(new ApiError("invalid_salary_structure", exception.Message, null));
+        }
+
+        db.PayrollSalaryStructures.Add(structure);
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/payroll/salary-structures/{structure.Id}", new
+        {
+            structure.Id, structure.BranchId, structure.EmployeeId, structure.Name, structure.MonthlyBasic,
+            structure.Currency, structure.EffectiveFrom, structure.EffectiveTo, structure.IsActive,
+            structure.Version, structure.CreatedAt
+        });
+    }
+
+    private static async Task<IResult> DeactivateSalaryStructure(
+        Guid structureId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var structure = await db.PayrollSalaryStructures
+            .FirstOrDefaultAsync(x => x.Id == structureId && x.TenantId == actor.TenantId, ct);
+        if (structure is null) return Results.NotFound();
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, structure.BranchId, ct);
+        if (!scope.Allowed) return Results.NotFound();
+        structure.Deactivate();
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { structure.Id, structure.IsActive, structure.Version, structure.UpdatedAt });
+    }
+
 }
+
+public sealed record CreatePayrollTaxConfigurationRequest(
+    Guid BranchId,
+    string Name,
+    DateOnly EffectiveFrom,
+    DateOnly? EffectiveTo,
+    IReadOnlyList<PayrollComponentInput>? Components);
+
+public sealed record CreatePayrollSalaryStructureRequest(
+    Guid BranchId,
+    Guid? EmployeeId,
+    string Name,
+    decimal MonthlyBasic,
+    string Currency,
+    DateOnly EffectiveFrom,
+    DateOnly? EffectiveTo,
+    IReadOnlyList<PayrollComponentInput>? Components);
 
 public sealed record CalculatePayrollRequest(
     Guid EmployeeId,

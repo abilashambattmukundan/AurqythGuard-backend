@@ -24,11 +24,47 @@ public sealed class NotificationInboxTests
     }
 
     [Fact]
+    public void Acknowledgement_is_idempotent_and_marks_notification_read()
+    {
+        var item = CreateInboxItem();
+        var acknowledgedAt = DateTimeOffset.UtcNow;
+        item.Acknowledge(acknowledgedAt);
+        item.Acknowledge(acknowledgedAt.AddMinutes(1));
+        Assert.Equal(acknowledgedAt, item.AcknowledgedAt);
+        Assert.Equal(acknowledgedAt, item.ReadAt);
+        Assert.True(item.IsRead);
+    }
+
+    [Fact]
+    public void Archived_inbox_item_cannot_be_acknowledged()
+    {
+        var item = CreateInboxItem();
+        item.Archive(DateTimeOffset.UtcNow);
+        Assert.Throws<InvalidOperationException>(() => item.Acknowledge(DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
     public void Archived_inbox_item_cannot_be_marked_read()
     {
         var item = CreateInboxItem();
         item.Archive(DateTimeOffset.UtcNow);
         Assert.Throws<InvalidOperationException>(() => item.MarkRead(DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
+    public void Suppressed_outbox_and_receipt_are_terminal_and_do_not_retry()
+    {
+        var outbox = new NotificationOutbox(Guid.NewGuid(), Guid.NewGuid(), "email", "payroll-update", "{}");
+        outbox.MarkProcessing();
+        outbox.MarkSuppressed("Suppressed by user preference.");
+        Assert.Equal(OutboxState.Suppressed, outbox.State);
+        Assert.Equal("Suppressed by user preference.", outbox.LastError);
+
+        var receipt = new NotificationDeliveryReceipt(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "email");
+        receipt.MarkSuppressed("Suppressed by user preference.");
+        Assert.Equal("Suppressed", receipt.Status);
+        receipt.MarkFailed("A late failure callback");
+        Assert.Equal("Suppressed", receipt.Status);
     }
 
     [Fact]

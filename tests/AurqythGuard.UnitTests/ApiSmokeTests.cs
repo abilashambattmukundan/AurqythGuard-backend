@@ -78,6 +78,20 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("GET", "/api/v1/notifications/preferences")]
+    [InlineData("PUT", "/api/v1/notifications/preferences")]
+    [InlineData("POST", "/api/v1/notifications/inbox/00000000-0000-0000-0000-000000000001/acknowledgement")]
+    public async Task NotificationPreferenceAndAcknowledgementEndpoints_RequireAuthentication(string method, string path)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(method), path)
+        {
+            Content = method == "PUT" ? JsonContent.Create(new { emailEnabled = true, pushEnabled = true, inAppEnabled = true, categories = new { support = true } }) : null
+        };
+        var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
     [Fact]
     public async Task SecurityHeaders_ArePresent()
     {
