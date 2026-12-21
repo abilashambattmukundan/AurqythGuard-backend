@@ -25,6 +25,7 @@ public static class PayrollEndpoints
         api.MapPost("/{payrollId:guid}/publish", Publish).RequireAuthorization("permission:payroll.manage");
         api.MapGet("/{payrollId:guid}/breakdown", GetBreakdown).RequireAuthorization("permission:payroll.manage");
         api.MapGet("/{payrollId:guid}/payslip.pdf", DownloadPayslip).RequireAuthorization("permission:payroll.manage");
+        api.MapGet("/me", ListMyPayroll).RequireAuthorization();
         api.MapGet("/me/{payrollId:guid}/breakdown", GetMyBreakdown).RequireAuthorization();
         return app;
     }
@@ -340,6 +341,18 @@ public static class PayrollEndpoints
         await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "payroll.payslip.downloaded", "payroll", payroll.Id.ToString(), http.TraceIdentifier, ct);
         return Results.File(pdf, "application/pdf",
             $"payslip-{employee.EmployeeCode}-{payroll.Year}-{payroll.Month:00}.pdf");
+    }
+
+    private static async Task<IResult> ListMyPayroll(
+        AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
+        var items = await db.PayrollRecords.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId && x.State == "Published")
+            .OrderByDescending(x => x.Year).ThenByDescending(x => x.Month)
+            .Select(x => new { x.Id, x.Year, x.Month, netAmount = x.NetAmount, x.Currency, state = x.State, x.PublishedAt })
+            .ToListAsync(ct);
+        return Results.Ok(new { items, total = items.Count });
     }
 
     private static async Task<IResult> GetMyBreakdown(
