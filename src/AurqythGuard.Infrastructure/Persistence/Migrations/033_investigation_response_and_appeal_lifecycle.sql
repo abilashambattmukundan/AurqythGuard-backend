@@ -73,6 +73,7 @@ CREATE INDEX IF NOT EXISTS ix_investigation_explanations_tenant_case ON investig
 CREATE INDEX IF NOT EXISTS ix_investigation_confirmations_tenant_customer_status_due ON investigation_customer_confirmations(tenant_id, customer_id, status, due_at);
 CREATE INDEX IF NOT EXISTS ix_investigation_confirmations_tenant_case ON investigation_customer_confirmations(tenant_id, investigation_id);
 CREATE INDEX IF NOT EXISTS ix_investigation_appeals_tenant_case_status ON investigation_appeals(tenant_id, investigation_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_investigation_appeals_employee_finding ON investigation_appeals(tenant_id, investigation_id, finding_entry_id, employee_id);
 CREATE INDEX IF NOT EXISTS ix_investigation_appeals_tenant_employee_created ON investigation_appeals(tenant_id, employee_id, created_at DESC);
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.investigation_risk_signals, public.investigation_explanation_requests,
