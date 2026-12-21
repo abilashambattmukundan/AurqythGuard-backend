@@ -84,7 +84,9 @@ public sealed class TenantOnboardingLifecycleIntegrationTests : IClassFixture<We
         };
         approve.Headers.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(PlatformAdminId));
         using var approveResponse = await _client.SendAsync(approve);
-        Assert.Equal(HttpStatusCode.Created, approveResponse.StatusCode);
+        var approvalBody = await approveResponse.Content.ReadAsStringAsync();
+        Assert.True(approveResponse.StatusCode == HttpStatusCode.Created,
+            $"Expected tenant provisioning to return 201 Created, received {(int)approveResponse.StatusCode} ({approveResponse.StatusCode}). Response: {approvalBody}");
         using var result = JsonDocument.Parse(await approveResponse.Content.ReadAsStringAsync());
         var tenantId = result.RootElement.GetProperty("tenantId").GetGuid();
         var branchId = result.RootElement.GetProperty("branchId").GetGuid();
