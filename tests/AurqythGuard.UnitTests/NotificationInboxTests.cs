@@ -52,6 +52,22 @@ public sealed class NotificationInboxTests
     }
 
     [Fact]
+    public void Suppressed_outbox_and_receipt_are_terminal_and_do_not_retry()
+    {
+        var outbox = new NotificationOutbox(Guid.NewGuid(), Guid.NewGuid(), "email", "payroll-update", "{}");
+        outbox.MarkProcessing();
+        outbox.MarkSuppressed("Suppressed by user preference.");
+        Assert.Equal(OutboxState.Suppressed, outbox.State);
+        Assert.Equal("Suppressed by user preference.", outbox.LastError);
+
+        var receipt = new NotificationDeliveryReceipt(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "email");
+        receipt.MarkSuppressed("Suppressed by user preference.");
+        Assert.Equal("Suppressed", receipt.Status);
+        receipt.MarkFailed("A late failure callback");
+        Assert.Equal("Suppressed", receipt.Status);
+    }
+
+    [Fact]
     public void Delivery_receipt_tracks_attempts_and_success()
     {
         var receipt = new NotificationDeliveryReceipt(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "email");
