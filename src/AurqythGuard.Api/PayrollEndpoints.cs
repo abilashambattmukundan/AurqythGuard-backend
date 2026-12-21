@@ -26,6 +26,7 @@ public static class PayrollEndpoints
         api.MapGet("/{payrollId:guid}/breakdown", GetBreakdown).RequireAuthorization("permission:payroll.manage");
         api.MapGet("/{payrollId:guid}/payslip.pdf", DownloadPayslip).RequireAuthorization("permission:payroll.manage");
         api.MapGet("/me", ListMyPayroll).RequireAuthorization();
+        api.MapGet("/me/{payrollId:guid}/pdf", DownloadMyPayslip).RequireAuthorization();
         api.MapGet("/me/{payrollId:guid}/breakdown", GetMyBreakdown).RequireAuthorization();
         return app;
     }
@@ -353,6 +354,35 @@ public static class PayrollEndpoints
             .Select(x => new { x.Id, x.Year, x.Month, netAmount = x.NetAmount, x.Currency, state = x.State, x.PublishedAt })
             .ToListAsync(ct);
         return Results.Ok(new { items, total = items.Count });
+    }
+
+    private static async Task<IResult> DownloadMyPayslip(
+        Guid payrollId, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.EmployeeId is null || actor.UserId is null)
+            return Results.Forbid();
+
+        var payroll = await db.PayrollRecords.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == payrollId &&
+                x.TenantId == actor.TenantId &&
+                x.EmployeeId == actor.EmployeeId &&
+                x.State == "Published", ct);
+        if (payroll is null) return Results.NotFound();
+
+        var employee = await db.Employees.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == actor.EmployeeId && x.TenantId == actor.TenantId, ct);
+        if (employee is null) return Results.NotFound();
+
+        if (string.IsNullOrWhiteSpace(payroll.BreakdownJson))
+            return Results.Conflict(new ApiError("payslip_snapshot_missing", "The published payroll snapshot is unavailable.", null));
+
+        var pdf = PayrollPayslipPdf.Render(employee, payroll);
+        http.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+        http.Response.Headers.Pragma = "no-cache";
+        await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "payroll.payslip.self_service_downloaded",
+            "payroll", payroll.Id.ToString(), http.TraceIdentifier, ct);
+        return Results.File(pdf, "application/pdf",
+            $"payslip-{employee.EmployeeCode}-{payroll.Year}-{payroll.Month:00}.pdf");
     }
 
     private static async Task<IResult> GetMyBreakdown(
