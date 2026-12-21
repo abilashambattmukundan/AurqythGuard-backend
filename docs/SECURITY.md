@@ -9,7 +9,7 @@
 
 ## Implemented controls
 - JWT bearer access tokens with issuer, audience, signing-key and lifetime validation. Production startup fails if JWT, bootstrap, database, CORS or persistent key-path configuration is missing.
-- Refresh tokens are stored as SHA-256 hashes. Rotation replaces the old token; replay detection revokes active sessions for that user. Password reset revokes active sessions.
+- Refresh tokens are stored as SHA-256 hashes. Rotation replaces the old token; replay detection revokes active sessions for that user. Password reset revokes active sessions. Authenticated users can inspect their own recent session metadata and atomically revoke one or all refresh sessions; the API never returns raw tokens or hashes.
 - Passwords use versioned PBKDF2-HMAC-SHA256 hashes with random salts and fixed-time verification. Five failed password/MFA attempts lock the account for 15 minutes; login and recovery endpoints are rate-limited.
 - TOTP MFA enrollment uses a Data Protection-protected secret, RFC 6238 SHA-1 verification, one-time hashed recovery codes, MFA challenge at login and explicit disable/rotation workflows.
 - First-tenant bootstrap requires a server-side enrollment secret, fixed-time comparison, PostgreSQL transaction advisory lock, rate limiting and permanent closure after a tenant exists.
