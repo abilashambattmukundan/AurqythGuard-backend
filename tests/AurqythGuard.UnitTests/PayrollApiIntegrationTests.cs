@@ -99,6 +99,22 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
             Assert.Equal(HttpStatusCode.Created, createStructure.StatusCode);
             var structureBody = await createStructure.Content.ReadAsStringAsync();
             Assert.Contains("42000", structureBody, StringComparison.Ordinal);
+            var createTaxConfiguration = await adminA.PostAsJsonAsync("/api/v1/payroll/tax-configurations", new
+            {
+                branchId = branchA.Id,
+                name = "Integration statutory deductions",
+                effectiveFrom = "2026-11-01",
+                effectiveTo = (string?)null,
+                components = new[]
+                {
+                    new { code = "TEST_TAX", name = "Test statutory deduction", kind = "Deduction",
+                        method = "Fixed", value = 1000m, isStatutory = true, isTaxable = false }
+                }
+            });
+            Assert.Equal(HttpStatusCode.Created, createTaxConfiguration.StatusCode);
+            var taxConfigurationBody = await createTaxConfiguration.Content.ReadAsStringAsync();
+            Assert.Contains("TEST_TAX", taxConfigurationBody, StringComparison.Ordinal);
+
             var calculate = await adminA.PostAsJsonAsync("/api/v1/payroll/calculate", new
             {
                 employeeId = employeeA.Id,
@@ -111,7 +127,7 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
                 reference = "PAYROLL-API-" + Guid.NewGuid().ToString("N")[..8],
                 components = Array.Empty<object>()
             });
-            Assert.Equal(HttpStatusCode.Created, calculate.StatusCode);
+            Assert.Equal(HttpStatusCode.Created, calculate.StatusCode);\n            var calculateBody = await calculate.Content.ReadAsStringAsync();\n            Assert.Contains("taxConfigurationId", calculateBody, StringComparison.Ordinal);\n            Assert.Contains("1000", calculateBody, StringComparison.Ordinal);
             var created = await calculate.Content.ReadFromJsonAsync<PayrollCreatedResponse>();
             Assert.NotNull(created);
             payrollId = created.Id;
@@ -169,7 +185,7 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
         {
             await using var cleanup = new AppDbContext(setupOptions);
             await cleanup.AuditEntries.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
-            await cleanup.PayrollSalaryStructures.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
+            await cleanup.PayrollTaxConfigurations.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();\n            await cleanup.PayrollSalaryStructures.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
             await cleanup.PayrollRecords.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
             await cleanup.TenantSubscriptions.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
             await cleanup.Users.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
