@@ -219,7 +219,8 @@ app.UseExceptionHandler(handler => handler.Run(async context =>
 
     context.Response.StatusCode = StatusCodes.Status500InternalServerError;
     context.Response.ContentType = "application/problem+json";
-    await context.Response.WriteAsJsonAsync(new { title = "An unexpected error occurred.", status = 500, traceId = context.TraceIdentifier });
+    var diagnosticDetail = app.Environment.IsEnvironment("Testing") ? exception?.Message : null;
+    await context.Response.WriteAsJsonAsync(new { title = "An unexpected error occurred.", status = 500, traceId = context.TraceIdentifier, detail = diagnosticDetail });
 }));
 if(!app.Environment.IsDevelopment())
 {
