@@ -201,6 +201,16 @@ jobs:
             PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -c "SELECT has_table_privilege('aurqythguard_app', 'public.$table', 'SELECT,INSERT,UPDATE,DELETE')" | grep -q t
           done
 
+      - name: Apply document template governance migration 034
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration="src/AurqythGuard.Infrastructure/Persistence/Migrations/034_document_template_active_version_governance.sql"
+          test -f "$migration"
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
+          active_duplicates=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM (SELECT tenant_id, code FROM document_templates WHERE is_active GROUP BY tenant_id, code HAVING count(*) > 1) duplicates")
+          test "$active_duplicates" = "0"
+
       - name: Verify employee mobile and payroll tenant RLS and runtime grants
         shell: bash
         run: |
