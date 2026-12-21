@@ -261,6 +261,7 @@ app.MapReportingEndpoints();
 app.MapBranchAccessEndpoints();
 app.MapTenantSubscriptionEndpoints();
 app.MapPlatformSupportEndpoints();
+app.MapPlatformAuditTelemetryEndpoints();
 app.MapPlatformBillingEndpoints();
 app.MapRazorpayPaymentEndpoints();
 app.MapTenantOnboardingEndpoints();

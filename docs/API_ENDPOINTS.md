@@ -186,6 +186,8 @@ These routes require a Microsoft Entra access token for the API with the `access
 | POST | `/api/v1/platform/tenants/{tenantId}/subscription` | Assign a plan and start a trial or paid period |
 | PATCH | `/api/v1/platform/tenants/{tenantId}/subscription` | Activate, mark past due, suspend, cancel, expire or change plan |
 | GET | `/api/v1/platform/audit` | Read platform-administration audit history |
+| GET | `/api/v1/platform/audit/events` | Platform admin | Paginated, filterable platform audit events; excludes details JSON and tenant-private audit records |
+| GET | `/api/v1/platform/audit/summary` | Platform admin | 90-day-bounded action/resource counts, active actor count and daily event volume |
 | GET | `/api/v1/subscription/me` | Read the authenticated tenant's plan, status and current usage |
 
 Tenant API access is gated by subscription state and period dates. Trial and active subscriptions are allowed until their respective end dates; past-due subscriptions remain allowed only through the configured grace period. Suspended, cancelled, expired or missing subscriptions are blocked. Branch and active-employee creation checks the plan limits.
