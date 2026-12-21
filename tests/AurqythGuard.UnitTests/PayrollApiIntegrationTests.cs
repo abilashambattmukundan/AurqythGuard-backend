@@ -127,7 +127,10 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
                 reference = "PAYROLL-API-" + Guid.NewGuid().ToString("N")[..8],
                 components = Array.Empty<object>()
             });
-            Assert.Equal(HttpStatusCode.Created, calculate.StatusCode);\n            var calculateBody = await calculate.Content.ReadAsStringAsync();\n            Assert.Contains("taxConfigurationId", calculateBody, StringComparison.Ordinal);\n            Assert.Contains("1000", calculateBody, StringComparison.Ordinal);
+            Assert.Equal(HttpStatusCode.Created, calculate.StatusCode);
+            var calculateBody = await calculate.Content.ReadAsStringAsync();
+            Assert.Contains("taxConfigurationId", calculateBody, StringComparison.Ordinal);
+            Assert.Contains("1000", calculateBody, StringComparison.Ordinal);
             var created = await calculate.Content.ReadFromJsonAsync<PayrollCreatedResponse>();
             Assert.NotNull(created);
             payrollId = created.Id;
@@ -185,7 +188,8 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
         {
             await using var cleanup = new AppDbContext(setupOptions);
             await cleanup.AuditEntries.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
-            await cleanup.PayrollTaxConfigurations.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();\n            await cleanup.PayrollSalaryStructures.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
+            await cleanup.PayrollTaxConfigurations.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
+            await cleanup.PayrollSalaryStructures.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
             await cleanup.PayrollRecords.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
             await cleanup.TenantSubscriptions.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
             await cleanup.Users.IgnoreQueryFilters().Where(x => x.TenantId == tenantA.Id || x.TenantId == tenantB.Id).ExecuteDeleteAsync();
