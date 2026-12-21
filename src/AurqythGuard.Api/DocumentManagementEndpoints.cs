@@ -14,6 +14,7 @@ public static class DocumentManagementEndpoints
         var api = app.MapGroup("/api/v1");
         api.MapGet("/document-templates", ListTemplates).RequireAuthorization("permission:documents.read");
         api.MapPost("/document-templates", CreateTemplate).RequireAuthorization("permission:documents.manage");
+        api.MapPost("/document-templates/{templateId:guid}/deactivate", DeactivateTemplate).RequireAuthorization("permission:documents.manage");
         api.MapPost("/employees/{employeeId:guid}/document-assignments", AssignDocument).RequireAuthorization("permission:documents.manage");
         api.MapGet("/document-assignments", ListAssignments).RequireAuthorization("permission:documents.read");
         api.MapGet("/document-assignments/me", ListMyAssignments).RequireAuthorization();
@@ -42,15 +43,49 @@ public static class DocumentManagementEndpoints
         if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(request.Title) ||
             string.IsNullOrWhiteSpace(request.Content) || request.RetentionDays is < 1 or > 36500 || request.Version < 1 || code.Length > 64 || request.Title.Trim().Length > 200 || request.Content.Length > 100_000)
             return Results.BadRequest(new ApiError("invalid_document_template", "Code, title, content, positive version and retention days are required.", null));
-        if (await db.DocumentTemplates.AnyAsync(x => x.TenantId == actor.TenantId && x.Code == code && x.VersionNumber == request.Version, ct))
-            return Results.Conflict(new ApiError("document_version_exists", "This template version already exists. Create a new version instead of modifying an existing one.", null));
+
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var latest = await db.DocumentTemplates.Where(x => x.TenantId == actor.TenantId && x.Code == code)
+            .OrderByDescending(x => x.VersionNumber).FirstOrDefaultAsync(ct);
+        var expectedVersion = (latest?.VersionNumber ?? 0) + 1;
+        if (request.Version != expectedVersion)
+            return Results.Conflict(new ApiError("document_version_sequence", $"The next immutable template version must be {expectedVersion}.", null));
+
+        var active = await db.DocumentTemplates.FirstOrDefaultAsync(x => x.TenantId == actor.TenantId && x.Code == code && x.IsActive, ct);
         var template = new DocumentTemplate(actor.TenantId.Value, code, request.Title, request.Version,
             request.Content, request.RetentionDays, request.RequiresSignature);
-        db.DocumentTemplates.Add(template);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            if (active is not null)
+            {
+                active.Deactivate();
+                await db.SaveChangesAsync(ct);
+            }
+            db.DocumentTemplates.Add(template);
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            await transaction.RollbackAsync(ct);
+            return Results.Conflict(new ApiError("document_version_race", "Another template version was created concurrently. Refresh the template register and retry with the next version.", null));
+        }
         await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "document_template.created", "document_template", template.Id.ToString(), http.TraceIdentifier, ct);
         return Results.Created($"/api/v1/document-templates/{template.Id}",
-            new { template.Id, template.Code, template.Title, version = template.VersionNumber, template.RetentionDays, template.RequiresSignature });
+            new { template.Id, template.Code, template.Title, version = template.VersionNumber, template.RetentionDays, template.RequiresSignature, template.IsActive });
+    }
+
+    private static async Task<IResult> DeactivateTemplate(Guid templateId, AppDbContext db, ICurrentActor actor,
+        AuditWriter audit, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        var template = await db.DocumentTemplates.FirstOrDefaultAsync(x => x.Id == templateId && x.TenantId == actor.TenantId, ct);
+        if (template is null) return Results.NotFound();
+        if (!template.IsActive) return Results.Ok(new { template.Id, template.IsActive });
+        template.Deactivate();
+        await db.SaveChangesAsync(ct);
+        await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "document_template.deactivated", "document_template", template.Id.ToString(), http.TraceIdentifier, ct);
+        return Results.Ok(new { template.Id, template.IsActive });
     }
 
     private static async Task<IResult> AssignDocument(Guid employeeId, AssignDocumentRequest request, AppDbContext db,

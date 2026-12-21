@@ -37,6 +37,16 @@ public sealed class DocumentWorkflowTests
     }
 
     [Fact]
+    public void Deactivated_template_cannot_be_assigned_again()
+    {
+        var template = new DocumentTemplate(Guid.NewGuid(), "CODE", "Policy", 1, "Immutable content", 365, false);
+        template.Deactivate();
+        Assert.False(template.IsActive);
+        Assert.Throws<InvalidOperationException>(() =>
+            new EmployeeDocumentAssignment(template.TenantId, Guid.NewGuid(), Guid.NewGuid(), template, null));
+    }
+
+    [Fact]
     public void Assignment_cannot_be_archived_before_retention_expires()
     {
         var template = new DocumentTemplate(Guid.NewGuid(), "CODE", "Policy", 1, "Content", 365, false);
