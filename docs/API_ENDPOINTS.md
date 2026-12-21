@@ -47,6 +47,12 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 | Visits | POST/GET | /visits | visit.manage |
 | Visits | GET | /visits/me | Authenticated self |
 | Visits | PATCH | /visits/{visitId} | Authenticated owner |
+| Customer portal | GET | /customer/profile, /customer/visits, /customer/locations, /customer/summary | customer-portal |
+| Customer portal | PATCH | /customer/profile/contact | customer-portal |
+| Customer visit verification | POST | /customer/visits/{visitId}/verification/otp | customer-portal + rate limit |
+| Customer visit verification | POST | /customer/visits/{visitId}/verification/confirm-otp | customer-portal + rate limit |
+| Customer visit verification | POST | /customer/visits/{visitId}/verification/confirm-qr | customer-portal + QR rate limit |
+| Customer visit response | POST/GET | /customer/visits/{visitId}/reject, /feedback, /report, /responses | customer-portal |
 | Expenses | POST | /expenses | Authenticated self |
 | Expenses | GET | /expenses | expense.manage |
 | Expenses | GET | /expenses/me | Authenticated self |
@@ -59,11 +65,36 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 | Documents | GET | /documents/me | Authenticated self |
 | Documents | GET | /documents/{documentId} | Authenticated owner/employee.read |
 | Documents | DELETE | /documents/{documentId} | employee.manage |
+| Document templates | GET/POST | /document-templates | documents.read / documents.manage |
+| Document assignments | POST | /employees/{employeeId}/document-assignments | documents.manage |
+| Document assignments | GET | /document-assignments | documents.read |
+| Document assignments | GET | /document-assignments/me | Authenticated self |
+| Document assignments | POST | /document-assignments/{assignmentId}/acknowledge | Authenticated owner |
+| Document retention | POST | /documents/retention/execute | documents.manage |
 | Devices | POST | /devices | Authenticated self |
 | Devices | GET | /devices | employee.read |
 | Devices | DELETE | /devices/{deviceId} | Authenticated self |
 | Audit | GET | /audit | audit.read |
+| CRM campaigns | GET/POST | /crm/campaigns | campaign.read / campaign.manage |
+| CRM campaigns | GET | /crm/campaigns/{campaignId}, /audience-preview, /recipients | campaign.read |
+| CRM campaigns | POST/PATCH | /crm/campaigns/{campaignId}/activate, /state; /recipients/{recipientId} | campaign.manage |
+| CRM consent | PUT | /leads/{leadId}/marketing-consent | Authenticated + lead permission |
+| Territories | GET/POST | /territories | route.read / route.manage |
+| Territory lifecycle | POST | /territories/{territoryId}/deactivate | route.manage |
+| Routes | GET/POST | /routes | route.read / route.manage |
+| Route stops | GET/POST | /routes/{routeId}/stops | route.read / route.manage |
+| Route lifecycle | PATCH | /routes/{routeId}/state, /stops/{stopId}/state | Authenticated + route permissions |
+| Support tickets | GET/POST | /support/tickets, /support/tickets/me | Authenticated; queue requires support.read |
+| Support ticket detail | GET | /support/tickets/{ticketId} | Authenticated + tenant/branch scope |
+| Support ticket messages | POST | /support/tickets/{ticketId}/messages | Authenticated + ticket scope |
+| Support ticket workflow | PATCH | /support/tickets/{ticketId}/assignment, /state | support.manage |
+| Support investigations | POST | /support/tickets/{ticketId}/investigations | support.investigate |
+| Support investigations | GET | /support/investigations, /support/investigations/{investigationId} | support.investigate |
+| Investigation entries | POST | /support/investigations/{investigationId}/entries | support.investigate |
+| Investigation lifecycle | PATCH | /support/investigations/{investigationId}/state | support.investigate |
 | Dashboard | GET | /dashboard/overview | Authenticated; employee-read or own-employee scope |
+| Notifications | GET/PUT | /notifications/preferences | Authenticated self; per-user channel/category preferences |
+| Notifications | POST | /notifications/inbox/{notificationId}/acknowledgement | Authenticated owner; idempotent acknowledgement and read state |
 | Reports | GET | /reports/overview | reports.read; optional from/to/branchId |
 | Reports | GET | /reports/attendance | reports.read; daily and event/status aggregates |
 | Reports | GET | /reports/crm | reports.read; lead status, source and consent aggregates |

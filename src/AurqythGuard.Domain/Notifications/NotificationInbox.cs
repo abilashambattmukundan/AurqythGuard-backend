@@ -21,9 +21,11 @@ public sealed class NotificationInboxItem : Entity
     public string Title { get; private set; } = "";
     public string Body { get; private set; } = "";
     public DateTimeOffset? ReadAt { get; private set; }
+    public DateTimeOffset? AcknowledgedAt { get; private set; }
     public DateTimeOffset? ArchivedAt { get; private set; }
     public bool IsRead => ReadAt is not null;
     public void MarkRead(DateTimeOffset now) { if (ArchivedAt is not null) throw new InvalidOperationException("Archived notifications cannot be changed."); ReadAt ??= now; Touch(); }
+    public void Acknowledge(DateTimeOffset now) { if (ArchivedAt is not null) throw new InvalidOperationException("Archived notifications cannot be acknowledged."); AcknowledgedAt ??= now; ReadAt ??= now; Touch(); }
     public void Archive(DateTimeOffset now) { ArchivedAt ??= now; Touch(); }
 }
 
@@ -48,5 +50,6 @@ public sealed class NotificationDeliveryReceipt : Entity
     public void BeginAttempt(DateTimeOffset now) { Status = "Processing"; AttemptCount++; LastAttemptAt = now; LastError = null; Touch(); }
     public void MarkAccepted(DateTimeOffset now) { Status = "Accepted"; LastAttemptAt = now; LastError = null; Touch(); }
     public void MarkDelivered(DateTimeOffset now) { if (Status == "Delivered") return; Status = "Delivered"; DeliveredAt = now; LastError = null; Touch(); }
-    public void MarkFailed(string error) { if (Status == "Delivered") return; Status = "Failed"; LastError = string.IsNullOrWhiteSpace(error) ? "Delivery failed." : error[..Math.Min(error.Length, 1900)]; Touch(); }
+    public void MarkSuppressed(string reason) { if (Status == "Delivered") return; Status = "Suppressed"; LastError = string.IsNullOrWhiteSpace(reason) ? "Suppressed by user preference." : reason[..Math.Min(reason.Length, 1900)]; Touch(); }
+    public void MarkFailed(string error) { if (Status == "Delivered" || Status == "Suppressed") return; Status = "Failed"; LastError = string.IsNullOrWhiteSpace(error) ? "Delivery failed." : error[..Math.Min(error.Length, 1900)]; Touch(); }
 }
