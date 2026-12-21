@@ -89,8 +89,10 @@ public sealed class EmployeeDocumentApiIntegrationTests : IClassFixture<WebAppli
             // Set the declared media type explicitly; the signature check must reject the content.
             invalidContent.First().Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
             var invalidUpload = await adminA.PostAsync($"/api/v1/employees/{employeeA.Id}/documents", invalidContent);
-            Assert.Equal(HttpStatusCode.BadRequest, invalidUpload.StatusCode);
-            Assert.Contains("invalid_document_signature", await invalidUpload.Content.ReadAsStringAsync());
+            var invalidUploadBody = await invalidUpload.Content.ReadAsStringAsync();
+            Assert.True(invalidUpload.StatusCode == HttpStatusCode.BadRequest,
+                $"Invalid-signature upload returned {(int)invalidUpload.StatusCode} ({invalidUpload.StatusCode}): {invalidUploadBody}");
+            Assert.Contains("invalid_document_signature", invalidUploadBody);
 
             var pdf = Encoding.ASCII.GetBytes("%PDF-1.7\nDocument integration test\n%%EOF");
             using var uploadContent = new MultipartFormDataContent();
