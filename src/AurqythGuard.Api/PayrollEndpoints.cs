@@ -17,12 +17,80 @@ public static class PayrollEndpoints
         api.MapGet("/salary-structures", ListSalaryStructures).RequireAuthorization("permission:payroll.structure.manage");
         api.MapPost("/salary-structures", CreateSalaryStructure).RequireAuthorization("permission:payroll.structure.manage");
         api.MapPost("/salary-structures/{structureId:guid}/deactivate", DeactivateSalaryStructure).RequireAuthorization("permission:payroll.structure.manage");
+        api.MapGet("/tax-configurations", ListTaxConfigurations).RequireAuthorization("permission:payroll.tax.manage");
+        api.MapPost("/tax-configurations", CreateTaxConfiguration).RequireAuthorization("permission:payroll.tax.manage");
+        api.MapPost("/tax-configurations/{configurationId:guid}/deactivate", DeactivateTaxConfiguration).RequireAuthorization("permission:payroll.tax.manage");
         api.MapGet("/employees", ListEmployees).RequireAuthorization("permission:payroll.manage");
         api.MapPost("/calculate", Calculate).RequireAuthorization("permission:payroll.manage");
         api.MapPost("/{payrollId:guid}/publish", Publish).RequireAuthorization("permission:payroll.manage");
         api.MapGet("/{payrollId:guid}/breakdown", GetBreakdown).RequireAuthorization("permission:payroll.manage");
         api.MapGet("/me/{payrollId:guid}/breakdown", GetMyBreakdown).RequireAuthorization();
         return app;
+    }
+
+    private static async Task<IResult> ListTaxConfigurations(
+        Guid? branchId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, branchId, ct);
+        if (!scope.Allowed) return Results.Forbid();
+        var query = db.PayrollTaxConfigurations.AsNoTracking().Where(x => x.TenantId == actor.TenantId);
+        if (scope.AllowedBranchIds is not null) query = query.Where(x => scope.AllowedBranchIds.Contains(x.BranchId));
+        if (branchId.HasValue) query = query.Where(x => x.BranchId == branchId.Value);
+        var items = await query.OrderBy(x => x.BranchId).ThenByDescending(x => x.EffectiveFrom)
+            .Select(x => new { x.Id, x.BranchId, x.Name, x.EffectiveFrom, x.EffectiveTo,
+                x.ComponentsJson, x.IsActive, x.Version, x.CreatedAt })
+            .ToListAsync(ct);
+        return Results.Ok(new { items, total = items.Count });
+    }
+
+    private static async Task<IResult> CreateTaxConfiguration(
+        CreatePayrollTaxConfigurationRequest request, AppDbContext db, ICurrentActor actor,
+        HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        if (request.BranchId == Guid.Empty) return Results.BadRequest(new ApiError("invalid_tax_configuration", "A branch is required.", null));
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, request.BranchId, ct);
+        if (!scope.Allowed) return Results.NotFound();
+
+        PayrollTaxConfiguration configuration;
+        try
+        {
+            configuration = new PayrollTaxConfiguration(actor.TenantId.Value, request.BranchId,
+                request.Name, request.EffectiveFrom, request.EffectiveTo,
+                JsonSerializer.Serialize(request.Components ?? []), actor.UserId.Value);
+        }
+        catch (ArgumentException exception)
+        {
+            return Results.BadRequest(new ApiError("invalid_tax_configuration", exception.Message, null));
+        }
+        catch (JsonException)
+        {
+            return Results.BadRequest(new ApiError("invalid_tax_configuration", "Tax component data is invalid.", null));
+        }
+
+        db.PayrollTaxConfigurations.Add(configuration);
+        await db.SaveChangesAsync(ct);
+        return Results.Created($"/api/v1/payroll/tax-configurations/{configuration.Id}", new
+        {
+            configuration.Id, configuration.BranchId, configuration.Name, configuration.EffectiveFrom,
+            configuration.EffectiveTo, configuration.ComponentsJson, configuration.IsActive,
+            configuration.Version, configuration.CreatedAt
+        });
+    }
+
+    private static async Task<IResult> DeactivateTaxConfiguration(
+        Guid configurationId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var configuration = await db.PayrollTaxConfigurations
+            .FirstOrDefaultAsync(x => x.Id == configurationId && x.TenantId == actor.TenantId, ct);
+        if (configuration is null) return Results.NotFound();
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, configuration.BranchId, ct);
+        if (!scope.Allowed) return Results.NotFound();
+        configuration.Deactivate();
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { configuration.Id, configuration.IsActive, configuration.Version, configuration.UpdatedAt });
     }
 
     private static async Task<IResult> ListEmployees(
@@ -120,8 +188,18 @@ public static class PayrollEndpoints
 
         var monthlyBasic = salaryStructure?.MonthlyBasic ?? request.MonthlyBasic;
         var components = salaryStructure is null
-            ? request.Components ?? []
+            ? (request.Components ?? []).ToList()
             : JsonSerializer.Deserialize<List<PayrollComponentInput>>(salaryStructure.ComponentsJson) ?? [];
+        var taxConfiguration = await db.PayrollTaxConfigurations.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.BranchId == employee.BranchId &&
+                        x.IsActive && x.EffectiveFrom <= periodStart &&
+                        (x.EffectiveTo == null || x.EffectiveTo >= periodStart))
+            .OrderByDescending(x => x.EffectiveFrom).ThenByDescending(x => x.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+        var taxComponents = taxConfiguration is null
+            ? []
+            : JsonSerializer.Deserialize<List<PayrollComponentInput>>(taxConfiguration.ComponentsJson) ?? [];
+        components.AddRange(taxComponents);
 
         PayrollCalculationResult calculation;
         try
@@ -144,7 +222,7 @@ public static class PayrollEndpoints
             calculatedAt = DateTimeOffset.UtcNow,
             salaryStructureId = salaryStructure?.Id,
             salaryStructureVersion = salaryStructure?.Version,
-            salaryStructureName = salaryStructure?.Name,
+            salaryStructureName = salaryStructure?.Name,\n            taxConfigurationId = taxConfiguration?.Id,\n            taxConfigurationVersion = taxConfiguration?.Version,\n            taxConfigurationName = taxConfiguration?.Name,
             calculation.MonthlyBasic,
             calculation.ProratedBasic,
             calculation.PaidDays,
@@ -335,7 +413,7 @@ public static class PayrollEndpoints
 
 }
 
-public sealed record CreatePayrollSalaryStructureRequest(
+public sealed record CreatePayrollTaxConfigurationRequest(\n    Guid BranchId,\n    string Name,\n    DateOnly EffectiveFrom,\n    DateOnly? EffectiveTo,\n    IReadOnlyList<PayrollComponentInput>? Components);\n\npublic sealed record CreatePayrollSalaryStructureRequest(
     Guid BranchId,
     Guid? EmployeeId,
     string Name,
