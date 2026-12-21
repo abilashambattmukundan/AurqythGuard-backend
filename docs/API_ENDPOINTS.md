@@ -36,9 +36,20 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 | Schedules | POST/GET | /schedules | schedule.manage |
 | Schedules | GET | /employees/{employeeId}/schedules | employee.read |
 | Geofence | POST/GET | /geofences | branch.manage |
-| Geofence | POST | /branches/geofences | branch.manage |\n| Geofence alerts | PATCH | /branches/{branchId}/geofence/alert-policy | branch.manage; configure breach distance and cooldown |
+| Geofence | POST | /branches/geofences | branch.manage |
+| Geofence alerts | PATCH | /branches/{branchId}/geofence/alert-policy | branch.manage; configure breach distance and cooldown |
 | Geofence alerts | GET | /geofences/alerts | attendance.review; branch-scoped alert queue |
 | Geofence alerts | POST | /geofences/alerts/{alertId}/acknowledge, /resolve | attendance.review; audited human acknowledgement/resolution |
+| Investigation risk signals | GET/POST | /support/investigations/{investigationId}/risk-signals | support.investigate; factual signals are manually recorded and reviewed |
+| Investigation risk signals | PATCH | /support/investigations/{investigationId}/risk-signals/{signalId}/review | support.investigate; acknowledge, dismiss or resolve with a review note |
+| Employee explanations | POST | /support/investigations/{investigationId}/explanation-requests | support.investigate; branch-matched employee and due date |
+| Employee explanations | GET/POST | /support/investigation-explanations/me, /{requestId}/response | Authenticated employee self; employee-scoped response |
+| Customer confirmations | POST | /support/investigations/{investigationId}/customer-confirmations | support.investigate; tenant customer and due date |
+| Customer confirmations | GET/POST | /customer/investigation-confirmations, /{requestId}/response | customer-portal; customer-owned confirmation |
+| Investigation appeals | POST | /support/investigations/{investigationId}/appeals | Authenticated employee self; appeal must reference a finding in the same investigation |
+| Investigation appeals | GET | /support/investigations/{investigationId}/appeals | support.investigate; branch-scoped review queue |
+| Investigation appeals | POST | /support/investigation-appeals/{appealId}/review | support.investigate; accept/reject with reason |
+
 | Geofence | GET | /branches/{branchId}/geofence | branch.manage |
 | Location | GET | /locations/live | employee.read; latest GPS attendance point per employee, previous 12 hours |
 | Location | GET | /locations/heatmap | employee.read; rounded-coordinate aggregates, 5–1440 minute window |
