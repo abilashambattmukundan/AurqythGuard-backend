@@ -222,7 +222,10 @@ public static class PayrollEndpoints
             calculatedAt = DateTimeOffset.UtcNow,
             salaryStructureId = salaryStructure?.Id,
             salaryStructureVersion = salaryStructure?.Version,
-            salaryStructureName = salaryStructure?.Name,\n            taxConfigurationId = taxConfiguration?.Id,\n            taxConfigurationVersion = taxConfiguration?.Version,\n            taxConfigurationName = taxConfiguration?.Name,
+            salaryStructureName = salaryStructure?.Name,
+            taxConfigurationId = taxConfiguration?.Id,
+            taxConfigurationVersion = taxConfiguration?.Version,
+            taxConfigurationName = taxConfiguration?.Name,
             calculation.MonthlyBasic,
             calculation.ProratedBasic,
             calculation.PaidDays,
@@ -419,7 +422,8 @@ public sealed record CreatePayrollTaxConfigurationRequest(
     DateOnly EffectiveFrom,
     DateOnly? EffectiveTo,
     IReadOnlyList<PayrollComponentInput>? Components);
-\npublic sealed record CreatePayrollSalaryStructureRequest(
+
+public sealed record CreatePayrollSalaryStructureRequest(
     Guid BranchId,
     Guid? EmployeeId,
     string Name,
