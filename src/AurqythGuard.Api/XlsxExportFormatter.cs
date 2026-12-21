@@ -33,7 +33,6 @@ public static class XlsxExportFormatter
             WriteEntry(archive, "xl/workbook.xml", writer =>
             {
                 writer.WriteStartElement("workbook", SpreadsheetNs);
-                writer.WriteAttributeString("xmlns", "r", null, OfficeRelNs);
                 writer.WriteStartElement("sheets", SpreadsheetNs);
                 writer.WriteStartElement("sheet", SpreadsheetNs); writer.WriteAttributeString("name", "Report"); writer.WriteAttributeString("sheetId", "1"); writer.WriteAttributeString("r", "id", OfficeRelNs, "rId1"); writer.WriteEndElement();
                 writer.WriteEndElement(); writer.WriteEndElement();
