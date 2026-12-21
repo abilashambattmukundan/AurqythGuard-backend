@@ -12,6 +12,8 @@ public sealed class Geofence : Entity
     }
     public Guid TenantId{get;private set;} public Guid BranchId{get;private set;} public double Latitude{get;private set;} public double Longitude{get;private set;}
     public double RadiusMeters{get;private set;} public double MaxAccuracyMeters{get;private set;} public bool IsEnabled{get;private set;}
+    public bool AlertEnabled{get;private set;} public double AlertMinimumOutsideMeters{get;private set;}=25; public int AlertCooldownMinutes{get;private set;}=30;
+    public void ConfigureAlerts(bool enabled,double minimumOutsideMeters,int cooldownMinutes){if(!double.IsFinite(minimumOutsideMeters)||minimumOutsideMeters is <0 or >10000)throw new ArgumentOutOfRangeException(nameof(minimumOutsideMeters));if(cooldownMinutes is <1 or >1440)throw new ArgumentOutOfRangeException(nameof(cooldownMinutes));AlertEnabled=enabled;AlertMinimumOutsideMeters=minimumOutsideMeters;AlertCooldownMinutes=cooldownMinutes;Touch();}
     public void Disable(){IsEnabled=false;Touch();}
     public bool Contains(double latitude,double longitude,double accuracyMeters)
         => accuracyMeters <= MaxAccuracyMeters && DistanceMeters(Latitude,Longitude,latitude,longitude) <= RadiusMeters + accuracyMeters;
