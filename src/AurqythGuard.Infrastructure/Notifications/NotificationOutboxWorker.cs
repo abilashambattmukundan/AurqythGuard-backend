@@ -64,11 +64,27 @@ public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, INotif
                 ? null
                 : await LoadPreferencesAsync(db, message, ct);
             var category = ReadCategory(message.Payload);
-            var suppressionReason = GetSuppressionReason(message.Channel, category, preferences);
-            if (suppressionReason is not null)
+            var categorySuppression = GetCategorySuppressionReason(category, preferences);
+            var channelSuppression = GetChannelSuppressionReason(message.Channel, preferences);
+            if (categorySuppression is not null || (channelSuppression is not null && preferences?.InAppEnabled != true))
             {
-                message.MarkSuppressed(suppressionReason);
-                receipt.MarkSuppressed(suppressionReason);
+                var reason = categorySuppression ?? channelSuppression!;
+                message.MarkSuppressed(reason);
+                receipt.MarkSuppressed(reason);
+                await db.SaveChangesAsync(ct);
+                continue;
+            }
+            if (channelSuppression is not null)
+            {
+                // The selected external channel is disabled, but the user's in-app
+                // preference is still enabled. Preserve the inbox notification.
+                message.MarkSuppressed(channelSuppression);
+                receipt.MarkSuppressed(channelSuppression);
+                if (message.UserId is not null && TryCreateInboxItem(message, out var suppressedInboxItem))
+                {
+                    var exists = await db.NotificationInbox.AnyAsync(x => x.OutboxId == message.Id, ct);
+                    if (!exists) db.NotificationInbox.Add(suppressedInboxItem!);
+                }
                 await db.SaveChangesAsync(ct);
                 continue;
             }
@@ -150,16 +166,19 @@ public sealed class NotificationOutboxWorker(IServiceScopeFactory scopes, INotif
         return "General";
     }
 
-    private static string? GetSuppressionReason(string channel, string category, NotificationPreferenceSnapshot? preferences)
+    private static string? GetCategorySuppressionReason(string category, NotificationPreferenceSnapshot? preferences)
+    {
+        if (preferences?.Categories is null) return null;
+        var setting = preferences.Categories.FirstOrDefault(x =>
+            string.Equals(x.Key, category, StringComparison.OrdinalIgnoreCase));
+        return !string.IsNullOrEmpty(setting.Key) && !setting.Value
+            ? "Suppressed by the user's notification category preference."
+            : null;
+    }
+
+    private static string? GetChannelSuppressionReason(string channel, NotificationPreferenceSnapshot? preferences)
     {
         if (preferences is null) return null;
-        if (preferences.Categories is not null)
-        {
-            var categorySetting = preferences.Categories.FirstOrDefault(x =>
-                string.Equals(x.Key, category, StringComparison.OrdinalIgnoreCase));
-            if (!string.IsNullOrEmpty(categorySetting.Key) && !categorySetting.Value)
-                return "Suppressed by the user's notification category preference.";
-        }
         var normalized = channel.Trim().ToLowerInvariant();
         if (normalized == "email" && !preferences.EmailEnabled)
             return "Suppressed by the user's email notification preference.";
