@@ -135,7 +135,7 @@ public static class EmployeeDocumentEndpoints
         await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "employee_document.downloaded",
             "employee_document", document.Id.ToString(), http.TraceIdentifier, ct);
         http.Response.Headers.CacheControl = "private, no-store";
-        http.Response.Headers.XContentTypeOptions = "nosniff";
+        http.Response.Headers["X-Content-Type-Options"] = "nosniff";
         return Results.File(stream, document.ContentType, document.Name, enableRangeProcessing: false);
     }
 
