@@ -147,7 +147,16 @@ public static class InvestigationLifecycleEndpoints
         if (item is null) return Results.NotFound();
         try { item.Respond(actor.EmployeeId.Value, request.Response); await db.SaveChangesAsync(ct); }
         catch (ArgumentException ex) { return Results.BadRequest(new ApiError("invalid_explanation", ex.Message, null)); }
-        catch (InvalidOperationException ex) { await db.SaveChangesAsync(ct); return Results.Conflict(new ApiError("explanation_closed", ex.Message, null)); }
+        catch (InvalidOperationException ex)
+        {
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(new ApiError("response_already_processed", "The request changed concurrently. Refresh and review its current status.", null)); }
+            return Results.Conflict(new ApiError("explanation_closed", ex.Message, null));
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Results.Conflict(new ApiError("response_already_processed", "The request changed concurrently. Refresh and review its current status.", null));
+        }
         await audit.WriteAsync(item.TenantId, actor.UserId, "support.investigation.explanation_submitted", "investigation_explanation_request", item.Id.ToString(), http.TraceIdentifier, ct);
         return Results.Ok(new { item.Id, status = item.Status.ToString(), item.RespondedAt });
     }
@@ -192,7 +201,16 @@ public static class InvestigationLifecycleEndpoints
         if (item is null) return Results.NotFound();
         try { item.Respond(actor.CustomerId.Value, request.Confirmed, request.Response); await db.SaveChangesAsync(ct); }
         catch (ArgumentException ex) { return Results.BadRequest(new ApiError("invalid_confirmation_response", ex.Message, null)); }
-        catch (InvalidOperationException ex) { await db.SaveChangesAsync(ct); return Results.Conflict(new ApiError("confirmation_closed", ex.Message, null)); }
+        catch (InvalidOperationException ex)
+        {
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return Results.Conflict(new ApiError("response_already_processed", "The request changed concurrently. Refresh and review its current status.", null)); }
+            return Results.Conflict(new ApiError("confirmation_closed", ex.Message, null));
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Results.Conflict(new ApiError("response_already_processed", "The request changed concurrently. Refresh and review its current status.", null));
+        }
         await audit.WriteAsync(item.TenantId, actor.UserId, "support.investigation.customer_confirmation_submitted", "investigation_customer_confirmation", item.Id.ToString(), http.TraceIdentifier, ct);
         return Results.Ok(new { item.Id, item.Confirmed, status = item.Status.ToString(), item.RespondedAt });
     }
