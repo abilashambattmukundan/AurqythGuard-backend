@@ -89,6 +89,7 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 | Documents | GET | /documents/{documentId} | Authenticated owner/employee.read |
 | Documents | DELETE | /documents/{documentId} | employee.manage |
 | Document templates | GET/POST | /document-templates | documents.read / documents.manage |
+| Document templates | POST | /document-templates/{templateId}/deactivate | documents.manage; retire an immutable version |
 | Document assignments | POST | /employees/{employeeId}/document-assignments | documents.manage |
 | Document assignments | GET | /document-assignments | documents.read |
 | Document assignments | GET | /document-assignments/me | Authenticated self |
@@ -265,3 +266,6 @@ All employee routes below require an authenticated application session. Tenant a
 Workspace categories are workflow records, not substitutes for specialist systems. Email OTP verifies inbox possession only, not legal identity. Push-token registration stores protected device tokens but does not itself provide FCM/APNs credentials or delivery. Visit and expense evidence accepts PDF, PNG and JPEG up to 15 MB and verifies file signatures. The default document storage provider remains single-node only.
 
 Employee workspace and push-registration data are stored in the tenant-scoped tables created by migrations 026 and 027. Apply those migrations as the schema owner after migrations 019–025; they grant the tenant API role only the required table operations and enable row-level security with the authenticated tenant GUC.
+
+
+Document template governance: versions are immutable and sequential per tenant/code. Creating a new version atomically retires the previous active version; a partial unique index permits at most one active version per tenant/code. Retired versions remain available for existing assignment snapshots and audit history.
