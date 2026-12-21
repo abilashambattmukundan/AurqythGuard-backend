@@ -24,6 +24,26 @@ public sealed class NotificationInboxTests
     }
 
     [Fact]
+    public void Acknowledgement_is_idempotent_and_marks_notification_read()
+    {
+        var item = CreateInboxItem();
+        var acknowledgedAt = DateTimeOffset.UtcNow;
+        item.Acknowledge(acknowledgedAt);
+        item.Acknowledge(acknowledgedAt.AddMinutes(1));
+        Assert.Equal(acknowledgedAt, item.AcknowledgedAt);
+        Assert.Equal(acknowledgedAt, item.ReadAt);
+        Assert.True(item.IsRead);
+    }
+
+    [Fact]
+    public void Archived_inbox_item_cannot_be_acknowledged()
+    {
+        var item = CreateInboxItem();
+        item.Archive(DateTimeOffset.UtcNow);
+        Assert.Throws<InvalidOperationException>(() => item.Acknowledge(DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
     public void Archived_inbox_item_cannot_be_marked_read()
     {
         var item = CreateInboxItem();
