@@ -42,10 +42,17 @@ if [[ "$required_tables" != "8" ]]; then
 fi
 
 rls_tables=$(psql --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$restore_db" \
-  --tuples-only --no-align --command "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relname IN ('platform_audit_entries','geofence_alerts','investigation_risk_signals','investigation_explanation_requests','investigation_customer_confirmations','investigation_appeals') AND c.relrowsecurity AND c.relforcerowsecurity;")
-if [[ "$rls_tables" != "6" ]]; then
-  echo "Expected RLS and FORCE RLS on 6 critical tables after restore; found $rls_tables" >&2
+  --tuples-only --no-align --command "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relname IN ('geofence_alerts','investigation_risk_signals','investigation_explanation_requests','investigation_customer_confirmations','investigation_appeals') AND c.relrowsecurity AND c.relforcerowsecurity;")
+if [[ "$rls_tables" != "5" ]]; then
+  echo "Expected RLS and FORCE RLS on 5 tenant-scoped critical tables after restore; found $rls_tables" >&2
   exit 1
 fi
 
-echo "PostgreSQL backup/restore verification PASS (8 critical tables, 6 RLS-protected tables)."
+platform_audit_rls=$(psql --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$restore_db" \
+  --tuples-only --no-align --command "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relname='platform_audit_entries' AND c.relrowsecurity AND EXISTS (SELECT 1 FROM pg_policies p WHERE p.schemaname='public' AND p.tablename='platform_audit_entries' AND p.policyname='platform_audit_platform_scope');")
+if [[ "$platform_audit_rls" != "1" ]]; then
+  echo "Expected platform audit RLS and platform-only policy after restore; found $platform_audit_rls" >&2
+  exit 1
+fi
+
+echo "PostgreSQL backup/restore verification PASS (8 critical tables, 5 tenant FORCE-RLS tables and platform audit RLS policy)."
