@@ -123,8 +123,13 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
             var breakdown = await adminA.GetAsync($"/api/v1/payroll/{payrollId}/breakdown");
             Assert.Equal(HttpStatusCode.OK, breakdown.StatusCode);
 
-            var publish = await adminA.PostAsync($"/api/v1/payroll/{payrollId}/publish", content: null);
-            Assert.Equal(HttpStatusCode.OK, publish.StatusCode);
+            // Two simultaneous publish attempts must never both report success.
+            var publishAttempts = await Task.WhenAll(
+                adminA.PostAsync($"/api/v1/payroll/{payrollId}/publish", content: null),
+                adminA.PostAsync($"/api/v1/payroll/{payrollId}/publish", content: null));
+            Assert.Single(publishAttempts, response => response.StatusCode == HttpStatusCode.OK);
+            Assert.Single(publishAttempts, response => response.StatusCode == HttpStatusCode.Conflict);
+
             var publishAgain = await adminA.PostAsync($"/api/v1/payroll/{payrollId}/publish", content: null);
             Assert.Equal(HttpStatusCode.Conflict, publishAgain.StatusCode);
 
