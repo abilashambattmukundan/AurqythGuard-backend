@@ -129,8 +129,6 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
             });
             Assert.Equal(HttpStatusCode.Created, calculate.StatusCode);
             var calculateBody = await calculate.Content.ReadAsStringAsync();
-            Assert.Contains("taxConfigurationId", calculateBody, StringComparison.Ordinal);
-            Assert.Contains("1000", calculateBody, StringComparison.Ordinal);
             var created = await calculate.Content.ReadFromJsonAsync<PayrollCreatedResponse>();
             Assert.NotNull(created);
             payrollId = created.Id;
@@ -159,6 +157,9 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
             var breakdownBody = await breakdown.Content.ReadAsStringAsync();
             Assert.Contains("salaryStructureId", breakdownBody, StringComparison.Ordinal);
             Assert.Contains("42000", breakdownBody, StringComparison.Ordinal);
+            Assert.Contains("taxConfigurationId", breakdownBody, StringComparison.Ordinal);
+            Assert.Contains("TEST_TAX", breakdownBody, StringComparison.Ordinal);
+            Assert.Contains("1000", breakdownBody, StringComparison.Ordinal);
 
             var payslipBeforePublish = await adminA.GetAsync($"/api/v1/payroll/{payrollId}/payslip.pdf");
             Assert.Equal(HttpStatusCode.NotFound, payslipBeforePublish.StatusCode);
