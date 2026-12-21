@@ -1,4 +1,18 @@
 -- 028: versioned, tenant- and branch-scoped salary structures.
+
+-- Make the new capability assignable and preserve access for roles that already manage payroll.
+INSERT INTO permissions (id, created_at, updated_at, version, code, description)
+VALUES (gen_random_uuid(), now(), now(), 1, 'payroll.structure.manage',
+        'Create, view and deactivate branch and employee salary structures.')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO role_permissions (id, created_at, updated_at, version, role_id, permission_id)
+SELECT gen_random_uuid(), now(), now(), 1, rp.role_id, p_new.id
+FROM role_permissions rp
+JOIN permissions p_old ON p_old.id = rp.permission_id AND p_old.code = 'payroll.manage'
+JOIN permissions p_new ON p_new.code = 'payroll.structure.manage'
+ON CONFLICT (role_id, permission_id) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS payroll_salary_structures (
     id uuid PRIMARY KEY,
     created_at timestamptz NOT NULL,
