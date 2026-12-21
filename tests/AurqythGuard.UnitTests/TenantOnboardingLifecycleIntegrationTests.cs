@@ -141,6 +141,53 @@ public sealed class TenantOnboardingLifecycleIntegrationTests : IClassFixture<We
     }
 
     [Fact]
+    public async Task ConcurrentPlatformApprovals_ProvisionExactlyOneTenant()
+    {
+        var planId = await GetActivePlanIdAsync();
+        var ownerEmail = "concurrent-" + Guid.NewGuid().ToString("N")[..12] + "@example.test";
+        var applicationId = await SubmitApplicationAsync(planId, ownerEmail);
+        using var verifyOwner = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/onboarding/applications/{applicationId}/verify-owner");
+        verifyOwner.Headers.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(Guid.NewGuid(), ownerEmail));
+        using var verifyResponse = await _client.SendAsync(verifyOwner);
+        Assert.Equal(HttpStatusCode.OK, verifyResponse.StatusCode);
+
+        var tenantCode = "CC_" + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant();
+        async Task<HttpResponseMessage> ApproveAsync()
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/platform/onboarding/applications/{applicationId}/approve")
+            {
+                Content = JsonContent.Create(new { tenantCode, branchName = "Concurrent Branch", branchCode = "MAIN", timeZoneId = "UTC", employeeCode = "OWNER" })
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(PlatformAdminId));
+            return await _client.SendAsync(request);
+        }
+
+        var responses = await Task.WhenAll(ApproveAsync(), ApproveAsync());
+        using var first = responses[0];
+        using var second = responses[1];
+        var statuses = new[] { first.StatusCode, second.StatusCode };
+        Assert.Single(statuses, status => status == HttpStatusCode.Created);
+        Assert.Single(statuses, status => status == HttpStatusCode.Conflict);
+        var conflict = first.StatusCode == HttpStatusCode.Conflict ? first : second;
+        Assert.Contains("application_already_reviewed", await conflict.Content.ReadAsStringAsync());
+
+        await using var db = new NpgsqlConnection(_setupConnectionString);
+        await db.OpenAsync();
+        await using var counts = new NpgsqlCommand(
+            "SELECT " +
+            "(SELECT count(*) FROM public.tenants WHERE code=@tenant_code)," +
+            "(SELECT count(*) FROM public.tenant_subscriptions s JOIN public.tenants t ON t.id=s.tenant_id WHERE t.code=@tenant_code)," +
+            "(SELECT count(*) FROM public.tenant_onboarding_applications WHERE id=@application AND status='Approved')", db);
+        counts.Parameters.AddWithValue("tenant_code", tenantCode);
+        counts.Parameters.AddWithValue("application", applicationId);
+        await using var reader = await counts.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(1L, reader.GetInt64(0));
+        Assert.Equal(1L, reader.GetInt64(1));
+        Assert.Equal(1L, reader.GetInt64(2));
+    }
+
+    [Fact]
     public async Task PlatformApproval_RequiresVerifiedOwner_AndRejectionIsPersisted()
     {
         var planId = await GetActivePlanIdAsync();
