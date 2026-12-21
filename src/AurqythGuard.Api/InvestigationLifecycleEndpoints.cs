@@ -15,9 +15,11 @@ public static class InvestigationLifecycleEndpoints
         api.MapPost("/support/investigations/{investigationId:guid}/risk-signals", CreateRiskSignal).RequireAuthorization("permission:support.investigate");
         api.MapPatch("/support/investigations/{investigationId:guid}/risk-signals/{signalId:guid}/review", ReviewRiskSignal).RequireAuthorization("permission:support.investigate");
         api.MapPost("/support/investigations/{investigationId:guid}/explanation-requests", CreateExplanationRequest).RequireAuthorization("permission:support.investigate");
+        api.MapGet("/support/investigations/{investigationId:guid}/explanation-requests", ListExplanationRequests).RequireAuthorization("permission:support.investigate");
         api.MapGet("/support/investigation-explanations/me", ListMyExplanationRequests).RequireAuthorization();
         api.MapPost("/support/investigation-explanations/{requestId:guid}/response", RespondToExplanationRequest).RequireAuthorization();
         api.MapPost("/support/investigations/{investigationId:guid}/customer-confirmations", CreateCustomerConfirmation).RequireAuthorization("permission:support.investigate");
+        api.MapGet("/support/investigations/{investigationId:guid}/customer-confirmations", ListCustomerConfirmations).RequireAuthorization("permission:support.investigate");
         api.MapGet("/customer/investigation-confirmations", ListMyCustomerConfirmations).RequireAuthorization("customer-portal");
         api.MapPost("/customer/investigation-confirmations/{requestId:guid}/response", RespondToCustomerConfirmation).RequireAuthorization("customer-portal");
         api.MapGet("/support/investigations/{investigationId:guid}/appeals", ListAppeals).RequireAuthorization("permission:support.investigate");
@@ -72,6 +74,35 @@ public static class InvestigationLifecycleEndpoints
         catch (InvalidOperationException ex) { return Results.Conflict(new ApiError("invalid_risk_signal_transition", ex.Message, null)); }
         await audit.WriteAsync(signal.TenantId, actor.UserId, "support.investigation.risk_signal_reviewed", "investigation_risk_signal", signal.Id.ToString(), http.TraceIdentifier, ct);
         return Results.Ok(new { signal.Id, status = signal.Status.ToString(), signal.ReviewedAt, signal.ReviewNote });
+    }
+
+
+    private static async Task<IResult> ListExplanationRequests(Guid investigationId, AppDbContext db, ICurrentActor actor,
+        HttpContext http, CancellationToken ct)
+    {
+        var investigation = await FindInvestigation(db, actor, investigationId, ct);
+        if (investigation is null) return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, investigation.TenantId, investigation.BranchId, ct)).Allowed) return Results.NotFound();
+        var items = await db.InvestigationExplanationRequests.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId)
+            .OrderByDescending(x => x.CreatedAt)
+            .Select(x => new { x.Id, x.EmployeeId, x.Question, x.DueAt, status = x.Status.ToString(), x.Response, x.RespondedAt, x.CreatedAt })
+            .ToListAsync(ct);
+        return Results.Ok(new { items });
+    }
+
+    private static async Task<IResult> ListCustomerConfirmations(Guid investigationId, AppDbContext db, ICurrentActor actor,
+        HttpContext http, CancellationToken ct)
+    {
+        var investigation = await FindInvestigation(db, actor, investigationId, ct);
+        if (investigation is null) return Results.NotFound();
+        if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, investigation.TenantId, investigation.BranchId, ct)).Allowed) return Results.NotFound();
+        var items = await db.InvestigationCustomerConfirmations.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId)
+            .OrderByDescending(x => x.CreatedAt)
+            .Select(x => new { x.Id, x.CustomerId, x.Question, x.DueAt, status = x.Status.ToString(), x.Confirmed, x.Response, x.RespondedAt, x.CreatedAt })
+            .ToListAsync(ct);
+        return Results.Ok(new { items });
     }
 
     private static async Task<IResult> CreateExplanationRequest(Guid investigationId, CreateInvestigationRequestForPerson request,
