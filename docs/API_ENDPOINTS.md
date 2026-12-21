@@ -57,11 +57,17 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 | Expenses | GET | /expenses | expense.manage |
 | Expenses | GET | /expenses/me | Authenticated self |
 | Expenses | POST | /expenses/{expenseId}/review | expense.manage |
-| Payroll | POST/GET | /payroll | payroll.manage |
-| Payroll | POST | /payroll/{payrollId}/publish | payroll.manage |
-| Payroll | GET | /payroll/me | Authenticated self |
-| Documents | POST | /employees/{employeeId}/documents | employee.manage |
-| Documents | GET | /employees/{employeeId}/documents | employee.read |
+| Payroll | GET/POST | /payroll | payroll.manage |
+| Payroll structures | GET/POST | /payroll/salary-structures | payroll.structure.manage; effective-dated versioned structures and employee overrides |
+| Payroll structures | POST | /payroll/salary-structures/{structureId}/deactivate | payroll.structure.manage |
+| Payroll tax | GET/POST | /payroll/tax-configurations | payroll.tax.manage; branch statutory configuration |
+| Payroll tax | POST | /payroll/tax-configurations/{configurationId}/deactivate | payroll.tax.manage |
+| Payroll | POST | /payroll/calculate | payroll.manage; immutable calculation snapshot |
+| Payroll | POST | /payroll/{payrollId}/publish | payroll.manage; concurrency-safe publication |
+| Payroll | GET | /payroll/{payrollId}/breakdown, /payroll/{payrollId}/payslip.pdf | payroll.manage |
+| Payroll self-service | GET | /payroll/me, /payroll/me/{payrollId}/pdf, /payroll/me/{payrollId}/breakdown | Authenticated self |
+| Documents | POST | /employees/{employeeId}/documents | documents.manage; multipart PDF/PNG/JPEG upload, 25 MB maximum, signature validation |
+| Documents | GET | /employees/{employeeId}/documents | documents.read; tenant/branch scoped |
 | Documents | GET | /documents/me | Authenticated self |
 | Documents | GET | /documents/{documentId} | Authenticated owner/employee.read |
 | Documents | DELETE | /documents/{documentId} | employee.manage |
@@ -93,8 +99,12 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 | Investigation entries | POST | /support/investigations/{investigationId}/entries | support.investigate |
 | Investigation lifecycle | PATCH | /support/investigations/{investigationId}/state | support.investigate |
 | Dashboard | GET | /dashboard/overview | Authenticated; employee-read or own-employee scope |
+| Notifications | GET | /notifications/inbox, /notifications/inbox/unread-count | Authenticated self |
+| Notifications | PATCH/POST | /notifications/inbox/{notificationId}/read, /acknowledgement, /archive | Authenticated owner; acknowledgement is idempotent |
+| Notifications | POST | /notifications/inbox/read-all | Authenticated self |
 | Notifications | GET/PUT | /notifications/preferences | Authenticated self; per-user channel/category preferences |
-| Notifications | POST | /notifications/inbox/{notificationId}/acknowledgement | Authenticated owner; idempotent acknowledgement and read state |
+| Notifications | GET | /notifications/delivery-receipts | notifications.manage |
+| Notifications | POST | /notifications/provider-receipts | Signed provider callback; rate limited |
 | Reports | GET | /reports/overview | reports.read; optional from/to/branchId |
 | Reports | GET | /reports/attendance | reports.read; daily and event/status aggregates |
 | Reports | GET | /reports/crm | reports.read; lead status, source and consent aggregates |
@@ -114,9 +124,11 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 - TOTP MFA secrets are protected with ASP.NET Core Data Protection. Recovery codes are returned once and stored as hashes.
 - Offline attendance sync accepts 1–50 events and returns per-event accepted/duplicate/rejected results.
 - Location live data is derived from recent GPS attendance events; the heatmap aggregates rounded coordinates. It is not a continuous GPS tracking feed.
-- Employee document uploads accept PDF, PNG and JPEG only, verify file signatures and enforce a 25 MB maximum. The default filesystem provider is single-node only.
+- Employee document uploads accept PDF, PNG and JPEG only, verify file signatures and enforce a 25 MB maximum. HR upload/list and employee self-service/download are tenant/branch/employee scoped and audited. The default filesystem provider is single-node only.
+- Payroll salary structures and tax configurations are effective-dated; calculation results are persisted as immutable snapshots and published payslips are available only to authorized HR users and the owning employee.
+- Notification preferences are derived from the authenticated user. The isolated worker receives column-level SELECT on notification preference fields only; it cannot read password hashes or MFA secrets.
 - Notification delivery posts signed JSON to the configured HTTPS webhook. The receiver must verify HMAC-SHA256 and deduplicate the Idempotency-Key header.
-- Employee self-service endpoints derive tenant and employee identity from the authenticated session; callers cannot choose another employee. Tenant-scoped database access is additionally protected by PostgreSQL RLS. The employee mobile workspace and push-token tables receive explicit tenant policies in migrations 026–027; custom tenant GUCs are defense-in-depth filters, not a substitute for parameterization and authorization.
+- Employee self-service endpoints derive tenant and employee identity from the authenticated session; callers cannot choose another employee. Tenant-scoped database access is additionally protected by PostgreSQL RLS. The employee mobile workspace and push-token tables receive explicit tenant policies in migrations 026–031; custom tenant GUCs are defense-in-depth filters, not a substitute for parameterization and authorization.
 
 This is a hand-maintained route list, not a generated OpenAPI document. Request/response schemas are defined in `src/AurqythGuard.Api/Api/Contracts.cs`.
 
