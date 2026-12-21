@@ -15,6 +15,7 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace AurqythGuard.UnitTests;
 
+[Collection("PostgreSQL shared database")]
 public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFactory<Program>>
 {
     private const string SigningKey = "integration-tests-only-signing-key-at-least-32-bytes";
