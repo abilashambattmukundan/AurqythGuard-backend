@@ -3,7 +3,10 @@ using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Domain.Support;
 using AurqythGuard.Domain.Notifications;
 using AurqythGuard.Infrastructure.Persistence;
+using AurqythGuard.Infrastructure.Storage;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.Text;
 
 namespace AurqythGuard.Api;
 
@@ -23,6 +26,8 @@ public static class SupportEndpoints
         api.MapGet("/support/investigations", ListInvestigations).RequireAuthorization("permission:support.investigate");
         api.MapGet("/support/investigations/{investigationId:guid}", GetInvestigation).RequireAuthorization("permission:support.investigate");
         api.MapPost("/support/investigations/{investigationId:guid}/entries", AddInvestigationEntry).RequireAuthorization("permission:support.investigate");
+        api.MapPost("/support/investigations/{investigationId:guid}/evidence", UploadInvestigationEvidence).RequireAuthorization("permission:support.investigate").DisableAntiforgery();
+        api.MapGet("/support/investigations/{investigationId:guid}/evidence/{entryId:guid}", DownloadInvestigationEvidence).RequireAuthorization("permission:support.investigate");
         api.MapPatch("/support/investigations/{investigationId:guid}/state", ChangeInvestigationState).RequireAuthorization("permission:support.investigate");
         return app;
     }
@@ -219,14 +224,114 @@ public static class SupportEndpoints
         if (await db.SupportInvestigations.AsNoTracking().FirstOrDefaultAsync(x => x.Id == investigationId && x.TenantId == actor.TenantId, ct) is not { } investigation) return Results.NotFound();
         var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, investigation.TenantId, investigation.BranchId, ct);
         if (!branchScope.Allowed) return Results.NotFound();
-        if (request.EntryType == "Evidence" && !(request.EvidenceReference?.StartsWith("storage://", StringComparison.Ordinal) ?? false))
-            return Results.BadRequest(new ApiError("invalid_evidence_reference", "Evidence must reference an application-managed storage:// object key.", null));
+        if (request.EntryType == "Evidence")
+            return Results.BadRequest(new ApiError("evidence_upload_required", "Create evidence entries through the authenticated evidence upload endpoint.", null));
         SupportInvestigationEntry entry;
         try { entry = new SupportInvestigationEntry(investigation.TenantId, investigation.Id, actor.UserId.Value, request.EntryType, request.Body, request.EvidenceReference); }
         catch (ArgumentException ex) { return Results.BadRequest(new ApiError("invalid_investigation_entry", ex.Message, null)); }
         db.SupportInvestigationEntries.Add(entry); await db.SaveChangesAsync(ct);
         await audit.WriteAsync(investigation.TenantId, actor.UserId, "support.investigation.entry_added", "support_investigation", investigation.Id.ToString(), http.TraceIdentifier, ct);
         return Results.Created($"/api/v1/support/investigations/{investigation.Id}", new { entry.Id, entry.EntryType, entry.Body, entry.EvidenceReference, entry.CreatedAt });
+    }
+
+
+    private const long MaxInvestigationEvidenceBytes = 25L * 1024 * 1024;
+
+    private static async Task<IResult> UploadInvestigationEvidence(Guid investigationId,
+        [FromForm(Name = "file")] IFormFile? file, [FromForm(Name = "description")] string? description,
+        AppDbContext db, ICurrentActor actor, HttpContext http, IEmployeeDocumentStorage storage,
+        AuditWriter audit, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        var investigation = await db.SupportInvestigations.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == investigationId && x.TenantId == actor.TenantId, ct);
+        if (investigation is null) return Results.NotFound();
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, investigation.TenantId, investigation.BranchId, ct);
+        if (!scope.Allowed) return Results.NotFound();
+        if (file is null || file.Length <= 0 || file.Length > MaxInvestigationEvidenceBytes)
+            return Results.BadRequest(new ApiError("invalid_evidence_size", "A non-empty evidence file up to 25 MB is required.", null));
+
+        var name = Path.GetFileName(file.FileName ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 240)
+            return Results.BadRequest(new ApiError("invalid_evidence_name", "The evidence filename must be between 1 and 240 characters.", null));
+        var contentType = (file.ContentType ?? string.Empty).ToLowerInvariant();
+        if (contentType is not "application/pdf" and not "image/png" and not "image/jpeg")
+            return Results.BadRequest(new ApiError("unsupported_evidence_type", "Only PDF, PNG and JPEG evidence files are supported.", null));
+
+        await using var input = new MemoryStream(checked((int)file.Length));
+        await file.CopyToAsync(input, ct);
+        if (input.Length != file.Length)
+            return Results.BadRequest(new ApiError("invalid_evidence_size", "The uploaded evidence length could not be verified.", null));
+        input.Position = 0;
+        var header = new byte[8];
+        var read = await input.ReadAsync(header.AsMemory(0, header.Length), ct);
+        var validSignature = contentType switch
+        {
+            "application/pdf" => read >= 5 && header[0] == 0x25 && header[1] == 0x50 && header[2] == 0x44 && header[3] == 0x46 && header[4] == 0x2D,
+            "image/png" => read >= 8 && header.AsSpan(0, 8).SequenceEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }),
+            "image/jpeg" => read >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF,
+            _ => false
+        };
+        if (!validSignature)
+            return Results.BadRequest(new ApiError("invalid_evidence_signature", "The file content does not match its declared evidence type.", null));
+        input.Position = 0;
+
+        string? storageKey = null;
+        var persisted = false;
+        try
+        {
+            storageKey = await storage.SaveAsync(input, file.Length, ct);
+            var reference = $"storage://{storageKey}|{contentType}|{Convert.ToBase64String(Encoding.UTF8.GetBytes(name))}";
+            var body = string.IsNullOrWhiteSpace(description) ? $"Evidence uploaded: {name}" : description.Trim();
+            var entry = new SupportInvestigationEntry(investigation.TenantId, investigation.Id, actor.UserId.Value, "Evidence", body, reference);
+            db.SupportInvestigationEntries.Add(entry);
+            await db.SaveChangesAsync(ct);
+            persisted = true;
+            await audit.WriteAsync(investigation.TenantId, actor.UserId, "support.investigation.evidence_uploaded",
+                "support_investigation_entry", entry.Id.ToString(), http.TraceIdentifier, ct);
+            return Results.Created($"/api/v1/support/investigations/{investigation.Id}/evidence/{entry.Id}",
+                new { entry.Id, entry.EntryType, entry.Body, fileName = name, contentType, sizeBytes = file.Length, entry.CreatedAt });
+        }
+        catch
+        {
+            if (!persisted && !string.IsNullOrWhiteSpace(storageKey))
+            {
+                try { await storage.DeleteAsync(storageKey, CancellationToken.None); } catch { /* preserve original failure */ }
+            }
+            throw;
+        }
+    }
+
+    private static async Task<IResult> DownloadInvestigationEvidence(Guid investigationId, Guid entryId,
+        AppDbContext db, ICurrentActor actor, HttpContext http, IEmployeeDocumentStorage storage,
+        AuditWriter audit, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var investigation = await db.SupportInvestigations.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == investigationId && x.TenantId == actor.TenantId, ct);
+        if (investigation is null) return Results.NotFound();
+        var scope = await BranchAccessResolver.ResolveAsync(db, actor, http, investigation.TenantId, investigation.BranchId, ct);
+        if (!scope.Allowed) return Results.NotFound();
+        var entry = await db.SupportInvestigationEntries.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == entryId && x.TenantId == actor.TenantId &&
+                x.InvestigationId == investigationId && x.EntryType == "Evidence", ct);
+        if (entry is null || string.IsNullOrWhiteSpace(entry.EvidenceReference)) return Results.NotFound();
+        var parts = entry.EvidenceReference.Split('|', 3);
+        if (parts.Length != 3 || !parts[0].StartsWith("storage://", StringComparison.Ordinal)) return Results.NotFound();
+        var storageKey = parts[0]["storage://".Length..];
+        var contentType = parts[1];
+        if (contentType is not "application/pdf" and not "image/png" and not "image/jpeg") return Results.NotFound();
+        string fileName;
+        try { fileName = Path.GetFileName(Encoding.UTF8.GetString(Convert.FromBase64String(parts[2]))); }
+        catch (FormatException) { return Results.NotFound(); }
+        if (string.IsNullOrWhiteSpace(fileName)) return Results.NotFound();
+        var stream = await storage.OpenReadAsync(storageKey, ct);
+        if (stream is null) return Results.NotFound();
+        await audit.WriteAsync(investigation.TenantId, actor.UserId, "support.investigation.evidence_downloaded",
+            "support_investigation_entry", entry.Id.ToString(), http.TraceIdentifier, ct);
+        http.Response.Headers.CacheControl = "private, no-store";
+        http.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        return Results.File(stream, contentType, fileName, enableRangeProcessing: false);
     }
 
     private static async Task<IResult> ChangeInvestigationState(Guid investigationId, ChangeWorkflowStateRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
