@@ -17,6 +17,9 @@ public static class NotificationEndpoints
         api.MapGet("/notifications/inbox", ListInbox).RequireAuthorization();
         api.MapGet("/notifications/inbox/unread-count", GetUnreadCount).RequireAuthorization();
         api.MapPatch("/notifications/inbox/{notificationId:guid}/read", MarkRead).RequireAuthorization();
+        api.MapPost("/notifications/inbox/{notificationId:guid}/acknowledgement", Acknowledge).RequireAuthorization();
+        api.MapGet("/notifications/preferences", GetPreferences).RequireAuthorization();
+        api.MapPut("/notifications/preferences", UpdatePreferences).RequireAuthorization();
         api.MapPost("/notifications/inbox/read-all", MarkAllRead).RequireAuthorization();
         api.MapPost("/notifications/inbox/{notificationId:guid}/archive", Archive).RequireAuthorization();
         api.MapGet("/notifications/delivery-receipts", ListDeliveryReceipts).RequireAuthorization("permission:notifications.manage");
@@ -37,7 +40,7 @@ public static class NotificationEndpoints
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id)
             .Skip((page - 1) * pageSize).Take(pageSize)
-            .Select(x => new { x.Id, x.Category, x.Title, x.Body, x.ReadAt, x.CreatedAt })
+            .Select(x => new { x.Id, x.Category, x.Title, x.Body, x.ReadAt, x.AcknowledgedAt, x.CreatedAt })
             .ToListAsync(ct);
         return Results.Ok(new { page, pageSize, total, items });
     }
@@ -57,6 +60,59 @@ public static class NotificationEndpoints
         item.MarkRead(DateTimeOffset.UtcNow);
         await db.SaveChangesAsync(ct);
         return Results.Ok(new { item.Id, item.ReadAt, item.IsRead });
+    }
+
+    private static async Task<IResult> Acknowledge(Guid notificationId, AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        var item = await db.NotificationInbox.FirstOrDefaultAsync(x => x.Id == notificationId && x.TenantId == actor.TenantId && x.UserId == actor.UserId && x.ArchivedAt == null, ct);
+        if (item is null) return Results.NotFound();
+        item.Acknowledge(DateTimeOffset.UtcNow);
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { item.Id, item.ReadAt, item.AcknowledgedAt, item.IsRead });
+    }
+
+    private static readonly HashSet<string> SupportedPreferenceCategories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "attendance", "support", "payroll", "documents", "security", "system", "billing", "crm"
+    };
+
+    private static NotificationPreferencesResponse DefaultPreferences() => new(
+        true, true, true,
+        new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["attendance"] = true, ["support"] = true, ["payroll"] = true, ["documents"] = true,
+            ["security"] = true, ["system"] = true, ["billing"] = true, ["crm"] = true
+        });
+
+    private static async Task<IResult> GetPreferences(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        var user = await db.Users.FirstOrDefaultAsync(x => x.Id == actor.UserId && x.TenantId == actor.TenantId, ct);
+        if (user is null) return Results.NotFound();
+        if (user.NotificationPreferencesJson == "{}") return Results.Ok(DefaultPreferences());
+        try
+        {
+            var preferences = JsonSerializer.Deserialize<NotificationPreferencesResponse>(user.NotificationPreferencesJson, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            return Results.Ok(preferences ?? DefaultPreferences());
+        }
+        catch (JsonException) { return Results.Ok(DefaultPreferences()); }
+    }
+
+    private static async Task<IResult> UpdatePreferences(NotificationPreferencesRequest request, AppDbContext db,
+        ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        if (request.Categories is null || request.Categories.Keys.Any(key => !SupportedPreferenceCategories.Contains(key)))
+            return Results.BadRequest(new ApiError("invalid_notification_categories", "One or more notification categories are not supported.", null));
+        var user = await db.Users.FirstOrDefaultAsync(x => x.Id == actor.UserId && x.TenantId == actor.TenantId, ct);
+        if (user is null) return Results.NotFound();
+        var normalized = new NotificationPreferencesResponse(request.EmailEnabled, request.PushEnabled, request.InAppEnabled,
+            SupportedPreferenceCategories.ToDictionary(key => key, key => request.Categories.TryGetValue(key, out var enabled) && enabled, StringComparer.OrdinalIgnoreCase));
+        user.SetNotificationPreferencesJson(JsonSerializer.Serialize(normalized, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        await db.SaveChangesAsync(ct);
+        await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "notification.preferences.updated", "user", user.Id.ToString(), http.TraceIdentifier, ct);
+        return Results.Ok(normalized);
     }
 
     private static async Task<IResult> MarkAllRead(AppDbContext db, ICurrentActor actor, CancellationToken ct)
@@ -184,3 +240,6 @@ public static class NotificationEndpoints
 public sealed record ProviderDeliveryReceiptRequest(Guid OutboxId, string Status);
 
 public sealed record CreateInboxNotificationRequest(Guid UserId, string Category, string Title, string Body);
+
+public sealed record NotificationPreferencesRequest(bool EmailEnabled, bool PushEnabled, bool InAppEnabled, Dictionary<string, bool> Categories);
+public sealed record NotificationPreferencesResponse(bool EmailEnabled, bool PushEnabled, bool InAppEnabled, Dictionary<string, bool> Categories);
