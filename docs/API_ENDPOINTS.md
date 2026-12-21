@@ -131,6 +131,11 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 | CSV exports | GET | /exports/crm-leads.csv | reports.export; audited; excludes contact email and phone |
 | CSV exports | GET | /exports/visits.csv | reports.export; audited |
 | CSV exports | GET | /exports/expenses.csv | reports.export; audited |
+| XLSX exports | GET | /exports/attendance.xlsx | reports.export; audited; native workbook |
+| XLSX exports | GET | /exports/employees.xlsx | reports.export; audited; excludes email and phone |
+| XLSX exports | GET | /exports/crm-leads.xlsx | reports.export; audited; excludes contact email and phone |
+| XLSX exports | GET | /exports/visits.xlsx | reports.export; audited |
+| XLSX exports | GET | /exports/expenses.xlsx | reports.export; audited |
 
 ## Important behavior
 
@@ -151,7 +156,7 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 This is a hand-maintained route list, not a generated OpenAPI document. Request/response schemas are defined in `src/AurqythGuard.Api/Api/Contracts.cs`.
 
 - Reporting and CSV export date filters use UTC calendar dates, default to the current month, and reject ranges longer than 366 calendar days. An optional branchId must belong to the authenticated tenant.
-- Reporting and export access is separated: reports.read permits aggregates; reports.export permits row-level CSV exports. CSV exports are capped at 50,000 rows, include spreadsheet-formula injection protection, and create an audit entry. Employee and CRM exports intentionally omit direct contact email and phone fields.
+- Reporting and export access is separated: reports.read permits aggregates; reports.export permits row-level CSV exports. CSV and XLSX exports are capped at 50,000 rows and create format-specific audit entries. XLSX strings are serialized as inline text cells (never formulas). Employee and CRM exports intentionally omit direct contact email and phone fields.
 
 
 
