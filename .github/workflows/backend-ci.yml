@@ -132,23 +132,25 @@ jobs:
           set -euo pipefail
           PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/025_razorpay_payment_gateway.sql
 
-      - name: Apply PostgreSQL migrations 026-027
+      - name: Apply PostgreSQL migrations 026-029
         shell: bash
         run: |
           set -euo pipefail
           migration_dir="src/AurqythGuard.Infrastructure/Persistence/Migrations"
           for migration in \
             "$migration_dir/026_employee_mobile_workspace.sql" \
-            "$migration_dir/027_employee_push_registrations.sql"; do
+            "$migration_dir/027_employee_push_registrations.sql" \
+            "$migration_dir/028_payroll_salary_structures.sql" \
+            "$migration_dir/029_payroll_tax_configurations.sql"; do
             test -f "$migration"
             PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
           done
 
-      - name: Verify employee mobile tenant RLS and runtime grants
+      - name: Verify employee mobile and payroll tenant RLS and runtime grants
         shell: bash
         run: |
           set -euo pipefail
-          for table in employee_workspace_items employee_push_registrations; do
+          for table in employee_workspace_items employee_push_registrations payroll_salary_structures payroll_tax_configurations; do
             rls=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='$table'")
             test "$rls" = "t"
             policy=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='$table' AND policyname='tenant_scope_app' AND roles::text LIKE '%aurqythguard_app%' AND qual LIKE '%app.tenant_id%'")

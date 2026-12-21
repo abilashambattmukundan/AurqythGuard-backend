@@ -75,7 +75,6 @@ public static class Endpoints
         api.MapGet("/expenses/me", ListMyExpenses).RequireAuthorization();
         api.MapPost("/expenses/{expenseId:guid}/review", ReviewExpense).RequireAuthorization("permission:expense.manage");
         api.MapGet("/audit", ListAuditEntries).RequireAuthorization("permission:audit.read");
-        api.MapGet("/payroll/me", ListMyPayroll).RequireAuthorization();
         api.MapPost("/employees/{employeeId:guid}/invitations", CreateInvitation).RequireAuthorization("permission:employee.manage");
         api.MapPost("/identity/invitations/accept", AcceptInvitation).AllowAnonymous().RequireRateLimiting("auth");
         api.MapPost("/identity/password-reset/request", RequestPasswordReset).AllowAnonymous().RequireRateLimiting("auth");
