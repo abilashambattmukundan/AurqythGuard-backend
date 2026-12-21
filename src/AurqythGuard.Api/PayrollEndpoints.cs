@@ -24,6 +24,7 @@ public static class PayrollEndpoints
         api.MapPost("/calculate", Calculate).RequireAuthorization("permission:payroll.manage");
         api.MapPost("/{payrollId:guid}/publish", Publish).RequireAuthorization("permission:payroll.manage");
         api.MapGet("/{payrollId:guid}/breakdown", GetBreakdown).RequireAuthorization("permission:payroll.manage");
+        api.MapGet("/{payrollId:guid}/payslip.pdf", DownloadPayslip).RequireAuthorization("permission:payroll.manage");
         api.MapGet("/me/{payrollId:guid}/breakdown", GetMyBreakdown).RequireAuthorization();
         return app;
     }
@@ -313,6 +314,29 @@ public static class PayrollEndpoints
             payroll.State, payroll.PublishedAt,
             breakdown = payroll.BreakdownJson is null ? (JsonElement?)null : JsonDocument.Parse(payroll.BreakdownJson).RootElement
         });
+    }
+
+
+    private static async Task<IResult> DownloadPayslip(
+        Guid payrollId, AppDbContext db, ICurrentActor actor, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var payroll = await db.PayrollRecords.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == payrollId && x.TenantId == actor.TenantId && x.State == "Published", ct);
+        if (payroll is null) return Results.NotFound();
+
+        var employee = await db.Employees.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == payroll.EmployeeId && x.TenantId == actor.TenantId, ct);
+        if (employee is null ||
+            !(await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, employee.BranchId, ct)).Allowed)
+            return Results.NotFound();
+
+        if (string.IsNullOrWhiteSpace(payroll.BreakdownJson))
+            return Results.Conflict(new ApiError("payslip_snapshot_missing", "The published payroll snapshot is unavailable.", null));
+
+        var pdf = PayrollPayslipPdf.Render(employee, payroll);
+        return Results.File(pdf, "application/pdf",
+            $"payslip-{employee.EmployeeCode}-{payroll.Year}-{payroll.Month:00}.pdf");
     }
 
     private static async Task<IResult> GetMyBreakdown(
