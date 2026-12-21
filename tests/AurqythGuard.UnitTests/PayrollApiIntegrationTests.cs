@@ -166,6 +166,11 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
 
             var publish = await adminA.PostAsync($"/api/v1/payroll/{payrollId}/publish", content: null);
             Assert.Equal(HttpStatusCode.OK, publish.StatusCode);
+            var employeePayroll = await adminA.GetAsync("/api/v1/payroll/me");
+            Assert.Equal(HttpStatusCode.OK, employeePayroll.StatusCode);
+            var employeePayrollBody = await employeePayroll.Content.ReadAsStringAsync();
+            Assert.Contains(payrollId.ToString(), employeePayrollBody, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("\"netAmount\"", employeePayrollBody, StringComparison.Ordinal);
             var payslip = await adminA.GetAsync($"/api/v1/payroll/{payrollId}/payslip.pdf");
             Assert.Equal(HttpStatusCode.OK, payslip.StatusCode);
             Assert.Equal("application/pdf", payslip.Content.Headers.ContentType?.MediaType);
