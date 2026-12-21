@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.HttpOverrides;
 using System.Net;
 using System.Security.Claims;
@@ -205,6 +206,17 @@ var app = builder.Build();
 app.UseForwardedHeaders();
 app.UseExceptionHandler(handler => handler.Run(async context =>
 {
+    var exception = context.Features.Get<IExceptionHandlerPathFeature>()?.Error;
+    if (exception is not null)
+    {
+        context.RequestServices.GetRequiredService<ILogger<Program>>().LogError(
+            exception,
+            "Unhandled request exception for {Method} {Path}. TraceId {TraceId}",
+            context.Request.Method,
+            context.Request.Path,
+            context.TraceIdentifier);
+    }
+
     context.Response.StatusCode = StatusCodes.Status500InternalServerError;
     context.Response.ContentType = "application/problem+json";
     await context.Response.WriteAsJsonAsync(new { title = "An unexpected error occurred.", status = 500, traceId = context.TraceIdentifier });
