@@ -149,7 +149,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for table in employee_workspace_items employee_push_registrations; do
+          for table in employee_workspace_items employee_push_registrations payroll_salary_structures; do
             rls=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='$table'")
             test "$rls" = "t"
             policy=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='$table' AND policyname='tenant_scope_app' AND roles::text LIKE '%aurqythguard_app%' AND qual LIKE '%app.tenant_id%'")
