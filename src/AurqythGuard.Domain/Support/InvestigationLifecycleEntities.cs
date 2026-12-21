@@ -134,6 +134,19 @@ public sealed class InvestigationCustomerConfirmation : Entity
     public bool? Confirmed { get; private set; }
     public string? Response { get; private set; }
     public DateTimeOffset? RespondedAt { get; private set; }
+    public Guid? CancelledByUserId { get; private set; }
+    public DateTimeOffset? CancelledAt { get; private set; }
+    public string? CancellationReason { get; private set; }
+    public bool Cancel(Guid actorUserId, string reason)
+    {
+        if (actorUserId == Guid.Empty) throw new ArgumentException("A cancelling manager is required.");
+        if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 1000)
+            throw new ArgumentException("A cancellation reason up to 1000 characters is required.");
+        if (Status != InvestigationRequestStatus.Pending)
+            throw new InvalidOperationException("Only a pending request can be cancelled.");
+        Status = InvestigationRequestStatus.Cancelled; CancelledByUserId = actorUserId;
+        CancelledAt = DateTimeOffset.UtcNow; CancellationReason = reason.Trim(); Touch(); return true;
+    }
     public bool ExpireIfDue(DateTimeOffset now)
     {
         if (Status != InvestigationRequestStatus.Pending || DueAt > now) return false;
