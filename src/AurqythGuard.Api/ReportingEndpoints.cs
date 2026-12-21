@@ -23,6 +23,7 @@ public static class ReportingEndpoints
         api.MapGet("/reports/crm", CrmReport).RequireAuthorization("permission:reports.read");
         api.MapGet("/reports/visits", VisitReport).RequireAuthorization("permission:reports.read");
         api.MapGet("/reports/performance", PerformanceReport).RequireAuthorization("permission:reports.read");
+        api.MapGet("/reports/territories", TerritoryReport).RequireAuthorization("permission:reports.read");
 
         api.MapGet("/exports/attendance.csv", ExportAttendance).RequireAuthorization("permission:reports.export");
         api.MapGet("/exports/employees.csv", ExportEmployees).RequireAuthorization("permission:reports.export");
@@ -246,6 +247,94 @@ public static class ReportingEndpoints
             branchId,
             totals = new { assigned, accepted, inProgress, completed, cancelled, overdue, completionRate },
             employees = employeePerformance,
+            daily
+        });
+    }
+
+
+    private static async Task<IResult> TerritoryReport(AppDbContext db, ICurrentActor actor, DateOnly? from,
+        DateOnly? to, Guid? branchId, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null) return Results.Forbid();
+        var range = ResolveRange(from, to);
+        if (range is null) return InvalidRange();
+        var tenantId = actor.TenantId.Value;
+        var branchScope = await ResolveBranchScope(db, actor, http, tenantId, branchId, ct);
+        if (!branchScope.Allowed) return Results.NotFound();
+        branchId = branchScope.SelectedBranchId;
+        var (start, end) = range.Value;
+        var routes = db.RoutePlans.AsNoTracking().Where(x => x.TenantId == tenantId &&
+            x.PlannedDate >= start && x.PlannedDate <= end);
+        if (branchScope.AllowedBranchIds is not null)
+            routes = routes.Where(x => branchScope.AllowedBranchIds.Contains(x.BranchId));
+
+        var totalRoutes = await routes.CountAsync(ct);
+        var publishedRoutes = await routes.CountAsync(x => x.Status == RoutePlanStatus.Published, ct);
+        var inProgressRoutes = await routes.CountAsync(x => x.Status == RoutePlanStatus.InProgress, ct);
+        var completedRoutes = await routes.CountAsync(x => x.Status == RoutePlanStatus.Completed, ct);
+        var cancelledRoutes = await routes.CountAsync(x => x.Status == RoutePlanStatus.Cancelled, ct);
+
+        var routeGroups = await routes.GroupBy(x => x.TerritoryId)
+            .Select(group => new
+            {
+                territoryId = group.Key,
+                routes = group.Count(),
+                completedRoutes = group.Count(x => x.Status == RoutePlanStatus.Completed)
+            }).ToListAsync(ct);
+        var territoryIds = routeGroups.Where(x => x.territoryId != null).Select(x => x.territoryId!.Value).ToArray();
+        var territoryNames = await db.Territories.AsNoTracking().Where(x => x.TenantId == tenantId && territoryIds.Contains(x.Id))
+            .ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+
+        var stopGroups = await (from stop in db.RouteStops.AsNoTracking()
+            join route in routes on new { stop.TenantId, RoutePlanId = stop.RoutePlanId }
+                equals new { route.TenantId, RoutePlanId = route.Id }
+            group stop by route.TerritoryId into groupStops
+            select new
+            {
+                territoryId = groupStops.Key,
+                stops = groupStops.Count(),
+                completedStops = groupStops.Count(x => x.Status == RouteStopStatus.Completed),
+                skippedStops = groupStops.Count(x => x.Status == RouteStopStatus.Skipped)
+            }).ToListAsync(ct);
+        var stopsByTerritory = stopGroups.ToDictionary(x => x.territoryId, x => x);
+        var territories = routeGroups.Select(group =>
+        {
+            stopsByTerritory.TryGetValue(group.territoryId, out var stopGroup);
+            var totalStops = stopGroup?.stops ?? 0;
+            var completedStops = stopGroup?.completedStops ?? 0;
+            return new
+            {
+                territoryId = group.territoryId,
+                territoryName = group.territoryId is Guid id && territoryNames.TryGetValue(id, out var name) ? name : "Unassigned",
+                routes = group.routes,
+                completedRoutes = group.completedRoutes,
+                stops = totalStops,
+                completedStops,
+                skippedStops = stopGroup?.skippedStops ?? 0,
+                completionRate = totalStops == 0 ? 0m : Math.Round((decimal)completedStops * 100m / totalStops, 2)
+            };
+        }).OrderByDescending(x => x.completedStops).ThenBy(x => x.territoryName).Take(100).ToList();
+
+        var totalStopsAll = stopGroups.Sum(x => x.stops);
+        var completedStopsAll = stopGroups.Sum(x => x.completedStops);
+        var skippedStopsAll = stopGroups.Sum(x => x.skippedStops);
+        var daily = await routes.GroupBy(x => x.PlannedDate)
+            .Select(group => new { date = group.Key, routes = group.Count() })
+            .OrderBy(x => x.date).ToListAsync(ct);
+
+        return Results.Ok(new
+        {
+            generatedAt = DateTimeOffset.UtcNow,
+            period = new { from = start, to = end },
+            branchId,
+            totals = new
+            {
+                routes = totalRoutes, publishedRoutes, inProgressRoutes, completedRoutes, cancelledRoutes,
+                stops = totalStopsAll, completedStops = completedStopsAll, skippedStops = skippedStopsAll,
+                pendingStops = totalStopsAll - completedStopsAll - skippedStopsAll,
+                completionRate = totalStopsAll == 0 ? 0m : Math.Round((decimal)completedStopsAll * 100m / totalStopsAll, 2)
+            },
+            territories,
             daily
         });
     }
