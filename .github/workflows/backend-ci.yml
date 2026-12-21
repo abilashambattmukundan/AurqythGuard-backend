@@ -139,7 +139,8 @@ jobs:
           migration_dir="src/AurqythGuard.Infrastructure/Persistence/Migrations"
           for migration in \
             "$migration_dir/026_employee_mobile_workspace.sql" \
-            "$migration_dir/027_employee_push_registrations.sql"; do
+            "$migration_dir/027_employee_push_registrations.sql" \
+            "$migration_dir/028_payroll_salary_structures.sql"; do
             test -f "$migration"
             PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
           done
