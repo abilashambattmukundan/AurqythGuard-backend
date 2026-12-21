@@ -303,10 +303,15 @@ public static class ReportingEndpoints
 
         // Keep null territory IDs as the explicit Unassigned bucket, not in an
         // invisible aggregate that contributes to totals but has no displayed row.
-        var stopsByTerritory = stopGroups.ToDictionary(x => x.territoryId, x => x);
+        var stopsByTerritory = stopGroups
+            .Where(x => x.territoryId.HasValue)
+            .ToDictionary(x => x.territoryId!.Value, x => x);
+        var unassignedStops = stopGroups.FirstOrDefault(x => x.territoryId is null);
         var territories = routeGroups.Select(group =>
         {
-            var stopGroup = stopsByTerritory.TryGetValue(group.territoryId, out var found) ? found : null;
+            var stopGroup = group.territoryId is Guid territoryId
+                ? stopsByTerritory.GetValueOrDefault(territoryId)
+                : unassignedStops;
             var totalStops = stopGroup?.stops ?? 0;
             var completedStops = stopGroup?.completedStops ?? 0;
             return new
