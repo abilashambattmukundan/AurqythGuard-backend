@@ -132,7 +132,7 @@ jobs:
           set -euo pipefail
           PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/025_razorpay_payment_gateway.sql
 
-      - name: Apply PostgreSQL migrations 026-027
+      - name: Apply PostgreSQL migrations 026-028
         shell: bash
         run: |
           set -euo pipefail
@@ -145,7 +145,7 @@ jobs:
             PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
           done
 
-      - name: Verify employee mobile tenant RLS and runtime grants
+      - name: Verify employee mobile and payroll tenant RLS and runtime grants
         shell: bash
         run: |
           set -euo pipefail
