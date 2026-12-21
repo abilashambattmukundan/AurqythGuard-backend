@@ -1,17 +1,38 @@
-# Investigation lifecycle hardening
+# Investigation lifecycle governance
 
-This change completes lifecycle controls for the existing investigation workflow without adding duplicate case modules.
+## Implemented workflows
 
-## Existing workflows retained
-Risk signals remain factual, human-reviewed records. Employee explanations, customer confirmations and appeals remain actor-owned. Evidence continues to use the server-side storage workflow and is never represented by a caller-supplied storage reference.
+This change extends the existing ticket-linked investigation workflow. Risk signals remain factual, human-reviewed indicators and are not treated as proof of fraud. Case closure is an administrative disposition and does not create a disciplinary decision.
 
-## Additional controls
-- Explanation and customer-confirmation requests can be cancelled by an authorized manager while pending. Cancellation records actor, timestamp and reason and cannot overwrite a response or expiry.
-- An investigation can be closed with an explicit disposition and rationale. Closure is not a fraud finding and does not trigger disciplinary action.
-- Closing a case is rejected while there are pending employee explanations, customer confirmations or submitted appeals. The reviewer must resolve or cancel outstanding requests first.
-- A closed case can be reopened only with a reason; reopening is audited.
-- Cancellation and closure operations are tenant- and branch-scoped, audited, and protected by optimistic concurrency.
-- The API exposes the lifecycle state and closure/reopen rationale to the authorized investigation queue.
+## Manager APIs
 
-## Validation scope
-The unit suite covers cancellation ownership, terminal states and closure eligibility. PostgreSQL CI remains the authoritative validation for the migration and tenant RLS. No production deployment or legal fraud determination is implied.
+All routes are under `/api/v1` and require `permission:support.investigate`, tenant scoping and branch access.
+
+| Method | Route | Request body |
+|---|---|---|
+| PATCH | `/support/investigations/{id}/close` | `{ disposition, rationale }` |
+| PATCH | `/support/investigations/{id}/reopen` | `{ rationale }` |
+| POST | `/support/investigation-explanations/{requestId}/cancel` | `{ reason }` |
+| POST | `/support/investigation-confirmations/{requestId}/cancel` | `{ reason }` |
+
+Closure and reopening rationales are mandatory. Closure is rejected while pending employee explanations, pending customer confirmations or submitted appeals remain outstanding. New risk signals, employee requests and customer confirmations cannot be created while the case is closed; reopen it first.
+
+Cancellation is only valid for pending requests and records the cancelling manager, timestamp and reason. A response, expiry and cancellation remain separate terminal states. Expiry or non-response is not a negative confirmation.
+
+The existing generic investigation state endpoint supports only `start`; close and reopen must use the governed endpoints.
+
+## History and summary
+
+The authorized investigation detail response includes:
+- `investigation.closureDisposition`, `closureRationale`, `reopenRationale`, `lastLifecycleActorUserId`
+- `outstandingWork.employeeExplanations`, `customerConfirmations`, `appeals` and `total`
+- chronological investigation entries for lifecycle rationale and evidence
+- request history with response timestamps and cancellation actor/time/reason
+
+Employee and customer self-service histories expose their own request response and cancellation details only.
+
+## Persistence and validation
+
+Migration `035_investigation_governance.sql` adds closure metadata and cancellation audit fields. It relies on the tenant RLS policies and runtime grants established by the earlier support and investigation migrations. Backend CI applies migration 035 and verifies tenant RLS, policies and runtime privileges.
+
+Domain tests cover required rationales, cancellation reasons, terminal-state behavior and cancellation metadata. API smoke tests verify the new routes are mapped and authentication-protected. PostgreSQL CI runs the full backend test suite, release build, container build and Compose validation. A live browser-to-deployed-API investigation journey still requires a shared test deployment and is not claimed by these tests.
