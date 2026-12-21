@@ -111,6 +111,33 @@ public sealed class TenantOnboardingLifecycleIntegrationTests : IClassFixture<We
         await using var reader = await verify.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync());
         for (var i = 0; i < 5; i++) Assert.Equal(1L, reader.GetInt64(i));
+
+        // Approval is intentionally non-replayable: retrying after a successful
+        // transaction must not create another tenant or a second subscription.
+        using var replayApproval = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/platform/onboarding/applications/{applicationId}/approve")
+        {
+            Content = JsonContent.Create(new { tenantCode, branchName = "Integration Branch", branchCode = "MAIN", timeZoneId = "UTC", employeeCode = "OWNER" })
+        };
+        replayApproval.Headers.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(PlatformAdminId));
+        using var replayResponse = await _client.SendAsync(replayApproval);
+        Assert.Equal(HttpStatusCode.Conflict, replayResponse.StatusCode);
+        Assert.Contains("application_already_reviewed", await replayResponse.Content.ReadAsStringAsync());
+
+        await using var replayDb = new NpgsqlConnection(_setupConnectionString);
+        await replayDb.OpenAsync();
+        await using var replayCounts = new NpgsqlCommand(
+            "SELECT " +
+            "(SELECT count(*) FROM public.tenants WHERE code=@tenant_code)," +
+            "(SELECT count(*) FROM public.tenant_subscriptions s JOIN public.tenants t ON t.id=s.tenant_id WHERE t.code=@tenant_code)," +
+            "(SELECT count(*) FROM public.tenant_onboarding_applications WHERE id=@application AND status='Approved' AND provisioned_tenant_id=@tenant_id)", replayDb);
+        replayCounts.Parameters.AddWithValue("tenant_code", tenantCode);
+        replayCounts.Parameters.AddWithValue("application", applicationId);
+        replayCounts.Parameters.AddWithValue("tenant_id", tenantId);
+        await using var replayReader = await replayCounts.ExecuteReaderAsync();
+        Assert.True(await replayReader.ReadAsync());
+        Assert.Equal(1L, replayReader.GetInt64(0));
+        Assert.Equal(1L, replayReader.GetInt64(1));
+        Assert.Equal(1L, replayReader.GetInt64(2));
     }
 
     [Fact]
