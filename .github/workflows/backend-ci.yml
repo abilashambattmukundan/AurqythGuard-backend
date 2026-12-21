@@ -132,7 +132,7 @@ jobs:
           set -euo pipefail
           PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/025_razorpay_payment_gateway.sql
 
-      - name: Apply PostgreSQL migrations 026-028
+      - name: Apply PostgreSQL migrations 026-029
         shell: bash
         run: |
           set -euo pipefail
