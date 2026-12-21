@@ -23,6 +23,7 @@ public static class InvestigationLifecycleEndpoints
         api.MapGet("/support/investigations/{investigationId:guid}/appeals", ListAppeals).RequireAuthorization("permission:support.investigate");
         api.MapPost("/support/investigations/{investigationId:guid}/appeals", SubmitAppeal).RequireAuthorization();
         api.MapPost("/support/investigation-appeals/{appealId:guid}/review", ReviewAppeal).RequireAuthorization("permission:support.investigate");
+        api.MapGet("/support/investigation-appeals/me", ListMyAppeals).RequireAuthorization();
         return app;
     }
 
@@ -190,6 +191,18 @@ public static class InvestigationLifecycleEndpoints
             .Where(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId)
             .OrderByDescending(x => x.CreatedAt)
             .Select(x => new { x.Id, x.FindingEntryId, x.EmployeeId, x.Grounds, status = x.Status.ToString(), x.ReviewedByUserId, x.ReviewedAt, x.ReviewNote, x.CreatedAt })
+            .ToListAsync(ct);
+        return Results.Ok(new { items });
+    }
+
+
+    private static async Task<IResult> ListMyAppeals(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.EmployeeId is null) return Results.Forbid();
+        var items = await db.InvestigationAppeals.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId)
+            .OrderByDescending(x => x.CreatedAt)
+            .Select(x => new { x.Id, x.InvestigationId, x.FindingEntryId, x.Grounds, status = x.Status.ToString(), x.ReviewedAt, x.ReviewNote, x.CreatedAt })
             .ToListAsync(ct);
         return Results.Ok(new { items });
     }
