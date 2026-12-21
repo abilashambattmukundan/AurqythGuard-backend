@@ -264,6 +264,7 @@ app.MapPlatformBillingEndpoints();
 app.MapRazorpayPaymentEndpoints();
 app.MapTenantOnboardingEndpoints();
 app.MapAttendanceExceptionEndpoints();
+app.MapGeofenceAlertEndpoints();
 app.MapEmployeeMobileEndpoints();
 app.Run();
 
