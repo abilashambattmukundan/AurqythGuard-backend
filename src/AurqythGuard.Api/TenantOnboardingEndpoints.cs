@@ -140,7 +140,7 @@ public static class TenantOnboardingEndpoints
     private static async Task<IResult> ApproveApplication(
         Guid applicationId, ApproveTenantOnboardingRequest request,
         PlatformDbContext db, IConfiguration configuration, HttpContext http,
-        ILogger<TenantOnboardingEndpoints> logger, CancellationToken ct)
+        ILogger logger, CancellationToken ct)
     {
         var reviewerTenantId = http.User.FindFirst("tid")?.Value;
         var reviewerObjectId = http.User.FindFirst("oid")?.Value;
