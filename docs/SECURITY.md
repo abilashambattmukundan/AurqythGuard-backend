@@ -59,3 +59,10 @@ Never store plaintext passwords, raw refresh tokens, raw reset/invitation tokens
 - Razorpay order and webhook inbox tables are accessible only to `aurqythguard_platform`; tenant and worker database roles cannot read or write them. Payment attempt rows are likewise platform-only.
 - Payment capture is serialized per provider order and checked against the invoice's current outstanding amount. Browser callbacks alone never mark an invoice paid.
 - Use HTTPS and configure Razorpay's webhook endpoint in Test mode before Live mode. Configure the webhook secret independently of the API key secret and rotate it deliberately with retry behavior in mind. The repository does not contain merchant credentials, and a live provider transaction has not been asserted by CI.
+
+
+## Investigation lifecycle controls
+- Risk signals are explicit, factual records created by authorized reviewers; the platform does not infer a fraud score or make automated disciplinary decisions.
+- Employee explanation requests are visible and answerable only by the employee recorded on the request. Customer confirmations are visible and answerable only by the recorded customer.
+- Appeals must reference a finding from the same investigation and are reviewed with a recorded decision and note.
+- All records are tenant-scoped with PostgreSQL row-level security. Manager actions require branch scope and are audited; employee/customer responses are actor-owned.
