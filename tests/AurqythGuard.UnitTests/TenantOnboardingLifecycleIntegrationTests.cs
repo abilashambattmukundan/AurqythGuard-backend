@@ -43,8 +43,6 @@ public sealed class TenantOnboardingLifecycleIntegrationTests : IClassFixture<We
                 }));
             builder.ConfigureTestServices(services => services.PostConfigure<JwtBearerOptions>("Entra", options =>
             {
-                options.Authority = null;
-                options.MetadataAddress = null;
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
                     ValidateIssuer = true,
