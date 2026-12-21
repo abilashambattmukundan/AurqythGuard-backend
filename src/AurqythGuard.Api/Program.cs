@@ -253,6 +253,7 @@ app.MapRoutePlanningEndpoints();
 app.MapHrLifecycleEndpoints();
 app.MapPayrollEndpoints();
 app.MapDocumentManagementEndpoints();
+app.MapEmployeeDocumentEndpoints();
 app.MapSupportEndpoints();
 app.MapNotificationEndpoints();
 app.MapReportingEndpoints();

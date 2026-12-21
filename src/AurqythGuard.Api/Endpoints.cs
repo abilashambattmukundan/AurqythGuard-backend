@@ -79,10 +79,8 @@ public static class Endpoints
         api.MapPost("/identity/invitations/accept", AcceptInvitation).AllowAnonymous().RequireRateLimiting("auth");
         api.MapPost("/identity/password-reset/request", RequestPasswordReset).AllowAnonymous().RequireRateLimiting("auth");
         api.MapPost("/identity/password-reset/complete", CompletePasswordReset).AllowAnonymous().RequireRateLimiting("auth");
-        api.MapPost("/employees/{employeeId:guid}/documents", UploadEmployeeDocument).RequireAuthorization("permission:employee.manage").DisableAntiforgery();
-        api.MapGet("/employees/{employeeId:guid}/documents", ListEmployeeDocuments).RequireAuthorization("permission:employee.read");
-        api.MapGet("/documents/me", ListMyDocuments).RequireAuthorization();
-        api.MapGet("/documents/{documentId:guid}", DownloadEmployeeDocument).RequireAuthorization();
+        // Employee document file routes are registered by MapEmployeeDocumentEndpoints.
+        // Keep the legacy DELETE route here because it is not part of the new file API.
         api.MapDelete("/documents/{documentId:guid}", DeleteEmployeeDocument).RequireAuthorization("permission:employee.manage");
         return app;
     }
