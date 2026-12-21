@@ -36,7 +36,9 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 | Schedules | POST/GET | /schedules | schedule.manage |
 | Schedules | GET | /employees/{employeeId}/schedules | employee.read |
 | Geofence | POST/GET | /geofences | branch.manage |
-| Geofence | POST | /branches/geofences | branch.manage |
+| Geofence | POST | /branches/geofences | branch.manage |\n| Geofence alerts | PATCH | /branches/{branchId}/geofence/alert-policy | branch.manage; configure breach distance and cooldown |
+| Geofence alerts | GET | /geofences/alerts | attendance.review; branch-scoped alert queue |
+| Geofence alerts | POST | /geofences/alerts/{alertId}/acknowledge, /resolve | attendance.review; audited human acknowledgement/resolution |
 | Geofence | GET | /branches/{branchId}/geofence | branch.manage |
 | Location | GET | /locations/live | employee.read; latest GPS attendance point per employee, previous 12 hours |
 | Location | GET | /locations/heatmap | employee.read; rounded-coordinate aggregates, 5–1440 minute window |
@@ -127,7 +129,7 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 - Public recovery responses do not reveal whether an account exists. Password-reset and invitation tokens are stored as hashes, expire and are consumed atomically; password reset revokes refresh sessions.
 - TOTP MFA secrets are protected with ASP.NET Core Data Protection. Recovery codes are returned once and stored as hashes.
 - Offline attendance sync accepts 1–50 events and returns per-event accepted/duplicate/rejected results.
-- Location live data is derived from recent GPS attendance events; the heatmap aggregates rounded coordinates. It is not a continuous GPS tracking feed.
+- Location live data is derived from recent GPS attendance events; the heatmap aggregates rounded coordinates. It is not a continuous GPS tracking feed. Geofence breach alerts are disabled by default and require an explicit branch policy; qualifying GPS breaches are deduplicated by employee/branch cooldown window, without persisting the reported coordinates.
 - Employee document uploads accept PDF, PNG and JPEG only, verify file signatures and enforce a 25 MB maximum. HR upload/list and employee self-service/download are tenant/branch/employee scoped and audited. The default filesystem provider is single-node only.
 - Payroll salary structures and tax configurations are effective-dated; calculation results are persisted as immutable snapshots and published payslips are available only to authorized HR users and the owning employee.
 - Notification preferences are derived from the authenticated user. The isolated worker receives column-level SELECT on notification preference fields only; it cannot read password hashes or MFA secrets.

@@ -22,7 +22,7 @@
 - Sensitive visit, expense, payroll and document mutations write audit entries. Audit history is tenant-scoped and paginated.
 - Employee documents are size-limited to 25 MB, allowlisted to PDF/PNG/JPEG, checked against file signatures, stored under opaque keys and downloaded only after tenant/branch/employee authorization. Upload and download actions are audited.
 - Notification delivery uses HTTPS webhook, HMAC-SHA256 signatures and a stable idempotency key. Outbox claims use PostgreSQL SKIP LOCKED and recover stale processing leases. User preferences are stored in a JSONB field; the isolated worker receives only the specific preference columns and cannot read password or MFA columns.
-- CORS uses an explicit HTTPS origin allowlist in production; HSTS and HTTPS redirection are enabled outside development. Forwarded headers are accepted only from configured proxy IPs.
+- CORS uses an explicit HTTPS origin allowlist in production; HSTS and HTTPS redirection are enabled outside development. Forwarded headers are accepted only from configured proxy IPs.\n- Geofence breach alert policies are branch-scoped and disabled by default. Alert generation stores no raw GPS coordinates, uses a database uniqueness constraint for cooldown deduplication, and requires an authorized human acknowledgement/resolution with audit history.
 
 ## Remaining security work before production
 - MFA TOTP secrets rely on a persisted Data Protection key ring; configure encryption at rest/KMS and shared key storage for multiple replicas.

@@ -158,6 +158,29 @@ jobs:
             PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
           done
 
+      - name: Apply geofence alert migration 032
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration="src/AurqythGuard.Infrastructure/Persistence/Migrations/032_geofence_alert_lifecycle.sql"
+          test -f "$migration"
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
+
+      - name: Verify geofence alert RLS and runtime grants
+        shell: bash
+        run: |
+          set -euo pipefail
+          result=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -Atc "
+            SELECT CASE
+              WHEN c.relrowsecurity AND c.relforcerowsecurity
+               AND EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='geofence_alerts' AND policyname='tenant_scope_app')
+              THEN 'PASS' ELSE 'FAIL' END
+            FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='public' AND c.relname='geofence_alerts';
+          ")
+          echo "Geofence alert tenant RLS: $result"
+          test "$result" = "PASS"
+
       - name: Verify employee mobile and payroll tenant RLS and runtime grants
         shell: bash
         run: |
