@@ -172,6 +172,7 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
             var payslipBytes = await payslip.Content.ReadAsByteArrayAsync();
             Assert.True(payslipBytes.Length > 100);
             Assert.Equal("%PDF-", Encoding.ASCII.GetString(payslipBytes, 0, 5));
+            Assert.Contains("PAYSLIP", Encoding.ASCII.GetString(payslipBytes), StringComparison.Ordinal);
             var publishAgain = await adminA.PostAsync($"/api/v1/payroll/{payrollId}/publish", content: null);
             Assert.Equal(HttpStatusCode.Conflict, publishAgain.StatusCode);
 
@@ -193,6 +194,8 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
             var adminB = CreateClientFor(userB, tenantB.Id, employeeB.Id, "payroll.manage", "branch.access.all");
             var crossTenantBreakdown = await adminB.GetAsync($"/api/v1/payroll/{payrollId}/breakdown");
             Assert.Equal(HttpStatusCode.NotFound, crossTenantBreakdown.StatusCode);
+            var crossTenantPayslip = await adminB.GetAsync($"/api/v1/payroll/{payrollId}/payslip.pdf");
+            Assert.Equal(HttpStatusCode.NotFound, crossTenantPayslip.StatusCode);
         }
         finally
         {
