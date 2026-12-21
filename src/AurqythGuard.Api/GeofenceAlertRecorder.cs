@@ -18,7 +18,7 @@ public static class GeofenceAlertRecorder
         if (outsideMeters < geofence.AlertMinimumOutsideMeters) return;
 
         var bucketTicks = TimeSpan.FromMinutes(geofence.AlertCooldownMinutes).Ticks;
-        var bucket = occurredAt.UtcTicks / bucketTicks;
+        var bucket = occurredAt.UtcDateTime.Ticks / bucketTicks;
         var rawKey = $"{geofence.TenantId:N}:{geofence.BranchId:N}:{employeeId:N}:{bucket}";
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawKey)));
         var id = Guid.NewGuid();
