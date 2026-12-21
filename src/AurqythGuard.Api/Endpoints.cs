@@ -1075,7 +1075,7 @@ public static class Endpoints
         if (actor.TenantId is null) return Results.Forbid();
         if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, branchId, ct)).Allowed) return Results.NotFound();
         var g = await db.Geofences.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == actor.TenantId && x.BranchId == branchId, ct);
-        return g is null ? Results.NotFound() : Results.Ok(new { g.Id, g.BranchId, g.Latitude, g.Longitude, g.RadiusMeters, g.MaxAccuracyMeters, g.IsEnabled });
+        return g is null ? Results.NotFound() : Results.Ok(new { g.Id, g.BranchId, g.Latitude, g.Longitude, g.RadiusMeters, g.MaxAccuracyMeters, g.IsEnabled, g.AlertEnabled, g.AlertMinimumOutsideMeters, g.AlertCooldownMinutes });
     }
 
     private static async Task<IResult> RegisterDevice(RegisterDeviceRequest request, AppDbContext db, ICurrentActor actor, CancellationToken ct)
@@ -1216,7 +1216,11 @@ public static class Endpoints
             var fence = await db.Geofences.AsNoTracking().FirstOrDefaultAsync(
                 x => x.TenantId == actor.TenantId && x.BranchId == employee.BranchId && x.IsEnabled, ct);
             if (fence is not null && !fence.Contains(request.Latitude.Value, request.Longitude.Value, request.AccuracyMeters.Value))
+            {
+                await GeofenceAlertRecorder.RecordAsync(db, fence, employee.Id, request.Latitude.Value,
+                    request.Longitude.Value, request.AccuracyMeters.Value, request.OccurredAt, ct);
                 return Results.Conflict(new ApiError("outside_geofence", "Attendance location is outside the configured branch geofence or its accuracy threshold.", null));
+            }
         }
 
         if (type is AttendanceEventType.CheckOut or AttendanceEventType.BreakStart or AttendanceEventType.BreakEnd)
@@ -1314,6 +1318,8 @@ public static class Endpoints
                     x => x.TenantId == actor.TenantId && x.BranchId == employee.BranchId && x.IsEnabled, ct);
                 if (fence is not null && !fence.Contains(item.Latitude.Value, item.Longitude.Value, item.AccuracyMeters.Value))
                 {
+                    await GeofenceAlertRecorder.RecordAsync(db, fence, employee.Id, item.Latitude.Value,
+                        item.Longitude.Value, item.AccuracyMeters.Value, item.OccurredAt, ct);
                     rejected++;
                     results.Add(new AttendanceSyncItemResult(item.IdempotencyKey, "rejected", null, "outside_geofence", "GPS evidence is outside the configured geofence."));
                     continue;
@@ -1680,7 +1686,7 @@ public static class Endpoints
         var rows = await (from fence in db.Geofences.AsNoTracking()
                           join branch in db.Branches.AsNoTracking() on new { fence.TenantId, fence.BranchId } equals new { branch.TenantId, BranchId = branch.Id }
                           where fence.TenantId == actor.TenantId && (branchScope.AllowedBranchIds == null || branchScope.AllowedBranchIds.Contains(branch.Id))
-                          select new { id = fence.Id, branchId = branch.Id, branchName = branch.Name, latitude = fence.Latitude, longitude = fence.Longitude, radiusMeters = fence.RadiusMeters, maxAccuracyMeters = fence.MaxAccuracyMeters, status = fence.IsEnabled ? "Enabled" : "Disabled" }).ToListAsync(ct);
+                          select new { id = fence.Id, branchId = branch.Id, branchName = branch.Name, latitude = fence.Latitude, longitude = fence.Longitude, radiusMeters = fence.RadiusMeters, maxAccuracyMeters = fence.MaxAccuracyMeters, alertEnabled = fence.AlertEnabled, alertMinimumOutsideMeters = fence.AlertMinimumOutsideMeters, alertCooldownMinutes = fence.AlertCooldownMinutes, status = fence.IsEnabled ? "Enabled" : "Disabled" }).ToListAsync(ct);
         return Results.Ok(new { items = rows });
     }
 
