@@ -144,11 +144,6 @@ jobs:
             PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
           done
 
-      - name: Apply PostgreSQL migration 028
-        shell: bash
-        run: |
-          set -euo pipefail
-          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f src/AurqythGuard.Infrastructure/Persistence/Migrations/028_payroll_publish_concurrency.sql
 
       - name: Verify employee mobile tenant RLS and runtime grants
         shell: bash
