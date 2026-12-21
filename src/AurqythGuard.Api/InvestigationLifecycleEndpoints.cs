@@ -50,6 +50,8 @@ public static class InvestigationLifecycleEndpoints
         var investigation = await FindInvestigation(db, actor, investigationId, ct);
         if (investigation is null) return Results.NotFound();
         if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, investigation.TenantId, investigation.BranchId, ct)).Allowed) return Results.NotFound();
+        if (investigation.Status == "Closed")
+            return Results.Conflict(new ApiError("investigation_closed", "Reopen the investigation before creating new lifecycle work.", http.TraceIdentifier));
         try
         {
             var signal = new InvestigationRiskSignal(investigation.TenantId, investigation.Id, investigation.BranchId,
@@ -114,6 +116,8 @@ public static class InvestigationLifecycleEndpoints
         var investigation = await FindInvestigation(db, actor, investigationId, ct);
         if (investigation is null) return Results.NotFound();
         if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, investigation.TenantId, investigation.BranchId, ct)).Allowed) return Results.NotFound();
+        if (investigation.Status == "Closed")
+            return Results.Conflict(new ApiError("investigation_closed", "Reopen the investigation before creating new lifecycle work.", http.TraceIdentifier));
         var employee = await db.Employees.AsNoTracking().AnyAsync(x => x.Id == request.PersonId && x.TenantId == actor.TenantId && x.BranchId == investigation.BranchId, ct);
         if (!employee) return Results.BadRequest(new ApiError("invalid_employee", "The requested employee must belong to this investigation branch.", null));
         try
@@ -168,6 +172,8 @@ public static class InvestigationLifecycleEndpoints
         var investigation = await FindInvestigation(db, actor, investigationId, ct);
         if (investigation is null) return Results.NotFound();
         if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, investigation.TenantId, investigation.BranchId, ct)).Allowed) return Results.NotFound();
+        if (investigation.Status == "Closed")
+            return Results.Conflict(new ApiError("investigation_closed", "Reopen the investigation before creating new lifecycle work.", http.TraceIdentifier));
         var customer = await db.Customers.AsNoTracking().AnyAsync(x => x.Id == request.PersonId && x.TenantId == actor.TenantId, ct);
         if (!customer) return Results.BadRequest(new ApiError("invalid_customer", "The customer must belong to this tenant.", null));
         try
