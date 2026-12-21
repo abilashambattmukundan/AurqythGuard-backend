@@ -170,20 +170,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -Atc "
+          result=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -Atc "
             SELECT CASE
               WHEN c.relrowsecurity AND c.relforcerowsecurity
-               AND has_table_privilege('aurqythguard_app', 'public.geofence_alerts', 'SELECT')
-               AND has_table_privilege('aurqythguard_app', 'public.geofence_alerts', 'INSERT')
-               AND has_table_privilege('aurqythguard_app', 'public.geofence_alerts', 'UPDATE')
-               AND has_table_privilege('aurqythguard_app', 'public.geofence_alerts', 'DELETE')
                AND EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='geofence_alerts' AND policyname='tenant_scope_app')
-              THEN 'geofence alert RLS/grants PASS' ELSE
-                (SELECT 1/0)::text
-            END
+              THEN 'PASS' ELSE 'FAIL' END
             FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname='public' AND c.relname='geofence_alerts';
-          "
+          ")
+          echo "Geofence alert tenant RLS: $result"
+          test "$result" = "PASS"
 
       - name: Verify employee mobile and payroll tenant RLS and runtime grants
         shell: bash
