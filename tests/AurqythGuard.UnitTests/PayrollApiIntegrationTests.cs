@@ -10,6 +10,7 @@ using AurqythGuard.Domain.Operations;
 using AurqythGuard.Domain.Organization;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
@@ -34,7 +35,7 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
             Environment.SetEnvironmentVariable("Jwt__Audience", "AurqythGuardClients");
         }
 
-        _client = factory.CreateClient();
+        _client = factory.WithWebHostBuilder(builder => builder.UseEnvironment("Testing")).CreateClient();
     }
 
     [Fact]
