@@ -83,7 +83,7 @@ public sealed class PayrollApiIntegrationTests : IClassFixture<WebApplicationFac
                 await setup.SaveChangesAsync();
             }
 
-            var adminA = CreateClientFor(userA, tenantA.Id, employeeA.Id, "payroll.manage", "payroll.structure.manage", "branch.access.all");
+            var adminA = CreateClientFor(userA, tenantA.Id, employeeA.Id, "payroll.manage", "payroll.structure.manage", "payroll.tax.manage", "branch.access.all");
 
             var createStructure = await adminA.PostAsJsonAsync("/api/v1/payroll/salary-structures", new
             {
