@@ -39,7 +39,7 @@ public static class PayrollEndpoints
             query = query.Where(x => scope.AllowedBranchIds.Contains(x.BranchId));
 
         var items = await query.OrderBy(x => x.FirstName).ThenBy(x => x.LastName).ThenBy(x => x.EmployeeCode)
-            .Select(x => new { x.Id, x.EmployeeCode, x.FirstName, x.LastName, fullName = (x.FirstName + " " + x.LastName).Trim() })
+            .Select(x => new { x.Id, x.BranchId, x.EmployeeCode, x.FirstName, x.LastName, fullName = (x.FirstName + " " + x.LastName).Trim() })
             .ToListAsync(ct);
         return Results.Ok(new { items, total = items.Count });
     }
