@@ -88,7 +88,7 @@ public static class PlatformAuditTelemetryEndpoints
             .Select(group => new { resourceType = group.Key, count = group.Count() })
             .OrderByDescending(x => x.count).Take(20).ToListAsync(ct);
         var activeActors = await query.Select(x => x.ActorEntraObjectId).Distinct().CountAsync(ct);
-        var daily = await query.GroupBy(x => x.CreatedAt.UtcDateTime.Date)
+        var daily = await query.GroupBy(x => x.CreatedAt.Date)
             .Select(group => new { date = group.Key, count = group.Count() })
             .OrderBy(x => x.date).ToListAsync(ct);
 
