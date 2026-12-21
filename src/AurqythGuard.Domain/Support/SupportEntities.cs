@@ -90,14 +90,38 @@ public sealed class SupportInvestigation : Entity
     public string Summary { get; private set; } = "";
     public string Status { get; private set; } = "Open";
     public DateTimeOffset? ClosedAt { get; private set; }
+    public string? ClosureDisposition { get; private set; }
+    public string? ClosureRationale { get; private set; }
+    public string? ReopenRationale { get; private set; }
+    public Guid? LastLifecycleActorUserId { get; private set; }
+    public void Close(Guid actorUserId, string disposition, string rationale)
+    {
+        if (actorUserId == Guid.Empty) throw new ArgumentException("A closing manager is required.");
+        if (string.IsNullOrWhiteSpace(disposition) || disposition.Trim().Length > 80)
+            throw new ArgumentException("A closure disposition up to 80 characters is required.");
+        if (string.IsNullOrWhiteSpace(rationale) || rationale.Trim().Length > 2000)
+            throw new ArgumentException("A closure rationale up to 2000 characters is required.");
+        if (Status is not "Open" and not "InProgress")
+            throw new InvalidOperationException("Only an open investigation can be closed.");
+        Status = "Closed"; ClosedAt = DateTimeOffset.UtcNow;
+        ClosureDisposition = disposition.Trim(); ClosureRationale = rationale.Trim();
+        ReopenRationale = null; LastLifecycleActorUserId = actorUserId; Touch();
+    }
+    public void Reopen(Guid actorUserId, string rationale)
+    {
+        if (actorUserId == Guid.Empty) throw new ArgumentException("A reopening manager is required.");
+        if (string.IsNullOrWhiteSpace(rationale) || rationale.Trim().Length > 2000)
+            throw new ArgumentException("A reopening rationale up to 2000 characters is required.");
+        if (Status != "Closed") throw new InvalidOperationException("Only a closed investigation can be reopened.");
+        Status = "Open"; ClosedAt = null; ReopenRationale = rationale.Trim();
+        LastLifecycleActorUserId = actorUserId; Touch();
+    }
     public void Transition(string action)
     {
         switch (action)
         {
             case "start" when Status == "Open": Status = "InProgress"; break;
-            case "close" when Status is "Open" or "InProgress": Status = "Closed"; ClosedAt = DateTimeOffset.UtcNow; break;
-            case "reopen" when Status == "Closed": Status = "Open"; ClosedAt = null; break;
-            default: throw new InvalidOperationException("The requested investigation transition is not allowed.");
+            default: throw new InvalidOperationException("Use the governed close or reopen action for investigation lifecycle changes.");
         }
         Touch();
     }
