@@ -30,6 +30,11 @@ public static class ReportingEndpoints
         api.MapGet("/exports/crm-leads.csv", ExportLeads).RequireAuthorization("permission:reports.export");
         api.MapGet("/exports/visits.csv", ExportVisits).RequireAuthorization("permission:reports.export");
         api.MapGet("/exports/expenses.csv", ExportExpenses).RequireAuthorization("permission:reports.export");
+        api.MapGet("/exports/attendance.xlsx", ExportAttendance).RequireAuthorization("permission:reports.export");
+        api.MapGet("/exports/employees.xlsx", ExportEmployees).RequireAuthorization("permission:reports.export");
+        api.MapGet("/exports/crm-leads.xlsx", ExportLeads).RequireAuthorization("permission:reports.export");
+        api.MapGet("/exports/visits.xlsx", ExportVisits).RequireAuthorization("permission:reports.export");
+        api.MapGet("/exports/expenses.xlsx", ExportExpenses).RequireAuthorization("permission:reports.export");
         return app;
     }
 
@@ -474,10 +479,17 @@ public static class ReportingEndpoints
         if (rows.Count > MaxExportRows)
             return Results.Problem(statusCode: StatusCodes.Status413PayloadTooLarge,
                 title: "Export row limit exceeded", detail: $"Narrow the date range; CSV exports are limited to {MaxExportRows:N0} rows.");
-        var csv = CsvExportFormatter.Format(headers, rows);
-        await audit.WriteAsync(tenantId, userId, "report.csv.exported", "csv_export",
+        var isXlsx = http.Request.Path.Value?.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) == true;
+        var fileName = $"{reportName}-{from:yyyyMMdd}-{to:yyyyMMdd}.{(isXlsx ? "xlsx" : "csv")}";
+        var export = isXlsx
+            ? XlsxExportFormatter.Format(headers, rows)
+            : CsvExportFormatter.Format(headers, rows);
+        await audit.WriteAsync(tenantId, userId, isXlsx ? "report.xlsx.exported" : "report.csv.exported",
+            isXlsx ? "xlsx_export" : "csv_export",
             $"{reportName}:{from:yyyy-MM-dd}:{to:yyyy-MM-dd}:{rows.Count}", http.TraceIdentifier, ct);
-        return Results.File(csv, "text/csv; charset=utf-8", $"{reportName}-{from:yyyyMMdd}-{to:yyyyMMdd}.csv");
+        return Results.File(export,
+            isXlsx ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "text/csv; charset=utf-8",
+            fileName);
     }
 }
 
