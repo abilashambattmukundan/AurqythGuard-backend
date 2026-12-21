@@ -27,6 +27,9 @@ public static class Endpoints
         api.MapPost("/identity/entra", EntraLogin).RequireAuthorization("entra-admin").RequireRateLimiting("auth");
         api.MapPost("/identity/refresh", Refresh).AllowAnonymous().RequireRateLimiting("auth");
         api.MapPost("/identity/logout", Logout).RequireAuthorization();
+        api.MapGet("/identity/sessions", ListSessions).RequireAuthorization();
+        api.MapDelete("/identity/sessions/{sessionId:guid}", RevokeSession).RequireAuthorization();
+        api.MapPost("/identity/sessions/revoke-all", RevokeAllSessions).RequireAuthorization();
         api.MapPost("/identity/mfa/enroll", EnrollMfa).RequireAuthorization();
         api.MapPost("/identity/mfa/confirm", ConfirmMfa).RequireAuthorization();
         api.MapPost("/identity/mfa/disable", DisableMfa).RequireAuthorization();
@@ -558,6 +561,71 @@ public static class Endpoints
             userId = user.Id,
             message = "Owner account created. Sign in using Microsoft Entra ID."
         });
+    }
+
+    private static async Task<IResult> ListSessions(AppDbContext db, ICurrentActor actor, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        var now = DateTimeOffset.UtcNow;
+        var items = await db.RefreshTokens.AsNoTracking()
+            .Where(x => x.TenantId == actor.TenantId && x.UserId == actor.UserId)
+            .OrderByDescending(x => x.CreatedAt)
+            .Take(100)
+            .Select(x => new
+            {
+                x.Id,
+                x.DeviceId,
+                x.UserAgent,
+                x.IpAddress,
+                x.CreatedAt,
+                x.ExpiresAt,
+                x.RevokedAt,
+                IsActive = x.RevokedAt == null && x.ExpiresAt > now
+            })
+            .ToListAsync(ct);
+        return Results.Ok(new { items });
+    }
+
+    private static async Task<IResult> RevokeSession(Guid sessionId, AppDbContext db, ICurrentActor actor,
+        AuditWriter audit, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        var owned = await db.RefreshTokens.AsNoTracking()
+            .AnyAsync(x => x.Id == sessionId && x.TenantId == actor.TenantId && x.UserId == actor.UserId, ct);
+        if (!owned) return Results.NotFound();
+
+        var now = DateTimeOffset.UtcNow;
+        var affected = await db.RefreshTokens
+            .Where(x => x.Id == sessionId && x.TenantId == actor.TenantId &&
+                x.UserId == actor.UserId && x.RevokedAt == null)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(x => x.RevokedAt, now)
+                .SetProperty(x => x.ReplacedByTokenHash, (string?)null)
+                .SetProperty(x => x.UpdatedAt, now)
+                .SetProperty(x => x.Version, x => x.Version + 1), ct);
+        if (affected > 0)
+            await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "identity.session.revoked",
+                "refresh_session", sessionId.ToString(), http.TraceIdentifier, ct);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> RevokeAllSessions(AppDbContext db, ICurrentActor actor,
+        AuditWriter audit, HttpContext http, CancellationToken ct)
+    {
+        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
+        var now = DateTimeOffset.UtcNow;
+        var affected = await db.RefreshTokens
+            .Where(x => x.TenantId == actor.TenantId && x.UserId == actor.UserId &&
+                x.RevokedAt == null && x.ExpiresAt > now)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(x => x.RevokedAt, now)
+                .SetProperty(x => x.ReplacedByTokenHash, (string?)null)
+                .SetProperty(x => x.UpdatedAt, now)
+                .SetProperty(x => x.Version, x => x.Version + 1), ct);
+        if (affected > 0)
+            await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "identity.sessions.revoked_all",
+                "refresh_session", "all", http.TraceIdentifier, ct);
+        return Results.Ok(new { revokedCount = affected });
     }
 
     private static async Task<IResult> Login(LoginRequest request, AppDbContext db, ITokenService tokens,

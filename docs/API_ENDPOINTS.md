@@ -10,6 +10,9 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 | Authentication | POST | /identity/refresh | Public + rate limit + refresh cookie |
 | Authentication | POST | /identity/logout | Authenticated; revokes refresh cookie |
 | Identity | GET | /identity/me | Authenticated; full web session profile |
+| Identity sessions | GET | /identity/sessions | Authenticated self; latest 100 refresh sessions with safe device/network metadata only |
+| Identity sessions | DELETE | /identity/sessions/{sessionId} | Authenticated self; revoke one owned session |
+| Identity sessions | POST | /identity/sessions/revoke-all | Authenticated self; atomically revoke all active refresh sessions |
 | MFA | POST | /identity/mfa/enroll | Authenticated |
 | MFA | POST | /identity/mfa/confirm | Authenticated |
 | MFA | POST | /identity/mfa/disable | Authenticated + current TOTP/recovery code |
@@ -120,6 +123,7 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 - Browser clients send `X-Client-Type: web`; their refresh token is returned only in an HttpOnly cookie and the JSON refresh-token fields are null. Native clients that do not send this header retain the existing JSON refresh-token contract. HTTPS web requests use SameSite=None/Secure; local HTTP uses SameSite=Lax.
 - Configure `Cors:AllowedOrigins` with exact frontend origins. Credentials are enabled only for configured origins.
 - Identity profile resolves user, employee, tenant, branch, normalized frontend role and effective permission claims.
+- Session history returns only session ID, device ID, user-agent, IP address, creation/expiry/revocation timestamps and active status. Raw refresh tokens and token hashes are never returned. Single-session and revoke-all updates are scoped by both authenticated tenant and user and are atomic/idempotent.
 - Public recovery responses do not reveal whether an account exists. Password-reset and invitation tokens are stored as hashes, expire and are consumed atomically; password reset revokes refresh sessions.
 - TOTP MFA secrets are protected with ASP.NET Core Data Protection. Recovery codes are returned once and stored as hashes.
 - Offline attendance sync accepts 1–50 events and returns per-event accepted/duplicate/rejected results.
