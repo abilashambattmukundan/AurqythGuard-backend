@@ -319,31 +319,6 @@ public static class PayrollEndpoints
     }
 
 
-    private static async Task<IResult> DownloadPayslip(
-        Guid payrollId, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
-    {
-        if (actor.TenantId is null || actor.UserId is null) return Results.Forbid();
-        var payroll = await db.PayrollRecords.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == payrollId && x.TenantId == actor.TenantId && x.State == "Published", ct);
-        if (payroll is null) return Results.NotFound();
-
-        var employee = await db.Employees.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == payroll.EmployeeId && x.TenantId == actor.TenantId, ct);
-        if (employee is null ||
-            !(await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, employee.BranchId, ct)).Allowed)
-            return Results.NotFound();
-
-        if (string.IsNullOrWhiteSpace(payroll.BreakdownJson))
-            return Results.Conflict(new ApiError("payslip_snapshot_missing", "The published payroll snapshot is unavailable.", null));
-
-        var pdf = PayrollPayslipPdf.Render(employee, payroll);
-        http.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
-        http.Response.Headers.Pragma = "no-cache";
-        await audit.WriteAsync(actor.TenantId.Value, actor.UserId, "payroll.payslip.downloaded", "payroll", payroll.Id.ToString(), http.TraceIdentifier, ct);
-        return Results.File(pdf, "application/pdf",
-            $"payslip-{employee.EmployeeCode}-{payroll.Year}-{payroll.Month:00}.pdf");
-    }
-
     private static async Task<IResult> ListMyPayroll(
         AppDbContext db, ICurrentActor actor, CancellationToken ct)
     {
