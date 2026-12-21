@@ -140,8 +140,9 @@ public static class TenantOnboardingEndpoints
     private static async Task<IResult> ApproveApplication(
         Guid applicationId, ApproveTenantOnboardingRequest request,
         PlatformDbContext db, IConfiguration configuration, HttpContext http,
-        ILogger logger, CancellationToken ct)
+        ILoggerFactory loggerFactory, CancellationToken ct)
     {
+        var logger = loggerFactory.CreateLogger("AurqythGuard.Api.TenantOnboarding");
         var reviewerTenantId = http.User.FindFirst("tid")?.Value;
         var reviewerObjectId = http.User.FindFirst("oid")?.Value;
         if (reviewerTenantId is null || reviewerObjectId is null) return Results.Forbid();
