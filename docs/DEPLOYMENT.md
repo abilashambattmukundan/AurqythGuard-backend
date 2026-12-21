@@ -41,7 +41,7 @@ On a new Docker volume, the PostgreSQL image applies the customer/application sc
 After PostgreSQL initializes:
 1. As a PostgreSQL administrator, provision `aurqythguard_app`, `aurqythguard_worker` and `aurqythguard_platform` as separate non-owner roles with LOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT and NOBYPASSRLS. Use a secure password-management mechanism.
 2. Apply tenant-security migrations `019_pre_auth_tenant_resolution.sql`, `020_notification_worker_rls.sql` and `021_tenant_rls_and_platform_role.sql`, in that order, as the schema owner. Do not start the API until all grants and policies have been applied successfully.
-3. Apply schema migrations `022_tenant_onboarding_applications.sql`, `023_platform_support_readonly.sql`, `024_platform_billing_invoice_ledger.sql`, `025_razorpay_payment_gateway.sql`, `026_employee_mobile_workspace.sql` and `027_employee_push_registrations.sql`, in order, as the schema owner. Migrations 026–027 add tenant-scoped employee workspace and push-registration tables with explicit `aurqythguard_app` grants and row-level security policies.
+3. Apply schema migrations `022_tenant_onboarding_applications.sql`, `023_platform_support_readonly.sql`, `024_platform_billing_invoice_ledger.sql`, `025_razorpay_payment_gateway.sql`, `026_employee_mobile_workspace.sql` and `028_notification_preferences_and_acknowledgements.sql`, in order, as the schema owner. Migrations 026–027 add tenant-scoped employee workspace and push-registration tables with explicit `aurqythguard_app` grants and row-level security policies. Migration 028 adds per-user notification preferences and explicit acknowledgement timestamps.
 4. Verify role membership, table ownership, grants, RLS policies and SECURITY DEFINER function privileges using the repository's PostgreSQL security tests.
 5. Configure the three runtime connection strings with their matching role credentials and start the API.
 
@@ -52,7 +52,7 @@ Never run migrations 019–021 as the runtime application roles. Do not FORCE RL
 2. Copy the environment file and verify every production-required setting and role-specific connection string.
 3. Start PostgreSQL with `docker compose up -d postgres`; wait for its health check and confirm migrations 001–018 completed on a fresh data volume.
 4. Provision the three runtime roles and apply migrations 019–021 as described above.
-5. Apply schema migrations 022–027 in order as the schema owner; verify the employee mobile RLS policies before starting the API.
+5. Apply schema migrations 022–028 in order as the schema owner; verify the employee mobile RLS policies before starting the API.
 6. Start the API with `docker compose up -d --build api`.
 7. Verify GET /health/ready through the private health route and GET /api/v1/health through the TLS proxy.
 8. Bootstrap the first tenant owner once using the server-side enrollment key and the owner’s verified Entra tenant/object IDs; never put the enrollment key in the client app. The owner is Entra-only and has no application password.
