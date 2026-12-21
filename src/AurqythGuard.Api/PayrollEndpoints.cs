@@ -413,7 +413,13 @@ public static class PayrollEndpoints
 
 }
 
-public sealed record CreatePayrollTaxConfigurationRequest(\n    Guid BranchId,\n    string Name,\n    DateOnly EffectiveFrom,\n    DateOnly? EffectiveTo,\n    IReadOnlyList<PayrollComponentInput>? Components);\n\npublic sealed record CreatePayrollSalaryStructureRequest(
+public sealed record CreatePayrollTaxConfigurationRequest(
+    Guid BranchId,
+    string Name,
+    DateOnly EffectiveFrom,
+    DateOnly? EffectiveTo,
+    IReadOnlyList<PayrollComponentInput>? Components);
+\npublic sealed record CreatePayrollSalaryStructureRequest(
     Guid BranchId,
     Guid? EmployeeId,
     string Name,
