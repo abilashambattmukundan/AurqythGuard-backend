@@ -21,9 +21,11 @@ public sealed class NotificationInboxItem : Entity
     public string Title { get; private set; } = "";
     public string Body { get; private set; } = "";
     public DateTimeOffset? ReadAt { get; private set; }
+    public DateTimeOffset? AcknowledgedAt { get; private set; }
     public DateTimeOffset? ArchivedAt { get; private set; }
     public bool IsRead => ReadAt is not null;
     public void MarkRead(DateTimeOffset now) { if (ArchivedAt is not null) throw new InvalidOperationException("Archived notifications cannot be changed."); ReadAt ??= now; Touch(); }
+    public void Acknowledge(DateTimeOffset now) { if (ArchivedAt is not null) throw new InvalidOperationException("Archived notifications cannot be acknowledged."); AcknowledgedAt ??= now; ReadAt ??= now; Touch(); }
     public void Archive(DateTimeOffset now) { ArchivedAt ??= now; Touch(); }
 }
 
