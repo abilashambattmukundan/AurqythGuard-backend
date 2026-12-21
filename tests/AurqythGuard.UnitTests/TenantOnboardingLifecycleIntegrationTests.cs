@@ -68,7 +68,7 @@ public sealed class TenantOnboardingLifecycleIntegrationTests : IClassFixture<We
         var ownerObjectId = Guid.NewGuid();
 
         using var wrongOwner = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/onboarding/applications/{applicationId}/verify-owner");
-        wrongOwner.Headers.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(Guid.NewGuid(), ownerEmail));
+        wrongOwner.Headers.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(Guid.NewGuid(), "different-owner@example.test"));
         using var wrongOwnerResponse = await _client.SendAsync(wrongOwner);
         Assert.Equal(HttpStatusCode.Forbidden, wrongOwnerResponse.StatusCode);
 
