@@ -299,7 +299,8 @@ public sealed class PostgresTenantIsolationTests
                     relation_name IN (
                         'notification_outbox',
                         'notification_delivery_receipts',
-                        'notification_inbox'
+                        'notification_inbox',
+                        'employee_documents'
                     ))
                 OR
                 (role_name = 'aurqythguard_platform' AND
@@ -320,6 +321,17 @@ public sealed class PostgresTenantIsolationTests
                 unexpected.Add($"{reader.GetString(0)}: public.{reader.GetString(1)}");
 
             Assert.Empty(unexpected);
+        }
+
+        await using (var command = new NpgsqlCommand("""
+            SELECT has_table_privilege('aurqythguard_worker', 'public.employee_documents', 'SELECT,DELETE'),
+                   has_table_privilege('aurqythguard_worker', 'public.employee_documents', 'INSERT,UPDATE,TRUNCATE,REFERENCES,TRIGGER');
+            """, connection))
+        {
+            await using var reader = await command.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.True(reader.GetBoolean(0), "Document retention worker requires SELECT and DELETE only.");
+            Assert.False(reader.GetBoolean(1), "Document retention worker must not insert, update, truncate or alter document rows.");
         }
 
         await using (var command = new NpgsqlCommand("""
