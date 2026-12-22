@@ -17,12 +17,12 @@ public static class ScheduleExceptionEndpoints
 {
     public static IEndpointRouteBuilder MapScheduleExceptionEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/api/v1/schedule-exceptions").RequireAuthorization("permission:schedule.manage");
-        group.MapGet("/", List);
-        group.MapPost("/", Create);
-        group.MapPut("/{exceptionId:guid}", Update);
-        group.MapPost("/{exceptionId:guid}/review", Review);
-        group.MapPost("/{exceptionId:guid}/cancel", Cancel);
+        var group = app.MapGroup("/api/v1/schedule-exceptions");
+        group.MapGet("/", List).RequireAuthorization("permission:schedule.manage");
+        group.MapPost("/", Create).RequireAuthorization("permission:schedule.manage");
+        group.MapPut("/{exceptionId:guid}", Update).RequireAuthorization("permission:schedule.manage");
+        group.MapPost("/{exceptionId:guid}/review", Review).RequireAuthorization("permission:schedule.review");
+        group.MapPost("/{exceptionId:guid}/cancel", Cancel).RequireAuthorization("permission:schedule.manage");
         return app;
     }
 
