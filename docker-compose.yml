@@ -89,6 +89,7 @@ services:
 volumes:
   aurqythguard-postgres:
   aurqythguard-api-data:
+  aurqythguard-clamav-db:
 
 networks:
   backend:
