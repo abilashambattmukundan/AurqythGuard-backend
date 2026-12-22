@@ -13,6 +13,7 @@ using AurqythGuard.Infrastructure.Security;
 using AurqythGuard.Api.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Configuration;
 
 namespace AurqythGuard.Api;
 
