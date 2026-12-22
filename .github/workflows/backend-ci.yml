@@ -255,6 +255,16 @@ jobs:
           done
           PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -c "SELECT has_table_privilege('aurqythguard_app','public.schedule_exceptions','SELECT,INSERT,UPDATE,DELETE')" | grep -q t
 
+      - name: Apply schedule review permission migration 037
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration="src/AurqythGuard.Infrastructure/Persistence/Migrations/037_schedule_review_permission.sql"
+          test -f "$migration"
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
+          permission=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM permissions WHERE code='schedule.review'")
+          test "$permission" = "1"
+
       - name: Verify employee mobile and payroll tenant RLS and runtime grants
         shell: bash
         run: |
