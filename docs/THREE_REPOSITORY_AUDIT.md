@@ -60,7 +60,7 @@ Migration 038 adds nullable `retention_until`, but does not backfill it for rows
 
 **Affected:** Backend PR #56 `.env.example`, `docker-compose.yml`, `Program.cs`.
 
-Production startup requires a valid HTTPS `Notifications:WebhookUrl` and a 32+ character `Notifications:WebhookSecret`. However, Compose maps both with empty fallbacks (`:-`) and `.env.example` leaves both blank. `docker compose config --quiet` can therefore succeed while the API process later exits during production configuration validation.
+Production startup requires a valid HTTPS `Notifications:WebhookUrl` and a 32+ character `Notifications:WebhookSecret`. However, Compose maps both with empty fallbacks (`:-`) and `.env.example` leaves both blank. `Bootstrap:Enabled` defaults to true in Compose while `Bootstrap:EnrollmentKey` also falls back to empty; production startup rejects an enabled bootstrap with an empty/placeholder key. `docker compose config --quiet` can therefore succeed while the API process later exits during production configuration validation.
 
 **Risk:** Deployment preflight reports success but the API does not start when the operator follows the example file without supplying the webhook configuration.
 
