@@ -11,8 +11,18 @@ public sealed class ScanningEmployeeDocumentStorage(
             throw new ArgumentOutOfRangeException(nameof(length));
 
         await using var buffer = new MemoryStream((int)length);
-        await content.CopyToAsync(buffer, cancellationToken);
-        if (buffer.Length != length)
+        var chunk = new byte[64 * 1024];
+        long copied = 0;
+        while (true)
+        {
+            var read = await content.ReadAsync(chunk.AsMemory(), cancellationToken);
+            if (read == 0) break;
+            copied += read;
+            if (copied > length || copied > 25 * 1024 * 1024)
+                throw new InvalidDataException("Uploaded document exceeds its declared size.");
+            await buffer.WriteAsync(chunk.AsMemory(0, read), cancellationToken);
+        }
+        if (copied != length)
             throw new InvalidDataException("Uploaded document length mismatch.");
 
         buffer.Position = 0;
