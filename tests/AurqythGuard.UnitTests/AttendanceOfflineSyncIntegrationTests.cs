@@ -123,8 +123,8 @@ public sealed class AttendanceOfflineSyncIntegrationTests : IClassFixture<WebApp
             var rows = await verify.AttendanceRecords.IgnoreQueryFilters()
                 .Where(x => x.TenantId == tenant.Id && x.EmployeeId == employee.Id)
                 .OrderBy(x => x.OccurredAt).ToListAsync();
-            Assert.Equal(2, rows.Count);
-            Assert.Equal(new[] { "CheckIn", "CheckOut" }, rows.Select(x => x.EventType.ToString()).ToArray());
+            Assert.Equal(3, rows.Count);
+            Assert.Equal(new[] { "CheckIn", "CheckOut", "CheckIn" }, rows.Select(x => x.EventType.ToString()).ToArray());
             Assert.Equal(new[] { checkInKey, checkOutKey, concurrentKey }, rows.Select(x => x.IdempotencyKey).ToArray());
         }
         finally
