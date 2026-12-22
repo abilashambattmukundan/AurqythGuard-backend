@@ -35,11 +35,6 @@ public sealed class EmployeeMobileApiSmokeTests : IClassFixture<WebApplicationFa
     [InlineData("PUT", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001")]
     [InlineData("POST", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001/review")]
     [InlineData("POST", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001/cancel")]
-    [InlineData("GET", "/api/v1/schedule-exceptions")]
-    [InlineData("POST", "/api/v1/schedule-exceptions")]
-    [InlineData("PUT", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001")]
-    [InlineData("POST", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001/review")]
-    [InlineData("POST", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001/cancel")]
     [InlineData("GET", "/api/v1/mobile/admin/campaigns")]
     [InlineData("POST", "/api/v1/mobile/admin")]
     [InlineData("PATCH", "/api/v1/mobile/admin/campaigns/00000000-0000-0000-0000-000000000001")]
@@ -61,6 +56,27 @@ public sealed class EmployeeMobileApiSmokeTests : IClassFixture<WebApplicationFa
         using var request = new HttpRequestMessage(new HttpMethod(method), path)
         {
             Content = method is "POST" or "PATCH"
+                ? new StringContent("{}", Encoding.UTF8, "application/json")
+                : null
+        };
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer", CreateAccessToken(new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString())));
+        var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+
+    [Theory]
+    [InlineData("GET", "/api/v1/schedule-exceptions")]
+    [InlineData("POST", "/api/v1/schedule-exceptions")]
+    [InlineData("PUT", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001")]
+    [InlineData("POST", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001/review")]
+    [InlineData("POST", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001/cancel")]
+    public async Task ScheduleExceptionRoutes_RejectAuthenticatedUsersWithoutScheduleManagePermission(string method, string path)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(method), path)
+        {
+            Content = method is "POST" or "PUT"
                 ? new StringContent("{}", Encoding.UTF8, "application/json")
                 : null
         };
