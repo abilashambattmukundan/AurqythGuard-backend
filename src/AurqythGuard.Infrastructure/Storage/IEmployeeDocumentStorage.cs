@@ -18,7 +18,7 @@ public interface IEmployeeDocumentScanner
 }
 
 public sealed class DocumentMalwareDetectedException()
-    : InvalidDataException("The uploaded document was rejected by malware scanning.")
+    : Exception("The uploaded document was rejected by malware scanning.")
 {
 }
 
