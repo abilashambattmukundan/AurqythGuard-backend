@@ -120,7 +120,7 @@ public sealed class NotificationDeliveryTests
             var delay = message.NextAttemptAt - before;
 
             Assert.True(delay > TimeSpan.Zero);
-            Assert.True(delay <= TimeSpan.FromHours(1));
+            Assert.True(delay <= TimeSpan.FromMinutes(61)); // includes execution time before MarkFailed records the retry timestamp
             if (attempt == 1) Assert.InRange(delay, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(3));
             if (attempt >= 7) Assert.InRange(delay, TimeSpan.FromMinutes(59), TimeSpan.FromMinutes(61));
             finalDelay = delay;
@@ -128,7 +128,7 @@ public sealed class NotificationDeliveryTests
 
         Assert.Equal(10, message.AttemptCount);
         Assert.Equal(OutboxState.Failed, message.State);
-        Assert.Equal(TimeSpan.FromHours(1), finalDelay!.Value);
+        Assert.InRange(finalDelay!.Value, TimeSpan.FromMinutes(59), TimeSpan.FromMinutes(61));
     }
 
     [Fact]
