@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using AurqythGuard.Domain.Employees;
 using AurqythGuard.Domain.Identity;
 using AurqythGuard.Domain.Operations;
@@ -147,6 +148,8 @@ public sealed class MobileManagerBranchScopeIntegrationTests : IClassFixture<Web
             Assert.Equal(HttpStatusCode.Created, createdException.StatusCode);
             var createdExceptionBody = await createdException.Content.ReadAsStringAsync();
             Assert.Contains("Pending", createdExceptionBody);
+            using var createdExceptionJson = JsonDocument.Parse(createdExceptionBody);
+            var createdExceptionId = createdExceptionJson.RootElement.GetProperty("id").GetGuid();
 
             using var otherTenantClient = CreateClientFor(otherTenantUser, tenantB.Id, otherTenantEmployee.Id,
                 "request.manage", "schedule.manage", "branch.access.all");
@@ -154,7 +157,7 @@ public sealed class MobileManagerBranchScopeIntegrationTests : IClassFixture<Web
                 $"/api/v1/mobile/admin/campaigns/{seededBranchItem.Id}", new { status = "InProgress" });
             Assert.Equal(HttpStatusCode.NotFound, crossTenantTransition.StatusCode);
             var crossTenantExceptionUpdate = await otherTenantClient.PutAsJsonAsync(
-                $"/api/v1/schedule-exceptions/{createdExceptionBody.Split('"')[3]}", new
+                $"/api/v1/schedule-exceptions/{createdExceptionId}", new
                 {
                     date = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(7)),
                     type = "DayOff",
