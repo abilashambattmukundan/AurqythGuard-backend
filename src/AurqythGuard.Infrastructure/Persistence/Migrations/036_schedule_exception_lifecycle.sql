@@ -9,6 +9,11 @@ ALTER TABLE schedule_exceptions
     ADD COLUMN IF NOT EXISTS cancelled_at timestamptz NULL,
     ADD COLUMN IF NOT EXISTS cancellation_reason varchar(1000) NULL;
 
+-- Backfill legacy effective exceptions as already approved by their creator.
+UPDATE schedule_exceptions
+SET reviewed_by = created_by, reviewed_at = updated_at
+WHERE status = 'Approved' AND reviewed_by IS NULL;
+
 ALTER TABLE schedule_exceptions
     DROP CONSTRAINT IF EXISTS ck_schedule_exception_status;
 ALTER TABLE schedule_exceptions
@@ -21,7 +26,11 @@ ALTER TABLE schedule_exceptions
     ADD CONSTRAINT ck_schedule_exception_review
     CHECK (
         (status IN ('Approved', 'Rejected') AND reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)
-        OR (status IN ('Pending', 'Cancelled') AND reviewed_at IS NULL)
+        OR (status = 'Pending' AND reviewed_at IS NULL)
+        OR (status = 'Cancelled' AND (
+            (reviewed_by IS NULL AND reviewed_at IS NULL)
+            OR (reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)
+        ))
     );
 
 ALTER TABLE schedule_exceptions
