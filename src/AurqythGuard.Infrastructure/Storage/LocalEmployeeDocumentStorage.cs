@@ -2,7 +2,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace AurqythGuard.Infrastructure.Storage;
 
-public sealed class LocalEmployeeDocumentStorage : IEmployeeDocumentStorage
+public sealed class LocalEmployeeDocumentStorage : IEmployeeDocumentStorageBackend
 {
     private readonly string _root;
     public LocalEmployeeDocumentStorage(IConfiguration configuration)

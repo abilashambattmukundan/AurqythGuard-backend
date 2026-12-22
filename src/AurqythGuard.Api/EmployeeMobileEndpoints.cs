@@ -287,6 +287,11 @@ public static class EmployeeMobileEndpoints
         ICurrentActor actor,AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,CancellationToken ct)
     {
         if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        // Verify the parent visit independently. An employee-owned evidence row
+        // must never be sufficient to authorize a download for an unrelated visit.
+        var visitExists=await db.Visits.AsNoTracking().AnyAsync(
+            x=>x.Id==visitId&&x.TenantId==tenantId&&x.EmployeeId==employeeId,ct);
+        if(!visitExists)return Results.NotFound();
         var item=await db.EmployeeWorkspaceItems.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==evidenceId&&x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.Category=="visit-evidence",ct);
         if(item is null)return Results.NotFound();
         using var payload=JsonDocument.Parse(item.PayloadJson);
@@ -389,23 +394,27 @@ public static class EmployeeMobileEndpoints
 
 
 
-    private static async Task<IResult> AdminList(string category,Guid? employeeId,AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    private static async Task<IResult> AdminList(string category,Guid? employeeId,AppDbContext db,ICurrentActor actor,HttpContext http,CancellationToken ct)
     {
         if(actor.TenantId is not Guid tenantId)return Results.Forbid();
         if(!Categories.Contains(category))return Results.NotFound();
+        var branchScope=await BranchAccessResolver.ResolveAsync(db,actor,http,tenantId,null,ct);
+        if(!branchScope.Allowed)return Results.NotFound();
         var query=db.EmployeeWorkspaceItems.AsNoTracking().Where(x=>x.TenantId==tenantId&&x.Category==category.ToLowerInvariant());
+        if(branchScope.AllowedBranchIds is not null)query=query.Where(x=>x.BranchId!=null&&branchScope.AllowedBranchIds.Contains(x.BranchId.Value));
         if(employeeId is not null)query=query.Where(x=>x.EmployeeId==employeeId.Value);
         var rows=await query.OrderByDescending(x=>x.CreatedAt).Take(500).ToListAsync(ct);
         return Results.Ok(new{items=rows.Select(x=>new{id=x.Id,x.EmployeeId,x.BranchId,x.Category,x.Title,x.Description,payload=SafePayload(x.Category,x.PayloadJson),x.Status,x.CreatedAt})});
     }
 
-    private static async Task<IResult> AdminCreate(AssignEmployeeWorkspaceRequest request,AppDbContext db,ICurrentActor actor,CancellationToken ct)
+    private static async Task<IResult> AdminCreate(AssignEmployeeWorkspaceRequest request,AppDbContext db,ICurrentActor actor,HttpContext http,CancellationToken ct)
     {
         if(actor.TenantId is not Guid tenantId)return Results.Forbid();
         if(!Categories.Contains(request.Category)||new[]{"notifications","customer-verifications","visit-evidence","privacy-preferences"}.Contains(request.Category,StringComparer.OrdinalIgnoreCase))
             return Results.BadRequest(new{code="invalid_category",message="Unsupported assignment category."});
         var employee=await db.Employees.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==request.EmployeeId&&x.TenantId==tenantId&&x.Status==AurqythGuard.Domain.Employees.EmploymentStatus.Active,ct);
         if(employee is null)return Results.NotFound();
+        if(!(await BranchAccessResolver.ResolveAsync(db,actor,http,tenantId,employee.BranchId,ct)).Allowed)return Results.NotFound();
         if(string.IsNullOrWhiteSpace(request.Title)||request.Title.Trim().Length>180||(request.Description??"").Length>4000)return Results.BadRequest(new{code="invalid_workspace_content",message="Title or description exceeds its permitted size."});
         var payload=request.Payload?.GetRawText()??"{}";
         if(payload.Length>16000)return Results.BadRequest(new{code="payload_too_large",message="Payload exceeds 16 KB."});
@@ -420,12 +429,13 @@ public static class EmployeeMobileEndpoints
 
 
     private static async Task<IResult> AdminTransition(string category,Guid id,EmployeeWorkspaceTransitionRequest request,
-        AppDbContext db,ICurrentActor actor,CancellationToken ct)
+        AppDbContext db,ICurrentActor actor,HttpContext http,CancellationToken ct)
     {
         if(actor.TenantId is not Guid tenantId)return Results.Forbid();
         if(!Categories.Contains(category))return Results.NotFound();
         var item=await db.EmployeeWorkspaceItems.FirstOrDefaultAsync(x=>x.Id==id&&x.TenantId==tenantId&&x.Category==category.ToLowerInvariant(),ct);
         if(item is null)return Results.NotFound();
+        if(!(await BranchAccessResolver.ResolveAsync(db,actor,http,tenantId,item.BranchId,ct)).Allowed)return Results.NotFound();
         if(new[]{"customer-verifications","visit-evidence","privacy-preferences","document-signatures"}.Contains(category,StringComparer.OrdinalIgnoreCase))return Results.Forbid();
         try{item.Transition(request.Status);await db.SaveChangesAsync(ct);}
         catch(InvalidOperationException){return Results.Conflict(new{code="invalid_transition",message="The requested workflow transition is not allowed."});}

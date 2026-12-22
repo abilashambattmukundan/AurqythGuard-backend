@@ -45,12 +45,40 @@ public static class DependencyInjection
         services.AddScoped<ITokenService, TokenService>();
         services.AddScoped<SessionService>();
         services.AddScoped<AuditWriter>();
-        services.AddSingleton<IEmployeeDocumentStorage, LocalEmployeeDocumentStorage>();
+        var documentProvider = configuration["Documents:Provider"] ?? "local";
+        if (string.Equals(documentProvider, "azure", StringComparison.OrdinalIgnoreCase))
+        {
+            var blobConnection = configuration["Documents:Azure:ConnectionString"];
+            if (string.IsNullOrWhiteSpace(blobConnection))
+                throw new InvalidOperationException("Documents:Azure:ConnectionString is required for Azure document storage.");
+            services.AddSingleton(new Azure.Storage.Blobs.BlobServiceClient(blobConnection));
+            services.AddSingleton<IEmployeeDocumentStorageBackend, AzureBlobEmployeeDocumentStorage>();
+        }
+        else if (string.Equals(documentProvider, "local", StringComparison.OrdinalIgnoreCase))
+        {
+            services.AddSingleton<IEmployeeDocumentStorageBackend, LocalEmployeeDocumentStorage>();
+        }
+        else
+        {
+            throw new InvalidOperationException("Documents:Provider must be 'azure' or 'local'.");
+        }
+
+        services.AddSingleton<IEmployeeDocumentScanner>(sp =>
+        {
+            var scannerHost = configuration["Documents:MalwareScan:Host"];
+            if (!string.IsNullOrWhiteSpace(scannerHost))
+                return new ClamAvEmployeeDocumentScanner(configuration);
+            if (sp.GetRequiredService<IHostEnvironment>().IsProduction())
+                throw new InvalidOperationException("Documents:MalwareScan:Host is required in production.");
+            return new DevelopmentDocumentScanner();
+        });
+        services.AddSingleton<IEmployeeDocumentStorage, ScanningEmployeeDocumentStorage>();
         services.AddHttpClient("Razorpay", client => { client.BaseAddress = new Uri("https://api.razorpay.com/v1/"); client.Timeout = TimeSpan.FromSeconds(20); });
-        services.AddSingleton<HttpClient>();
-        services.AddSingleton<INotificationSender, WebhookNotificationSender>();
+        services.AddHttpClient<WebhookNotificationSender>(client => client.Timeout = TimeSpan.FromSeconds(20));
+        services.AddTransient<INotificationSender>(sp => sp.GetRequiredService<WebhookNotificationSender>());
         services.AddSingleton<INotificationPayloadProtector, NotificationPayloadProtector>();
         services.AddHostedService<NotificationOutboxWorker>();
+        services.AddHostedService<EmployeeDocumentRetentionWorker>();
         return services;
     }
 }

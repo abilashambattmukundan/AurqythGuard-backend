@@ -13,6 +13,7 @@ using AurqythGuard.Infrastructure.Security;
 using AurqythGuard.Api.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Configuration;
 
 namespace AurqythGuard.Api;
 
@@ -161,7 +162,7 @@ public static class Endpoints
     }
 
     private static async Task<IResult> DeleteEmployeeDocument(Guid documentId,AppDbContext db,ICurrentActor actor,
-        AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,AuditWriter audit,HttpContext http,CancellationToken ct)
+        AuditWriter audit,IConfiguration configuration,HttpContext http,CancellationToken ct)
     {
         if(actor.TenantId is null||actor.UserId is null)return Results.Forbid();
         var document=await db.EmployeeDocuments.FirstOrDefaultAsync(x=>x.Id==documentId&&x.TenantId==actor.TenantId&&x.DeletedAt==null,ct);
@@ -171,9 +172,10 @@ public static class Endpoints
         if (documentBranchId is null) return Results.NotFound();
         var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, documentBranchId, ct);
         if (!branchScope.Allowed) return Results.NotFound();
-        document.SoftDelete();
+        var retentionDays = int.TryParse(configuration["Documents:RetentionDays"], out var configuredDays)
+            ? Math.Clamp(configuredDays, 1, 3650) : 30;
+        document.SoftDelete(DateTimeOffset.UtcNow.AddDays(retentionDays));
         await db.SaveChangesAsync(ct);
-        await storage.DeleteAsync(document.StorageKey,ct);
         await audit.WriteAsync(actor.TenantId.Value,actor.UserId,"document.deleted","employee_document",document.Id.ToString(),http.TraceIdentifier,ct);
         return Results.NoContent();
     }

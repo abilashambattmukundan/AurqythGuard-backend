@@ -34,6 +34,11 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 | Attendance | GET | /attendance/corrections/me | Authenticated self |
 | Attendance | POST | /attendance/corrections/{correctionId}/review | attendance.review |
 | Schedules | POST/GET | /schedules | schedule.manage |
+| Schedule exceptions | GET | /schedule-exceptions | schedule.manage |
+| Schedule exceptions | POST | /schedule-exceptions | schedule.manage; creates Pending review item |
+| Schedule exceptions | PUT | /schedule-exceptions/{exceptionId} | schedule.manage; Pending only |
+| Schedule exceptions | POST | /schedule-exceptions/{exceptionId}/review | schedule.review; approve/reject Pending item |
+| Schedule exceptions | POST | /schedule-exceptions/{exceptionId}/cancel | schedule.manage; cancel Pending or Approved item |
 | Schedules | GET | /employees/{employeeId}/schedules | employee.read |
 | Geofence | POST/GET | /geofences | branch.manage |
 | Geofence | POST | /branches/geofences | branch.manage |
@@ -240,9 +245,9 @@ All employee routes below require an authenticated application session. Tenant a
 |---|---|---|
 | GET/POST | /mobile/{category} | List own workspace records by category. Generic creation is limited to supported categories; notifications, document-signatures, privacy-preferences, visit-evidence and customer-verifications must use their dedicated secure workflows. |
 | PATCH | /mobile/{category}/{id} | Transition an owned workspace record through allowed lifecycle states. |
-| GET | /mobile/admin/{category} | List tenant workflow records; request.manage |
-| POST | /mobile/admin | Assign a supported workflow item to an active employee in the same tenant; request.manage |
-| PATCH | /mobile/admin/{category}/{id} | Transition manager-controlled workflow records; request.manage |
+| GET | /mobile/admin/{category} | List workflow records within resolved branch scope (optional employeeId filter); request.manage |
+| POST | /mobile/admin | Assign a supported workflow item to an active employee within the actor's resolved branch scope; request.manage |
+| PATCH | /mobile/admin/{category}/{id} | Transition manager-controlled workflow records within resolved branch scope; request.manage |
 | POST | /notifications | Publish an employee notification and queue webhook delivery; employee.manage |
 | GET/POST | /requests/me | Read or submit own employee requests. |
 | GET | /requests | List tenant employee requests; request.manage |

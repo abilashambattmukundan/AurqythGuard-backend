@@ -13,6 +13,7 @@ using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Infrastructure;
 using AurqythGuard.Infrastructure.Persistence;
 using AurqythGuard.Infrastructure.Security;
+using AurqythGuard.Infrastructure.Storage;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -56,6 +57,17 @@ if(builder.Environment.IsProduction())
     var webhookSecret=builder.Configuration["Notifications:WebhookSecret"];
     if(!Uri.TryCreate(webhookUrl,UriKind.Absolute,out var webhookUri)||webhookUri.Scheme!=Uri.UriSchemeHttps||((webhookSecret??"").Length<32||(webhookSecret??"").Contains("replace",StringComparison.OrdinalIgnoreCase)))
         throw new InvalidOperationException("A production HTTPS notification webhook and 32+ character shared secret are required.");
+    if(!string.Equals(builder.Configuration["Documents:Provider"],"azure",StringComparison.OrdinalIgnoreCase))
+        throw new InvalidOperationException("Production employee document storage must use Documents:Provider=azure.");
+    var blobConnection=builder.Configuration["Documents:Azure:ConnectionString"] ?? "";
+    var blobContainer=builder.Configuration["Documents:Azure:Container"] ?? "";
+    if(string.IsNullOrWhiteSpace(blobConnection)||blobConnection.Contains("replace",StringComparison.OrdinalIgnoreCase)||string.IsNullOrWhiteSpace(blobContainer))
+        throw new InvalidOperationException("A production Azure Blob connection string and private container name are required.");
+    if(string.IsNullOrWhiteSpace(builder.Configuration["Documents:MalwareScan:Host"]))
+        throw new InvalidOperationException("A production ClamAV malware scanner host is required.");
+    if(!int.TryParse(builder.Configuration["Documents:RetentionDays"],out var documentRetentionDays)||
+       documentRetentionDays is < 1 or > 3650)
+        throw new InvalidOperationException("Documents:RetentionDays must be configured between 1 and 3650 days in production.");
 }
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
@@ -146,7 +158,7 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("permission:audit.read", policy => policy.RequireAuthenticatedUser()
         .RequireClaim("permission", "audit.read")
         .RequireClaim("permission", "branch.access.all"));
-    foreach (var permission in new[] { "branch.access.manage", "branch.access.all", "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "visit.manage", "request.manage", "expense.manage", "payroll.manage", "payroll.structure.manage", "payroll.tax.manage", "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read", "route.manage", "route.read", "hr.manage", "hr.read", "documents.manage", "documents.read", "support.read", "support.manage", "support.investigate", "notifications.read", "notifications.manage", "reports.read", "reports.export" })
+    foreach (var permission in new[] { "branch.access.manage", "branch.access.all", "tenant.manage", "branch.manage", "employee.manage", "employee.read", "attendance.record", "attendance.qr.issue", "attendance.review", "leave.review", "task.manage", "schedule.manage", "schedule.review", "visit.manage", "request.manage", "expense.manage", "payroll.manage", "payroll.structure.manage", "payroll.tax.manage", "customer.manage", "customer.read", "customer.verify", "campaign.manage", "campaign.read", "route.manage", "route.read", "hr.manage", "hr.read", "documents.manage", "documents.read", "support.read", "support.manage", "support.investigate", "notifications.read", "notifications.manage", "reports.read", "reports.export" })
     {
         var code = permission;
         options.AddPolicy("permission:" + code, policy => policy.RequireAuthenticatedUser().RequireClaim("permission", code));
@@ -217,10 +229,22 @@ app.UseExceptionHandler(handler => handler.Run(async context =>
             context.TraceIdentifier);
     }
 
-    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+    var status = exception switch
+    {
+        DocumentMalwareDetectedException => StatusCodes.Status422UnprocessableEntity,
+        DocumentScannerUnavailableException => StatusCodes.Status503ServiceUnavailable,
+        _ => StatusCodes.Status500InternalServerError
+    };
+    context.Response.StatusCode = status;
     context.Response.ContentType = "application/problem+json";
+    var title = status switch
+    {
+        StatusCodes.Status422UnprocessableEntity => "The uploaded document failed malware screening.",
+        StatusCodes.Status503ServiceUnavailable => "Document malware screening is temporarily unavailable.",
+        _ => "An unexpected error occurred."
+    };
     var diagnosticDetail = app.Environment.IsEnvironment("Testing") ? exception?.Message : null;
-    await context.Response.WriteAsJsonAsync(new { title = "An unexpected error occurred.", status = 500, traceId = context.TraceIdentifier, detail = diagnosticDetail });
+    await context.Response.WriteAsJsonAsync(new { title, status, traceId = context.TraceIdentifier, detail = diagnosticDetail });
 }));
 if(!app.Environment.IsDevelopment())
 {
