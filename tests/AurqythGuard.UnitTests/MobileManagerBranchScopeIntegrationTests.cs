@@ -60,6 +60,9 @@ public sealed class MobileManagerBranchScopeIntegrationTests : IClassFixture<Web
         var otherTenantItem = new EmployeeWorkspaceItem(tenantB.Id, otherTenantEmployee.Id, branchB.Id,
             "campaigns", "Other tenant campaign", "", "{}");
         otherTenantItem.Assign();
+        var restrictedBranchException = new ScheduleException(tenantA.Id, branchA2.Id, restrictedEmployee.Id,
+            DateOnly.FromDateTime(DateTime.UtcNow.AddDays(3)), ScheduleExceptionType.DayOff, "Restricted branch test");
+        restrictedBranchException.SetCreatedBy(manager.Id);
         var otherTenantException = new ScheduleException(tenantB.Id, branchB.Id, otherTenantEmployee.Id,
             DateOnly.FromDateTime(DateTime.UtcNow.AddDays(4)), ScheduleExceptionType.DayOff, "Other tenant test");
         otherTenantException.SetCreatedBy(otherTenantUser.Id);
@@ -83,7 +86,7 @@ public sealed class MobileManagerBranchScopeIntegrationTests : IClassFixture<Web
                     new TenantSubscription(tenantB.Id, plan.Id, SubscriptionBillingCycle.Monthly,
                         DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), null));
                 setup.EmployeeWorkspaceItems.AddRange(seededBranchItem, otherTenantItem);
-                setup.ScheduleExceptions.Add(otherTenantException);
+                setup.ScheduleExceptions.AddRange(restrictedBranchException, otherTenantException);
                 await setup.SaveChangesAsync();
             }
 
@@ -125,7 +128,17 @@ public sealed class MobileManagerBranchScopeIntegrationTests : IClassFixture<Web
             var visibleExceptions = await managerClient.GetAsync("/api/v1/schedule-exceptions");
             Assert.Equal(HttpStatusCode.OK, visibleExceptions.StatusCode);
             var visibleExceptionBody = await visibleExceptions.Content.ReadAsStringAsync();
+            Assert.DoesNotContain(restrictedBranchException.Id.ToString(), visibleExceptionBody);
             Assert.DoesNotContain(otherTenantException.Id.ToString(), visibleExceptionBody);
+
+            var deniedExceptionUpdate = await managerClient.PutAsJsonAsync(
+                $"/api/v1/schedule-exceptions/{restrictedBranchException.Id}", new
+                {
+                    date = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(8)),
+                    type = "DayOff",
+                    reason = "Must not amend another branch"
+                });
+            Assert.Equal(HttpStatusCode.NotFound, deniedExceptionUpdate.StatusCode);
 
             var deniedException = await managerClient.PostAsJsonAsync("/api/v1/schedule-exceptions", new
             {
