@@ -7,7 +7,9 @@ The docker-publish.yml workflow publishes the API image to GitHub Container Regi
 - Linux host or managed container runtime with Docker/Compose or equivalent.
 - PostgreSQL 17 with automated backups, encryption at rest, private networking and tested restore procedures.
 - TLS reverse proxy/load balancer in front of the API. Do not expose container port 8080 directly to the public internet.
-- Persistent encrypted volumes for /var/lib/aurqythguard/keyring and /var/lib/aurqythguard/documents.
+- Persistent encrypted volume for /var/lib/aurqythguard/keyring.
+- Private Azure Blob container for employee documents, with encryption at rest and restricted service identity.
+- Internal ClamAV service reachable only on the private backend network; uploads fail closed when scanning is unavailable.
 - HTTPS notification webhook adapter endpoint with its shared secret.
 - Central log collection, metrics, uptime monitoring and alerting.
 
@@ -27,7 +29,9 @@ Also configure:
 - PlatformAdmin__EntraObjectIds__0 (and further indexed values) with the exact Entra user object IDs permitted to administer all tenants and subscription plans. A valid Entra login alone does not grant platform access.
 - Bootstrap__EnrollmentKey (32+ random bytes; remove/rotate after first owner bootstrap).
 - DataProtection__KeysPath=/var/lib/aurqythguard/keyring; use encrypted persistent storage. For multi-replica deployments use a shared protected key store and a platform key-encryption service.
-- Documents__Root=/var/lib/aurqythguard/documents; use encrypted persistent storage and backups.
+- Documents__Provider=azure, Documents__Azure__ConnectionString and Documents__Azure__Container for private Azure Blob storage.
+- Documents__MalwareScan__Host and Documents__MalwareScan__Port for the internal ClamAV daemon.
+- Documents__RetentionDays (1–3650) to retain soft-deleted files before the dedicated worker permanently purges their blob and metadata.
 - Cors__AllowedOrigins__0 and further indexed entries with exact HTTPS frontend origins.
 - ForwardedHeaders__KnownProxies__0 with the actual reverse-proxy IP as seen by the container. Never trust arbitrary forwarded headers from public clients.
 - Notifications__WebhookUrl (HTTPS) and Notifications__WebhookSecret; configure the receiver to verify HMAC-SHA256 in X-Aurqyth-Signature and deduplicate Idempotency-Key.
@@ -41,7 +45,7 @@ On a new Docker volume, the PostgreSQL image applies the customer/application sc
 After PostgreSQL initializes:
 1. As a PostgreSQL administrator, provision `aurqythguard_app`, `aurqythguard_worker` and `aurqythguard_platform` as separate non-owner roles with LOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT and NOBYPASSRLS. Use a secure password-management mechanism.
 2. Apply tenant-security migrations `019_pre_auth_tenant_resolution.sql`, `020_notification_worker_rls.sql` and `021_tenant_rls_and_platform_role.sql`, in that order, as the schema owner. Do not start the API until all grants and policies have been applied successfully.
-3. Apply schema migrations `022_tenant_onboarding_applications.sql`, `023_platform_support_readonly.sql`, `024_platform_billing_invoice_ledger.sql`, `025_razorpay_payment_gateway.sql`, `026_employee_mobile_workspace.sql`, `027_employee_push_registrations.sql` and `028_notification_preferences_and_acknowledgements.sql` and `029_notification_preference_delivery_enforcement.sql`, in order, as the schema owner. Migrations 026–027 add tenant-scoped employee workspace and push-registration tables with explicit `aurqythguard_app` grants and row-level security policies. Migration 028 adds per-user notification preferences and explicit acknowledgement timestamps. Migration 029 grants the isolated notification worker column-scoped access to those preferences and enforces channel/category choices before dispatch.
+3. Apply schema migrations 022–038 in numeric order as the schema owner. Migration 038 adds document retention deadlines and a narrowly scoped worker RLS policy that exposes only expired, soft-deleted document rows to `aurqythguard_worker`. Migrations 026–027 add tenant-scoped employee workspace and push-registration tables with explicit `aurqythguard_app` grants and row-level security policies. Migration 028 adds per-user notification preferences and explicit acknowledgement timestamps. Migration 029 grants the isolated notification worker column-scoped access to those preferences and enforces channel/category choices before dispatch.
 4. Verify role membership, table ownership, grants, RLS policies and SECURITY DEFINER function privileges using the repository's PostgreSQL security tests.
 5. Configure the three runtime connection strings with their matching role credentials and start the API.
 
@@ -53,15 +57,16 @@ Never run migrations 019–021 as the runtime application roles. Do not FORCE RL
 3. Start PostgreSQL with `docker compose up -d postgres`; wait for its health check and confirm migrations 001–018 completed on a fresh data volume.
 4. Provision the three runtime roles and apply migrations 019–021 as described above.
 5. Apply schema migrations 022–029 in order as the schema owner; verify the employee mobile RLS policies before starting the API.
-6. Start the API with `docker compose up -d --build api`.
-7. Verify GET /health/ready through the private health route and GET /api/v1/health through the TLS proxy.
-8. Bootstrap the first tenant owner once using the server-side enrollment key and the owner’s verified Entra tenant/object IDs; never put the enrollment key in the client app. The owner is Entra-only and has no application password.
-9. Set Bootstrap__Enabled=false and remove the bootstrap secret after provisioning; restart the API. Bootstrap is rejected when disabled.
-10. Enable MFA for administrators, test password recovery/invitations and verify notification delivery before onboarding staff.
-11. Run restore drills, security scans, load tests and incident-response checks before general availability.
+6. Apply migrations 030–038 in numeric order as the schema owner. Verify migration 038's retention worker SELECT/DELETE policies and grants.
+7. Start the API with `docker compose up -d --build api`.
+8. Verify GET /health/ready through the private health route and GET /api/v1/health through the TLS proxy.
+9. Bootstrap the first tenant owner once using the server-side enrollment key and the owner’s verified Entra tenant/object IDs; never put the enrollment key in the client app. The owner is Entra-only and has no application password.
+10. Set Bootstrap__Enabled=false and remove the bootstrap secret after provisioning; restart the API. Bootstrap is rejected when disabled.
+11. Enable MFA for administrators, test password recovery/invitations and verify notification delivery before onboarding staff.
+12. Run restore drills, security scans, load tests and incident-response checks before general availability.
 
 ## Upgrades and rollback
 Back up PostgreSQL and persistent volumes before every release. The SQL files are ordered migrations, not an automatic upgrade mechanism for an existing database volume. Apply each new migration once, in order, during a maintenance window; do not rely on container startup to upgrade an existing database. Keep the previous image digest available for rollback. Roll back application images only when the database schema remains backward-compatible.
 
 ## Current operational limitations
-Local document storage is suitable for a single-node deployment only; use private object storage with encryption, malware scanning and retention policies for multi-node production. Data Protection keys must be encrypted by the host/platform. Configure the webhook receiver and provider delivery pipeline; the backend does not ship with FCM/APNs/email/SMS credentials.
+Production document storage uses Azure Blob, ClamAV scanning and a PostgreSQL-governed retention worker. The Azure account, container, network access and retention period must be provisioned by the operator. The ClamAV service must be monitored and kept current with signature updates; the API fails closed when it cannot scan. Data Protection keys must be encrypted by the host/platform. Configure the webhook receiver and provider delivery pipeline; the backend does not ship with FCM/APNs/email/SMS credentials.
