@@ -242,6 +242,19 @@ jobs:
             done
           done
 
+      - name: Apply schedule exception lifecycle migration 036
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration="src/AurqythGuard.Infrastructure/Persistence/Migrations/036_schedule_exception_lifecycle.sql"
+          test -f "$migration"
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
+          for column in status reviewed_by reviewed_at review_note cancelled_by cancelled_at cancellation_reason; do
+            exists=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='schedule_exceptions' AND column_name='$column'")
+            test "$exists" = "1"
+          done
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -c "SELECT has_table_privilege('aurqythguard_app','public.schedule_exceptions','SELECT,INSERT,UPDATE,DELETE')" | grep -q t
+
       - name: Verify employee mobile and payroll tenant RLS and runtime grants
         shell: bash
         run: |
