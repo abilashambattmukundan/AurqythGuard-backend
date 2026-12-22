@@ -56,6 +56,14 @@ if(builder.Environment.IsProduction())
     var webhookSecret=builder.Configuration["Notifications:WebhookSecret"];
     if(!Uri.TryCreate(webhookUrl,UriKind.Absolute,out var webhookUri)||webhookUri.Scheme!=Uri.UriSchemeHttps||((webhookSecret??"").Length<32||(webhookSecret??"").Contains("replace",StringComparison.OrdinalIgnoreCase)))
         throw new InvalidOperationException("A production HTTPS notification webhook and 32+ character shared secret are required.");
+    if(!string.Equals(builder.Configuration["Documents:Provider"],"azure",StringComparison.OrdinalIgnoreCase))
+        throw new InvalidOperationException("Production employee document storage must use Documents:Provider=azure.");
+    var blobConnection=builder.Configuration["Documents:Azure:ConnectionString"] ?? "";
+    var blobContainer=builder.Configuration["Documents:Azure:Container"] ?? "";
+    if(string.IsNullOrWhiteSpace(blobConnection)||blobConnection.Contains("replace",StringComparison.OrdinalIgnoreCase)||string.IsNullOrWhiteSpace(blobContainer))
+        throw new InvalidOperationException("A production Azure Blob connection string and private container name are required.");
+    if(string.IsNullOrWhiteSpace(builder.Configuration["Documents:MalwareScan:Host"]))
+        throw new InvalidOperationException("A production ClamAV malware scanner host is required.");
 }
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
