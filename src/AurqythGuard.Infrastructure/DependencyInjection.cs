@@ -78,6 +78,7 @@ public static class DependencyInjection
         services.AddSingleton<INotificationSender, WebhookNotificationSender>();
         services.AddSingleton<INotificationPayloadProtector, NotificationPayloadProtector>();
         services.AddHostedService<NotificationOutboxWorker>();
+        services.AddHostedService<EmployeeDocumentRetentionWorker>();
         return services;
     }
 }
