@@ -58,6 +58,7 @@ public sealed class EmployeeDocumentApiIntegrationTests : IClassFixture<WebAppli
         var userA = new User(tenantA.Id, employeeA.Id, employeeA.Email, "integration-test-hash", "Document Admin A");
         var userB = new User(tenantB.Id, employeeB.Id, employeeB.Email, "integration-test-hash", "Document Admin B");
         Guid documentId = Guid.Empty;
+        string? storedStorageKey = null;
 
         var setupOptions = new DbContextOptionsBuilder<AppDbContext>()
             .UseNpgsql(_setupConnection)
@@ -136,6 +137,7 @@ public sealed class EmployeeDocumentApiIntegrationTests : IClassFixture<WebAppli
             {
                 var retained = await retentionCheck.EmployeeDocuments.IgnoreQueryFilters()
                     .SingleAsync(x => x.Id == documentId && x.TenantId == tenantA.Id);
+                storedStorageKey = retained.StorageKey;
                 Assert.NotNull(retained.DeletedAt);
                 Assert.True(retained.RetentionUntil > DateTimeOffset.UtcNow);
                 Assert.True(File.Exists(Path.Combine(storageRoot, retained.StorageKey)),
@@ -162,9 +164,9 @@ public sealed class EmployeeDocumentApiIntegrationTests : IClassFixture<WebAppli
             {
                 Assert.False(await purged.EmployeeDocuments.IgnoreQueryFilters()
                     .AnyAsync(x => x.Id == documentId && x.TenantId == tenantA.Id));
-                Assert.False(Directory.Exists(Path.Combine(storageRoot,
-                    Path.GetDirectoryName("placeholder") ?? string.Empty)) &&
-                    File.Exists(Path.Combine(storageRoot, "placeholder")));
+                Assert.NotNull(storedStorageKey);
+                Assert.False(File.Exists(Path.Combine(storageRoot, storedStorageKey!)),
+                    "The expired private blob must be deleted by the retention worker.");
             }
             await worker.PurgeExpiredBatchAsync();
         }
