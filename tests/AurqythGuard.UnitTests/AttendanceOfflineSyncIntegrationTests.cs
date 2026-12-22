@@ -49,7 +49,7 @@ public sealed class AttendanceOfflineSyncIntegrationTests : IClassFixture<WebApp
         var setupOptions = new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(_setupConnection).Options;
         var checkInKey = "offline-checkin-" + Guid.NewGuid().ToString("N");
         var checkOutKey = "offline-checkout-" + Guid.NewGuid().ToString("N");
-        var occurredAt = DateTimeOffset.UtcNow.AddMinutes(-3);
+        var occurredAt = DateTimeOffset.UtcNow.AddHours(-8);
 
         try
         {
@@ -97,13 +97,35 @@ public sealed class AttendanceOfflineSyncIntegrationTests : IClassFixture<WebApp
             Assert.Equal(2, replayBody.Duplicate);
             Assert.Equal(0, replayBody.Rejected);
 
+            // Two independent API requests race with the same idempotency key.
+            // PostgreSQL's unique constraint must collapse the race to one row.
+            var concurrentKey = "offline-concurrent-" + Guid.NewGuid().ToString("N");
+            var concurrentEvent = new
+            {
+                events = new[]
+                {
+                    new { eventType = "CheckIn", occurredAt = occurredAt.AddHours(8).AddSeconds(1),
+                        source = "OfflineSync", idempotencyKey = concurrentKey,
+                        latitude = (double?)null, longitude = (double?)null, accuracyMeters = (double?)null,
+                        evidenceReference = (string?)null }
+                }
+            };
+            var concurrent = await Task.WhenAll(
+                client.PostAsJsonAsync("/api/v1/attendance/sync", concurrentEvent),
+                client.PostAsJsonAsync("/api/v1/attendance/sync", concurrentEvent));
+            foreach (var response in concurrent) Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var concurrentBodies = await Task.WhenAll(concurrent.Select(x => x.Content.ReadFromJsonAsync<SyncResponse>()));
+            Assert.All(concurrentBodies, x => Assert.NotNull(x));
+            Assert.Equal(1, concurrentBodies.Sum(x => x!.Accepted));
+            Assert.Equal(1, concurrentBodies.Sum(x => x!.Duplicate));
+
             await using var verify = new AppDbContext(setupOptions);
             var rows = await verify.AttendanceRecords.IgnoreQueryFilters()
                 .Where(x => x.TenantId == tenant.Id && x.EmployeeId == employee.Id)
                 .OrderBy(x => x.OccurredAt).ToListAsync();
             Assert.Equal(2, rows.Count);
             Assert.Equal(new[] { "CheckIn", "CheckOut" }, rows.Select(x => x.EventType.ToString()).ToArray());
-            Assert.Equal(new[] { checkInKey, checkOutKey }, rows.Select(x => x.IdempotencyKey).ToArray());
+            Assert.Equal(new[] { checkInKey, checkOutKey, concurrentKey }, rows.Select(x => x.IdempotencyKey).ToArray());
         }
         finally
         {
