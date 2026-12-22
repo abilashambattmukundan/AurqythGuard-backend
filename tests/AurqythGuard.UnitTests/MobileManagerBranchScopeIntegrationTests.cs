@@ -85,6 +85,7 @@ public sealed class MobileManagerBranchScopeIntegrationTests : IClassFixture<Web
                         DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), null),
                     new TenantSubscription(tenantB.Id, plan.Id, SubscriptionBillingCycle.Monthly,
                         DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), null));
+                await setup.SaveChangesAsync();
                 setup.EmployeeWorkspaceItems.AddRange(seededBranchItem, otherTenantItem);
                 setup.ScheduleExceptions.AddRange(restrictedBranchException, otherTenantException);
                 await setup.SaveChangesAsync();
