@@ -13,6 +13,7 @@ using AurqythGuard.Application.Abstractions;
 using AurqythGuard.Infrastructure;
 using AurqythGuard.Infrastructure.Persistence;
 using AurqythGuard.Infrastructure.Security;
+using AurqythGuard.Infrastructure.Storage;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -225,10 +226,22 @@ app.UseExceptionHandler(handler => handler.Run(async context =>
             context.TraceIdentifier);
     }
 
-    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+    var status = exception switch
+    {
+        DocumentMalwareDetectedException => StatusCodes.Status422UnprocessableEntity,
+        DocumentScannerUnavailableException => StatusCodes.Status503ServiceUnavailable,
+        _ => StatusCodes.Status500InternalServerError
+    };
+    context.Response.StatusCode = status;
     context.Response.ContentType = "application/problem+json";
+    var title = status switch
+    {
+        StatusCodes.Status422UnprocessableEntity => "The uploaded document failed malware screening.",
+        StatusCodes.Status503ServiceUnavailable => "Document malware screening is temporarily unavailable.",
+        _ => "An unexpected error occurred."
+    };
     var diagnosticDetail = app.Environment.IsEnvironment("Testing") ? exception?.Message : null;
-    await context.Response.WriteAsJsonAsync(new { title = "An unexpected error occurred.", status = 500, traceId = context.TraceIdentifier, detail = diagnosticDetail });
+    await context.Response.WriteAsJsonAsync(new { title, status, traceId = context.TraceIdentifier, detail = diagnosticDetail });
 }));
 if(!app.Environment.IsDevelopment())
 {
