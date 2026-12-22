@@ -69,12 +69,12 @@ services:
       Jwt__SigningKey: ${Jwt__SigningKey:?Set Jwt__SigningKey in .env}
       Jwt__AccessTokenMinutes: ${Jwt__AccessTokenMinutes:-15}
       Jwt__RefreshTokenDays: ${Jwt__RefreshTokenDays:-30}
-      Bootstrap__Enabled: ${Bootstrap__Enabled:-true}
+      Bootstrap__Enabled: ${Bootstrap__Enabled:-false}
       Bootstrap__EnrollmentKey: ${Bootstrap__EnrollmentKey:-}
       Cors__AllowedOrigins__0: ${Cors__AllowedOrigins__0:?Set Cors__AllowedOrigins__0 in .env}
       ForwardedHeaders__KnownProxies__0: ${ForwardedHeaders__KnownProxies__0:-127.0.0.1}
-      Notifications__WebhookUrl: ${Notifications__WebhookUrl:-}
-      Notifications__WebhookSecret: ${Notifications__WebhookSecret:-}
+      Notifications__WebhookUrl: ${Notifications__WebhookUrl:?Set Notifications__WebhookUrl in .env}
+      Notifications__WebhookSecret: ${Notifications__WebhookSecret:?Set Notifications__WebhookSecret in .env}
     depends_on:
       postgres:
         condition: service_healthy
