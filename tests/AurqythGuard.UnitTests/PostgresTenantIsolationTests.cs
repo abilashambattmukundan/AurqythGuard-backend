@@ -324,8 +324,13 @@ public sealed class PostgresTenantIsolationTests
         }
 
         await using (var command = new NpgsqlCommand("""
-            SELECT has_table_privilege('aurqythguard_worker', 'public.employee_documents', 'SELECT,DELETE'),
-                   has_table_privilege('aurqythguard_worker', 'public.employee_documents', 'INSERT,UPDATE,TRUNCATE,REFERENCES,TRIGGER');
+            SELECT has_table_privilege('aurqythguard_worker', 'public.employee_documents', 'SELECT')
+                       AND has_table_privilege('aurqythguard_worker', 'public.employee_documents', 'DELETE'),
+                   has_table_privilege('aurqythguard_worker', 'public.employee_documents', 'INSERT')
+                       OR has_table_privilege('aurqythguard_worker', 'public.employee_documents', 'UPDATE')
+                       OR has_table_privilege('aurqythguard_worker', 'public.employee_documents', 'TRUNCATE')
+                       OR has_table_privilege('aurqythguard_worker', 'public.employee_documents', 'REFERENCES')
+                       OR has_table_privilege('aurqythguard_worker', 'public.employee_documents', 'TRIGGER');
             """, connection))
         {
             await using var reader = await command.ExecuteReaderAsync();
