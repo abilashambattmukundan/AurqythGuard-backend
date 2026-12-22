@@ -2,6 +2,9 @@ using System;
 using System.Net;
 using System.Net.Http;
 using System.Text;
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using Microsoft.IdentityModel.Tokens;
 using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace AurqythGuard.UnitTests;
@@ -12,6 +15,9 @@ public sealed class EmployeeMobileApiSmokeTests : IClassFixture<WebApplicationFa
 
     public EmployeeMobileApiSmokeTests(WebApplicationFactory<Program> factory)
     {
+        Environment.SetEnvironmentVariable("Jwt__SigningKey", "integration-tests-only-signing-key-at-least-32-bytes");
+        Environment.SetEnvironmentVariable("Jwt__Issuer", "AurqythGuard");
+        Environment.SetEnvironmentVariable("Jwt__Audience", "AurqythGuardClients");
         _client = factory.CreateClient();
     }
 
@@ -34,6 +40,36 @@ public sealed class EmployeeMobileApiSmokeTests : IClassFixture<WebApplicationFa
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
         var response = await _client.SendAsync(request);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/v1/mobile/admin/campaigns")]
+    [InlineData("POST", "/api/v1/mobile/admin")]
+    [InlineData("PATCH", "/api/v1/mobile/admin/campaigns/00000000-0000-0000-0000-000000000001")]
+    public async Task MobileAdminRoutes_RejectAuthenticatedUsersWithoutRequestManagePermission(string method, string path)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(method), path)
+        {
+            Content = method is "POST" or "PATCH"
+                ? new StringContent("{}", Encoding.UTF8, "application/json")
+                : null
+        };
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer", CreateAccessToken(new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString())));
+        var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    private static string CreateAccessToken(params Claim[] claims)
+    {
+        const string signingKey = "integration-tests-only-signing-key-at-least-32-bytes";
+        var credentials = new SigningCredentials(
+            new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)), SecurityAlgorithms.HmacSha256);
+        var token = new JwtSecurityToken(
+            issuer: "AurqythGuard", audience: "AurqythGuardClients", claims: claims,
+            notBefore: DateTime.UtcNow.AddMinutes(-1), expires: DateTime.UtcNow.AddMinutes(5),
+            signingCredentials: credentials);
+        return new JwtSecurityTokenHandler().WriteToken(token);
     }
 
     [Fact]
