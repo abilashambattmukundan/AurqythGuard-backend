@@ -278,6 +278,24 @@ jobs:
             test "$grants" = "t"
           done
 
+      - name: Apply employee document retention migration 038
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration="src/AurqythGuard.Infrastructure/Persistence/Migrations/038_employee_document_retention_worker.sql"
+          test -f "$migration"
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
+          rls=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='employee_documents'")
+          test "$rls" = "t"
+          app_policy=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='employee_documents' AND policyname='tenant_scope_app' AND roles::text LIKE '%aurqythguard_app%'")
+          test "$app_policy" = "1"
+          worker_read=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='employee_documents' AND policyname='employee_documents_retention_worker_read' AND roles::text LIKE '%aurqythguard_worker%' AND qual LIKE '%retention_until%'")
+          worker_delete=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='employee_documents' AND policyname='employee_documents_retention_worker_delete' AND roles::text LIKE '%aurqythguard_worker%' AND qual LIKE '%retention_until%'")
+          test "$worker_read" = "1"
+          test "$worker_delete" = "1"
+          grants=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT has_table_privilege('aurqythguard_worker','public.employee_documents','SELECT,DELETE')")
+          test "$grants" = "t"
+
       - name: Verify notification worker preference isolation
         shell: bash
         run: |
@@ -325,6 +343,12 @@ jobs:
           ForwardedHeaders__KnownProxies__0: 127.0.0.1
           Notifications__WebhookUrl: https://notify.example.test
           Notifications__WebhookSecret: ci-only-webhook-secret-with-more-than-32-bytes
+          Documents__Provider: azure
+          Documents__Azure__ConnectionString: DefaultEndpointsProtocol=https;AccountName=ciaccount;AccountKey=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==;EndpointSuffix=core.windows.net
+          Documents__Azure__Container: employee-documents
+          Documents__MalwareScan__Host: clamav
+          Documents__MalwareScan__Port: "3310"
+          Documents__RetentionDays: "30"
         run: docker compose config --quiet
       - name: Upload test results
         if: always()
