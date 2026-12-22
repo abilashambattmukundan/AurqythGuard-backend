@@ -1,7 +1,7 @@
 name: Backend CI
 on:
   push:
-    branches: [main, development/backend-foundation, integration/complete-contract-gap-closure, feature/tenant-context-runtime-isolation, feature/secure-tenant-onboarding, feature/platform-usage-telemetry, feature/platform-support-desk-readonly, feature/platform-billing-invoice-ledger, feature/razorpay-payment-gateway]
+    branches: [main, development/backend-foundation, integration/complete-contract-gap-closure, feature/tenant-context-runtime-isolation, feature/secure-tenant-onboarding, feature/platform-usage-telemetry, feature/platform-support-desk-readonly, feature/platform-billing-invoice-ledger, feature/razorpay-payment-gateway, feature/mobile-admin-branch-scope]
   pull_request:
     branches: [main, integration/complete-contract-gap-closure, feature/tenant-context-runtime-isolation, feature/secure-tenant-onboarding, feature/platform-usage-telemetry, feature/platform-support-desk-readonly, feature/platform-billing-invoice-ledger]
   workflow_dispatch:
