@@ -39,5 +39,16 @@ public sealed class EmployeeDocument : Entity
     public string Name {get;private set;}=""; public string ContentType {get;private set;}="";
     public string StorageKey {get;private set;}=""; public long SizeBytes {get;private set;} public Guid UploadedBy {get;private set;}
     public DateTimeOffset? DeletedAt {get;private set;}
-    public void SoftDelete(){if(DeletedAt is null){DeletedAt=DateTimeOffset.UtcNow;Touch();}}
+    public DateTimeOffset? RetentionUntil {get;private set;}
+    public void SoftDelete(DateTimeOffset retentionUntil)
+    {
+        if (retentionUntil <= DateTimeOffset.UtcNow)
+            throw new ArgumentOutOfRangeException(nameof(retentionUntil), "Retention deadline must be in the future.");
+        if (DeletedAt is null)
+        {
+            DeletedAt = DateTimeOffset.UtcNow;
+            RetentionUntil = retentionUntil;
+            Touch();
+        }
+    }
 }
