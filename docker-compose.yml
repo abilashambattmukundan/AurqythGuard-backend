@@ -33,6 +33,15 @@ services:
       retries: 20
     networks: [backend]
 
+  clamav:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    expose:
+      - "3310"
+    volumes:
+      - aurqythguard-clamav-db:/var/lib/clamav
+    networks: [backend]
+
   api:
     build:
       context: .
