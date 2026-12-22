@@ -272,6 +272,16 @@ jobs:
         run: dotnet build AurqythGuard.sln --configuration Release --no-restore
       - name: Complete test suite
         run: dotnet test AurqythGuard.sln --configuration Release --no-build --logger "trx;LogFileName=test-results.trx"
+      - name: Verify PostgreSQL backup and restore
+        shell: bash
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: aurqythguard
+          PGPASSWORD: ci-password
+          PGDATABASE: aurqythguard
+        run: bash scripts/ci/postgres-backup-restore.sh
+
       - name: Build production container
         run: docker build --pull -t aurqythguard-api:ci .
       - name: Validate production Compose configuration
