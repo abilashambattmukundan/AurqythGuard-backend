@@ -31,6 +31,7 @@ public sealed class EmployeeMobileApiSmokeTests : IClassFixture<WebApplicationFa
     [InlineData("GET", "/api/v1/crm/leads/me")]
     [InlineData("GET", "/api/v1/requests/me")]
     [InlineData("GET", "/api/v1/schedule-exceptions")]
+    [InlineData("POST", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001/review")]
     [InlineData("POST", "/api/v1/schedule-exceptions")]
     [InlineData("PUT", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001")]
     [InlineData("POST", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001/cancel")]
@@ -69,7 +70,6 @@ public sealed class EmployeeMobileApiSmokeTests : IClassFixture<WebApplicationFa
     [InlineData("GET", "/api/v1/schedule-exceptions")]
     [InlineData("POST", "/api/v1/schedule-exceptions")]
     [InlineData("PUT", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001")]
-    [InlineData("POST", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001/review")]
     [InlineData("POST", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001/cancel")]
     public async Task ScheduleExceptionManagementRoutes_RejectAuthenticatedUsersWithoutScheduleManagePermission(string method, string path)
     {
@@ -91,7 +91,7 @@ public sealed class EmployeeMobileApiSmokeTests : IClassFixture<WebApplicationFa
         using var request = new HttpRequestMessage(HttpMethod.Post,
             "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001/review")
         {
-            Content = new StringContent("{\\"approve\\":true}", Encoding.UTF8, "application/json")
+            Content = new StringContent("{\"approve\":true}", Encoding.UTF8, "application/json")
         };
         request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
             "Bearer", CreateAccessToken(
