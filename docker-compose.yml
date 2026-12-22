@@ -56,7 +56,7 @@ services:
       ConnectionStrings__Platform: ${ConnectionStrings__Platform:?Set ConnectionStrings__Platform in .env}
       DataProtection__KeysPath: /var/lib/aurqythguard/keyring
       Documents__Provider: ${Documents__Provider:?Set Documents__Provider=azure in .env}
-      Documents__Azure__ConnectionString: ${Documents__Azure__ConnectionString:?Set private Azure Blob connection string in .env}
+      Documents__Azure__ServiceUri: ${Documents__Azure__ServiceUri:?Set HTTPS Azure Blob service URI in .env}
       Documents__Azure__Container: ${Documents__Azure__Container:?Set Documents__Azure__Container in .env}
       Documents__MalwareScan__Host: ${Documents__MalwareScan__Host:-clamav}
       Documents__MalwareScan__Port: ${Documents__MalwareScan__Port:-3310}
