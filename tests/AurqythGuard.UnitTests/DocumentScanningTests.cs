@@ -74,6 +74,18 @@ public sealed class DocumentScanningTests
     }
 
     [Fact]
+    public async Task ScanningStorage_RejectsContentLargerThanDeclaredLength()
+    {
+        var backend = new MemoryStorageBackend();
+        var storage = new ScanningEmployeeDocumentStorage(backend, new FixedScanner(true));
+        await using var payload = new MemoryStream(Encoding.UTF8.GetBytes("more bytes than declared"));
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            storage.SaveAsync(payload, 3, CancellationToken.None));
+        Assert.Equal(0, backend.SaveCount);
+    }
+
+    [Fact]
     public async Task ScanningStorage_DoesNotPersistInfectedOrUnscannableUploads()
     {
         var backend = new MemoryStorageBackend();
