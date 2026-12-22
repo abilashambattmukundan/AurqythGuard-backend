@@ -80,7 +80,7 @@ public sealed class EmployeeDocumentApiIntegrationTests : IClassFixture<WebAppli
                 await setup.SaveChangesAsync();
             }
 
-            using var adminA = CreateClientFor(userA, tenantA.Id, employeeA.Id, "documents.read", "documents.manage", "branch.access.all");
+            using var adminA = CreateClientFor(userA, tenantA.Id, employeeA.Id, "documents.read", "documents.manage", "employee.manage", "branch.access.all");
             using var scopedAdminA = CreateClientFor(userA, tenantA.Id, employeeA.Id, "documents.read", "documents.manage");
             using var adminB = CreateClientFor(userB, tenantB.Id, employeeB.Id, "documents.read", "documents.manage", "branch.access.all");
 
@@ -122,6 +122,22 @@ public sealed class EmployeeDocumentApiIntegrationTests : IClassFixture<WebAppli
             var crossBranchUpload = await scopedAdminA.PostAsync($"/api/v1/employees/{employeeA2.Id}/documents",
                 CreatePdfUpload());
             Assert.Equal(HttpStatusCode.NotFound, crossBranchUpload.StatusCode);
+
+            // Soft deletion hides the document immediately but preserves its
+            // private blob until the configured retention deadline.
+            var deleted = await adminA.DeleteAsync($"/api/v1/documents/{documentId}");
+            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+            var hiddenAfterDelete = await adminA.GetAsync($"/api/v1/documents/{documentId}");
+            Assert.Equal(HttpStatusCode.NotFound, hiddenAfterDelete.StatusCode);
+            await using (var retentionCheck = new AppDbContext(setupOptions))
+            {
+                var retained = await retentionCheck.EmployeeDocuments.IgnoreQueryFilters()
+                    .SingleAsync(x => x.Id == documentId && x.TenantId == tenantA.Id);
+                Assert.NotNull(retained.DeletedAt);
+                Assert.True(retained.RetentionUntil > DateTimeOffset.UtcNow);
+                Assert.True(File.Exists(Path.Combine(storageRoot, retained.StorageKey)),
+                    "The private blob must remain until the retention deadline.");
+            }
         }
         finally
         {
