@@ -37,7 +37,7 @@ Base path: `/api/v1`. Authentication uses short-lived JWT bearer access tokens. 
 | Schedule exceptions | GET | /schedule-exceptions | schedule.manage |
 | Schedule exceptions | POST | /schedule-exceptions | schedule.manage; creates Pending review item |
 | Schedule exceptions | PUT | /schedule-exceptions/{exceptionId} | schedule.manage; Pending only |
-| Schedule exceptions | POST | /schedule-exceptions/{exceptionId}/review | schedule.manage; approve/reject Pending item |
+| Schedule exceptions | POST | /schedule-exceptions/{exceptionId}/review | schedule.review; approve/reject Pending item |
 | Schedule exceptions | POST | /schedule-exceptions/{exceptionId}/cancel | schedule.manage; cancel Pending or Approved item |
 | Schedules | GET | /employees/{employeeId}/schedules | employee.read |
 | Geofence | POST/GET | /geofences | branch.manage |
