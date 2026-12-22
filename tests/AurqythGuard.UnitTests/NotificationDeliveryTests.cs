@@ -91,6 +91,57 @@ public sealed class NotificationDeliveryTests
         Assert.Equal(OutboxState.Processing, message.State);
     }
 
+    [Fact]
+    public async Task WebhookSender_RejectsMissingConfigurationWithoutNetworkCall()
+    {
+        var handler = new CaptureHandler(_ => new HttpResponseMessage(HttpStatusCode.Accepted));
+        using var client = new HttpClient(handler);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?>()).Build();
+        var sender = new WebhookNotificationSender(client, configuration,
+            NullLogger<WebhookNotificationSender>.Instance);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sender.SendAsync(
+            Guid.NewGuid(), "email", "employee-update", "{}", CancellationToken.None));
+        Assert.Null(handler.Request);
+    }
+
+    [Fact]
+    public void NotificationOutbox_RetryDelayIsExponentialAndCappedAtOneHour()
+    {
+        var message = new NotificationOutbox(Guid.NewGuid(), null, "email", "employee-update", "{}");
+        TimeSpan? finalDelay = null;
+
+        for (var attempt = 1; attempt <= 10; attempt++)
+        {
+            var before = DateTimeOffset.UtcNow;
+            message.MarkProcessing();
+            message.MarkFailed("provider unavailable");
+            var delay = message.NextAttemptAt - before;
+
+            Assert.True(delay > TimeSpan.Zero);
+            Assert.True(delay <= TimeSpan.FromMinutes(61)); // includes execution time before MarkFailed records the retry timestamp
+            if (attempt == 1) Assert.InRange(delay, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(3));
+            if (attempt >= 7) Assert.InRange(delay, TimeSpan.FromMinutes(59), TimeSpan.FromMinutes(61));
+            finalDelay = delay;
+        }
+
+        Assert.Equal(10, message.AttemptCount);
+        Assert.Equal(OutboxState.Failed, message.State);
+        Assert.InRange(finalDelay!.Value, TimeSpan.FromMinutes(59), TimeSpan.FromMinutes(61));
+    }
+
+    [Fact]
+    public void NotificationOutbox_DeliveredMessageCannotBeRetried()
+    {
+        var message = new NotificationOutbox(Guid.NewGuid(), null, "email", "employee-update", "{}");
+        message.MarkProcessing();
+        message.MarkDelivered();
+
+        Assert.Equal(OutboxState.Delivered, message.State);
+        Assert.Throws<InvalidOperationException>(() => message.MarkProcessing());
+    }
+
     private sealed class CaptureHandler(Func<HttpRequestMessage, HttpResponseMessage> response)
         : HttpMessageHandler
     {
