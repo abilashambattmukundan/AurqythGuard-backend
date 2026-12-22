@@ -20,7 +20,7 @@ public sealed class EmployeeDocumentRetentionWorker(
         {
             try
             {
-                await PurgeExpiredAsync(stoppingToken);
+                await PurgeExpiredBatchAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -42,7 +42,8 @@ public sealed class EmployeeDocumentRetentionWorker(
         }
     }
 
-    private async Task PurgeExpiredAsync(CancellationToken cancellationToken)
+    /// <summary>Processes one bounded purge batch; exposed for deterministic acceptance tests.</summary>
+    public async Task PurgeExpiredBatchAsync(CancellationToken cancellationToken = default)
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<NotificationWorkerDbContext>();

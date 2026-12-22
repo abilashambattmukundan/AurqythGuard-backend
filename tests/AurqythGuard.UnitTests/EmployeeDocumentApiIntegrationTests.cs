@@ -10,6 +10,9 @@ using AurqythGuard.Domain.Operations;
 using AurqythGuard.Domain.Organization;
 using AurqythGuard.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using AurqythGuard.Infrastructure.Storage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
@@ -55,6 +58,7 @@ public sealed class EmployeeDocumentApiIntegrationTests : IClassFixture<WebAppli
         var userA = new User(tenantA.Id, employeeA.Id, employeeA.Email, "integration-test-hash", "Document Admin A");
         var userB = new User(tenantB.Id, employeeB.Id, employeeB.Email, "integration-test-hash", "Document Admin B");
         Guid documentId = Guid.Empty;
+        string? storedStorageKey = null;
 
         var setupOptions = new DbContextOptionsBuilder<AppDbContext>()
             .UseNpgsql(_setupConnection)
@@ -133,11 +137,38 @@ public sealed class EmployeeDocumentApiIntegrationTests : IClassFixture<WebAppli
             {
                 var retained = await retentionCheck.EmployeeDocuments.IgnoreQueryFilters()
                     .SingleAsync(x => x.Id == documentId && x.TenantId == tenantA.Id);
+                storedStorageKey = retained.StorageKey;
                 Assert.NotNull(retained.DeletedAt);
                 Assert.True(retained.RetentionUntil > DateTimeOffset.UtcNow);
                 Assert.True(File.Exists(Path.Combine(storageRoot, retained.StorageKey)),
                     "The private blob must remain until the retention deadline.");
             }
+
+            // Force the approved deadline to elapse, execute one real worker
+            // batch against PostgreSQL + the configured local storage adapter,
+            // and verify both blob and metadata are purged. A second run proves
+            // the batch is safe to retry after successful completion.
+            await using (var expire = new AppDbContext(setupOptions))
+            {
+                await expire.EmployeeDocuments.IgnoreQueryFilters()
+                    .Where(x => x.Id == documentId && x.TenantId == tenantA.Id)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(
+                        x => x.RetentionUntil, DateTimeOffset.UtcNow.AddMinutes(-1)));
+            }
+
+            var worker = new EmployeeDocumentRetentionWorker(
+                _factory.Services.GetRequiredService<IServiceScopeFactory>(),
+                NullLogger<EmployeeDocumentRetentionWorker>.Instance);
+            await worker.PurgeExpiredBatchAsync();
+            await using (var purged = new AppDbContext(setupOptions))
+            {
+                Assert.False(await purged.EmployeeDocuments.IgnoreQueryFilters()
+                    .AnyAsync(x => x.Id == documentId && x.TenantId == tenantA.Id));
+                Assert.NotNull(storedStorageKey);
+                Assert.False(File.Exists(Path.Combine(storageRoot, storedStorageKey!)),
+                    "The expired private blob must be deleted by the retention worker.");
+            }
+            await worker.PurgeExpiredBatchAsync();
         }
         finally
         {
