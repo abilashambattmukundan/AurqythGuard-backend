@@ -24,6 +24,9 @@ public sealed class EmployeeMobileApiSmokeTests : IClassFixture<WebApplicationFa
     [InlineData("GET", "/api/v1/reimbursements/me")]
     [InlineData("GET", "/api/v1/crm/leads/me")]
     [InlineData("GET", "/api/v1/requests/me")]
+    [InlineData("GET", "/api/v1/mobile/admin/campaigns")]
+    [InlineData("POST", "/api/v1/mobile/admin")]
+    [InlineData("PATCH", "/api/v1/mobile/admin/campaigns/00000000-0000-0000-0000-000000000001")]
     [InlineData("GET", "/api/v1/devices/push-token/me")]
     [InlineData("GET", "/api/v1/privacy/me")]
     public async Task EmployeeSelfServiceRoutes_RequireAuthentication(string method, string path)
