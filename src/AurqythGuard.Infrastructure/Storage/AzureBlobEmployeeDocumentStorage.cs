@@ -21,7 +21,6 @@ public sealed class AzureBlobEmployeeDocumentStorage : IEmployeeDocumentStorageB
     {
         if (length is <= 0 or > 25 * 1024 * 1024)
             throw new ArgumentOutOfRangeException(nameof(length));
-        await _container.CreateIfNotExistsAsync(PublicAccessType.None, cancellationToken: cancellationToken);
         var key = Guid.NewGuid().ToString("N") + ".bin";
         var blob = _container.GetBlobClient(key);
         await blob.UploadAsync(content, new BlobUploadOptions
