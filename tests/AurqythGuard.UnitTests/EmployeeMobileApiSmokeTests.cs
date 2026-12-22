@@ -33,7 +33,6 @@ public sealed class EmployeeMobileApiSmokeTests : IClassFixture<WebApplicationFa
     [InlineData("GET", "/api/v1/schedule-exceptions")]
     [InlineData("POST", "/api/v1/schedule-exceptions")]
     [InlineData("PUT", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001")]
-    [InlineData("POST", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001/review")]
     [InlineData("POST", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001/cancel")]
     [InlineData("GET", "/api/v1/mobile/admin/campaigns")]
     [InlineData("POST", "/api/v1/mobile/admin")]
@@ -72,7 +71,7 @@ public sealed class EmployeeMobileApiSmokeTests : IClassFixture<WebApplicationFa
     [InlineData("PUT", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001")]
     [InlineData("POST", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001/review")]
     [InlineData("POST", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001/cancel")]
-    public async Task ScheduleExceptionRoutes_RejectAuthenticatedUsersWithoutScheduleManagePermission(string method, string path)
+    public async Task ScheduleExceptionManagementRoutes_RejectAuthenticatedUsersWithoutScheduleManagePermission(string method, string path)
     {
         using var request = new HttpRequestMessage(new HttpMethod(method), path)
         {
@@ -82,6 +81,22 @@ public sealed class EmployeeMobileApiSmokeTests : IClassFixture<WebApplicationFa
         };
         request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
             "Bearer", CreateAccessToken(new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString())));
+        var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ScheduleExceptionReview_RequiresScheduleReviewPermissionInsteadOfScheduleManage()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post,
+            "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001/review")
+        {
+            Content = new StringContent("{\\"approve\\":true}", Encoding.UTF8, "application/json")
+        };
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer", CreateAccessToken(
+                new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString()),
+                new Claim("permission", "schedule.manage")));
         var response = await _client.SendAsync(request);
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
