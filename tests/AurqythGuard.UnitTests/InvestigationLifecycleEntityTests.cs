@@ -86,4 +86,56 @@ public sealed class InvestigationLifecycleEntityTests
         Assert.Null(item.RespondedAt);
         Assert.Throws<InvalidOperationException>(() => item.Respond(item.CustomerId, false, "Late response"));
     }
+
+    [Fact]
+    public void Investigation_close_and_reopen_require_manager_rationales_and_preserve_disposition()
+    {
+        var tenant = Guid.NewGuid();
+        var investigation = new SupportInvestigation(tenant, Guid.NewGuid(), Guid.NewGuid(),
+            Guid.NewGuid(), "Attendance review", "Review the reported attendance discrepancy.");
+        var manager = Guid.NewGuid();
+
+        Assert.Throws<ArgumentException>(() => investigation.Close(manager, "Resolved", " "));
+        investigation.Close(manager, "No policy breach", "Reviewed the records and found no substantiated breach.");
+        Assert.Equal("Closed", investigation.Status);
+        Assert.Equal("No policy breach", investigation.ClosureDisposition);
+        Assert.NotNull(investigation.ClosedAt);
+
+        Assert.Throws<ArgumentException>(() => investigation.Reopen(manager, " "));
+        investigation.Reopen(manager, "New evidence was received and requires review.");
+        Assert.Equal("Open", investigation.Status);
+        Assert.Null(investigation.ClosedAt);
+        Assert.Equal("New evidence was received and requires review.", investigation.ReopenRationale);
+    }
+
+    [Fact]
+    public void Pending_employee_explanation_can_be_cancelled_with_reason_and_cannot_be_cancelled_twice()
+    {
+        var manager = Guid.NewGuid();
+        var item = new InvestigationExplanationRequest(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            Guid.NewGuid(), "Please explain the recorded discrepancy.", DateTimeOffset.UtcNow.AddDays(2));
+
+        Assert.Throws<ArgumentException>(() => item.Cancel(manager, " "));
+        item.Cancel(manager, "Request withdrawn after source records were corrected.");
+        Assert.Equal(InvestigationRequestStatus.Cancelled, item.Status);
+        Assert.Equal(manager, item.CancelledByUserId);
+        Assert.NotNull(item.CancelledAt);
+        Assert.NotNull(item.CancellationReason);
+        Assert.Throws<InvalidOperationException>(() => item.Cancel(manager, "Duplicate cancellation"));
+    }
+
+    [Fact]
+    public void Pending_customer_confirmation_can_be_cancelled_without_creating_a_response()
+    {
+        var manager = Guid.NewGuid();
+        var item = new InvestigationCustomerConfirmation(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            Guid.NewGuid(), "Please confirm the visit.", DateTimeOffset.UtcNow.AddDays(2));
+
+        item.Cancel(manager, "The confirmation is no longer required.");
+        Assert.Equal(InvestigationRequestStatus.Cancelled, item.Status);
+        Assert.Null(item.Confirmed);
+        Assert.Null(item.Response);
+        Assert.Null(item.RespondedAt);
+        Assert.Equal(manager, item.CancelledByUserId);
+    }
 }

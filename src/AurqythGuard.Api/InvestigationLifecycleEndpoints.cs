@@ -50,6 +50,8 @@ public static class InvestigationLifecycleEndpoints
         var investigation = await FindInvestigation(db, actor, investigationId, ct);
         if (investigation is null) return Results.NotFound();
         if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, investigation.TenantId, investigation.BranchId, ct)).Allowed) return Results.NotFound();
+        if (investigation.Status == "Closed")
+            return Results.Conflict(new ApiError("investigation_closed", "Reopen the investigation before creating new lifecycle work.", http.TraceIdentifier));
         try
         {
             var signal = new InvestigationRiskSignal(investigation.TenantId, investigation.Id, investigation.BranchId,
@@ -87,7 +89,7 @@ public static class InvestigationLifecycleEndpoints
         var items = await db.InvestigationExplanationRequests.AsNoTracking()
             .Where(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId)
             .OrderByDescending(x => x.CreatedAt)
-            .Select(x => new { x.Id, x.EmployeeId, x.Question, x.DueAt, status = x.Status.ToString(), x.Response, x.RespondedAt, x.CreatedAt })
+            .Select(x => new { x.Id, x.EmployeeId, x.Question, x.DueAt, status = x.Status.ToString(), x.Response, x.RespondedAt, x.CancelledByUserId, x.CancelledAt, x.CancellationReason, x.CreatedAt })
             .ToListAsync(ct);
         return Results.Ok(new { items });
     }
@@ -102,7 +104,7 @@ public static class InvestigationLifecycleEndpoints
         var items = await db.InvestigationCustomerConfirmations.AsNoTracking()
             .Where(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId)
             .OrderByDescending(x => x.CreatedAt)
-            .Select(x => new { x.Id, x.CustomerId, x.Question, x.DueAt, status = x.Status.ToString(), x.Confirmed, x.Response, x.RespondedAt, x.CreatedAt })
+            .Select(x => new { x.Id, x.CustomerId, x.Question, x.DueAt, status = x.Status.ToString(), x.Confirmed, x.Response, x.RespondedAt, x.CancelledByUserId, x.CancelledAt, x.CancellationReason, x.CreatedAt })
             .ToListAsync(ct);
         return Results.Ok(new { items });
     }
@@ -114,6 +116,8 @@ public static class InvestigationLifecycleEndpoints
         var investigation = await FindInvestigation(db, actor, investigationId, ct);
         if (investigation is null) return Results.NotFound();
         if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, investigation.TenantId, investigation.BranchId, ct)).Allowed) return Results.NotFound();
+        if (investigation.Status == "Closed")
+            return Results.Conflict(new ApiError("investigation_closed", "Reopen the investigation before creating new lifecycle work.", http.TraceIdentifier));
         var employee = await db.Employees.AsNoTracking().AnyAsync(x => x.Id == request.PersonId && x.TenantId == actor.TenantId && x.BranchId == investigation.BranchId, ct);
         if (!employee) return Results.BadRequest(new ApiError("invalid_employee", "The requested employee must belong to this investigation branch.", null));
         try
@@ -133,7 +137,7 @@ public static class InvestigationLifecycleEndpoints
         var items = await db.InvestigationExplanationRequests.AsNoTracking()
             .Where(x => x.TenantId == actor.TenantId && x.EmployeeId == actor.EmployeeId)
             .OrderByDescending(x => x.CreatedAt)
-            .Select(x => new { x.Id, x.InvestigationId, x.Question, x.DueAt, status = x.Status.ToString(), x.Response, x.RespondedAt })
+            .Select(x => new { x.Id, x.InvestigationId, x.Question, x.DueAt, status = x.Status.ToString(), x.Response, x.RespondedAt, x.CreatedAt, x.CancelledAt, x.CancellationReason })
             .ToListAsync(ct);
         return Results.Ok(new { items });
     }
@@ -168,6 +172,8 @@ public static class InvestigationLifecycleEndpoints
         var investigation = await FindInvestigation(db, actor, investigationId, ct);
         if (investigation is null) return Results.NotFound();
         if (!(await BranchAccessResolver.ResolveAsync(db, actor, http, investigation.TenantId, investigation.BranchId, ct)).Allowed) return Results.NotFound();
+        if (investigation.Status == "Closed")
+            return Results.Conflict(new ApiError("investigation_closed", "Reopen the investigation before creating new lifecycle work.", http.TraceIdentifier));
         var customer = await db.Customers.AsNoTracking().AnyAsync(x => x.Id == request.PersonId && x.TenantId == actor.TenantId, ct);
         if (!customer) return Results.BadRequest(new ApiError("invalid_customer", "The customer must belong to this tenant.", null));
         try
@@ -187,7 +193,7 @@ public static class InvestigationLifecycleEndpoints
         var items = await db.InvestigationCustomerConfirmations.AsNoTracking()
             .Where(x => x.TenantId == actor.TenantId && x.CustomerId == actor.CustomerId)
             .OrderByDescending(x => x.CreatedAt)
-            .Select(x => new { x.Id, x.Question, x.DueAt, status = x.Status.ToString(), x.Confirmed, x.Response, x.RespondedAt })
+            .Select(x => new { x.Id, x.Question, x.DueAt, status = x.Status.ToString(), x.Confirmed, x.Response, x.RespondedAt, x.CreatedAt, x.CancelledAt, x.CancellationReason })
             .ToListAsync(ct);
         return Results.Ok(new { items });
     }

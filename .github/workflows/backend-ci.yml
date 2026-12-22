@@ -211,6 +211,37 @@ jobs:
           active_duplicates=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM (SELECT tenant_id, code FROM document_templates WHERE is_active GROUP BY tenant_id, code HAVING count(*) > 1) duplicates")
           test "$active_duplicates" = "0"
 
+      - name: Apply investigation governance migration 035
+        shell: bash
+        run: |
+          set -euo pipefail
+          migration="src/AurqythGuard.Infrastructure/Persistence/Migrations/035_investigation_governance.sql"
+          test -f "$migration"
+          PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -v ON_ERROR_STOP=1 -f "$migration"
+
+      - name: Verify investigation governance schema, tenant RLS and runtime grants
+        shell: bash
+        run: |
+          set -euo pipefail
+          for table in support_investigations investigation_explanation_requests investigation_customer_confirmations; do
+            rls=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='$table'")
+            test "$rls" = "t"
+            policy=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='$table' AND policyname='tenant_scope_app' AND roles::text LIKE '%aurqythguard_app%' AND qual LIKE '%app.tenant_id%'")
+            test "$policy" = "1"
+            grants=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT has_table_privilege('aurqythguard_app','public.$table','SELECT,INSERT,UPDATE,DELETE')")
+            test "$grants" = "t"
+          done
+          for column in closure_disposition closure_rationale reopen_rationale last_lifecycle_actor_user_id; do
+            exists=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='support_investigations' AND column_name='$column'")
+            test "$exists" = "1"
+          done
+          for table in investigation_explanation_requests investigation_customer_confirmations; do
+            for column in cancelled_by_user_id cancelled_at cancellation_reason; do
+              exists=$(PGPASSWORD=ci-password psql -h localhost -U aurqythguard -d aurqythguard -tAc "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='$table' AND column_name='$column'")
+              test "$exists" = "1"
+            done
+          done
+
       - name: Verify employee mobile and payroll tenant RLS and runtime grants
         shell: bash
         run: |

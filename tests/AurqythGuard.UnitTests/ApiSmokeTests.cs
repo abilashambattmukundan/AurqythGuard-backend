@@ -238,4 +238,19 @@ public sealed class ApiSmokeTests : IClassFixture<WebApplicationFactory<Program>
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
 
+
+    [Theory]
+    [InlineData("PATCH", "/api/v1/support/investigations/00000000-0000-0000-0000-000000000001/close")]
+    [InlineData("PATCH", "/api/v1/support/investigations/00000000-0000-0000-0000-000000000001/reopen")]
+    [InlineData("POST", "/api/v1/support/investigation-explanations/00000000-0000-0000-0000-000000000001/cancel")]
+    [InlineData("POST", "/api/v1/support/investigation-confirmations/00000000-0000-0000-0000-000000000001/cancel")]
+    public async Task InvestigationGovernanceEndpoints_AreMappedAndRequireAuthentication(string method, string path)
+    {
+        using var request = new HttpRequestMessage(new HttpMethod(method), path)
+        {
+            Content = JsonContent.Create(new { disposition = "Resolved", rationale = "Integration contract test rationale.", reason = "Integration contract test cancellation reason." })
+        };
+        var response = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
 }

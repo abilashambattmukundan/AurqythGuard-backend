@@ -209,13 +209,29 @@ public static class SupportEndpoints
     {
         if (actor.TenantId is null) return Results.Forbid();
         var item = await db.SupportInvestigations.AsNoTracking().Where(x => x.Id == investigationId && x.TenantId == actor.TenantId)
-            .Select(x => new { x.Id, x.TicketId, x.BranchId, x.Title, x.Summary, x.Status, x.OpenedByUserId, x.ClosedAt, x.CreatedAt, x.UpdatedAt }).FirstOrDefaultAsync(ct);
+            .Select(x => new { x.Id, x.TicketId, x.BranchId, x.Title, x.Summary, x.Status, x.OpenedByUserId, x.ClosedAt,
+                x.ClosureDisposition, x.ClosureRationale, x.ReopenRationale, x.LastLifecycleActorUserId, x.CreatedAt, x.UpdatedAt }).FirstOrDefaultAsync(ct);
         if (item is null) return Results.NotFound();
         var branchScope = await BranchAccessResolver.ResolveAsync(db, actor, http, actor.TenantId.Value, item.BranchId, ct);
         if (!branchScope.Allowed) return Results.NotFound();
         var entries = await db.SupportInvestigationEntries.AsNoTracking().Where(x => x.TenantId == actor.TenantId && x.InvestigationId == investigationId)
             .OrderBy(x => x.CreatedAt).Select(x => new { x.Id, x.AuthorUserId, x.EntryType, x.Body, x.EvidenceReference, x.CreatedAt }).ToListAsync(ct);
-        return Results.Ok(new { investigation = item, entries });
+        var now = DateTimeOffset.UtcNow;
+        var outstandingEmployeeRequests = await db.InvestigationExplanationRequests.AsNoTracking().CountAsync(x =>
+            x.TenantId == actor.TenantId && x.InvestigationId == investigationId &&
+            x.Status == InvestigationRequestStatus.Pending && x.DueAt > now, ct);
+        var outstandingCustomerConfirmations = await db.InvestigationCustomerConfirmations.AsNoTracking().CountAsync(x =>
+            x.TenantId == actor.TenantId && x.InvestigationId == investigationId &&
+            x.Status == InvestigationRequestStatus.Pending && x.DueAt > now, ct);
+        var outstandingAppeals = await db.InvestigationAppeals.AsNoTracking().CountAsync(x =>
+            x.TenantId == actor.TenantId && x.InvestigationId == investigationId &&
+            x.Status == InvestigationAppealStatus.Submitted, ct);
+        return Results.Ok(new { investigation = item, entries, outstandingWork = new {
+            employeeExplanations = outstandingEmployeeRequests,
+            customerConfirmations = outstandingCustomerConfirmations,
+            appeals = outstandingAppeals,
+            total = outstandingEmployeeRequests + outstandingCustomerConfirmations + outstandingAppeals
+        }});
     }
 
     private static async Task<IResult> AddInvestigationEntry(Guid investigationId, AddInvestigationEntryRequest request, AppDbContext db, ICurrentActor actor, AuditWriter audit, HttpContext http, CancellationToken ct)
