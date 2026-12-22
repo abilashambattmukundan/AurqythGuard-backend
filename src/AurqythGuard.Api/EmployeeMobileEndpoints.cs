@@ -287,6 +287,11 @@ public static class EmployeeMobileEndpoints
         ICurrentActor actor,AurqythGuard.Infrastructure.Storage.IEmployeeDocumentStorage storage,CancellationToken ct)
     {
         if(!Scope(actor,out var tenantId,out var employeeId))return Results.Forbid();
+        // Verify the parent visit independently. An employee-owned evidence row
+        // must never be sufficient to authorize a download for an unrelated visit.
+        var visitExists=await db.Visits.AsNoTracking().AnyAsync(
+            x=>x.Id==visitId&&x.TenantId==tenantId&&x.EmployeeId==employeeId,ct);
+        if(!visitExists)return Results.NotFound();
         var item=await db.EmployeeWorkspaceItems.AsNoTracking().FirstOrDefaultAsync(x=>x.Id==evidenceId&&x.TenantId==tenantId&&x.EmployeeId==employeeId&&x.Category=="visit-evidence",ct);
         if(item is null)return Results.NotFound();
         using var payload=JsonDocument.Parse(item.PayloadJson);
