@@ -29,6 +29,8 @@ public sealed class EmployeeMobileApiSmokeTests : IClassFixture<WebApplicationFa
     [InlineData("GET", "/api/v1/attendance/exceptions/me")]
     [InlineData("GET", "/api/v1/reimbursements/me")]
     [InlineData("GET", "/api/v1/crm/leads/me")]
+    [InlineData("GET", "/api/v1/visits/me/00000000-0000-0000-0000-000000000001/evidence/00000000-0000-0000-0000-000000000002")]
+    [InlineData("GET", "/api/v1/expenses/me/00000000-0000-0000-0000-000000000001/evidence/00000000-0000-0000-0000-000000000002")]
     [InlineData("GET", "/api/v1/requests/me")]
     [InlineData("GET", "/api/v1/schedule-exceptions")]
     [InlineData("POST", "/api/v1/schedule-exceptions/00000000-0000-0000-0000-000000000001/review")]
