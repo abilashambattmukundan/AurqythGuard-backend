@@ -59,10 +59,11 @@ if(builder.Environment.IsProduction())
         throw new InvalidOperationException("A production HTTPS notification webhook and 32+ character shared secret are required.");
     if(!string.Equals(builder.Configuration["Documents:Provider"],"azure",StringComparison.OrdinalIgnoreCase))
         throw new InvalidOperationException("Production employee document storage must use Documents:Provider=azure.");
-    var blobConnection=builder.Configuration["Documents:Azure:ConnectionString"] ?? "";
+    var blobServiceUri=builder.Configuration["Documents:Azure:ServiceUri"] ?? "";
     var blobContainer=builder.Configuration["Documents:Azure:Container"] ?? "";
-    if(string.IsNullOrWhiteSpace(blobConnection)||blobConnection.Contains("replace",StringComparison.OrdinalIgnoreCase)||string.IsNullOrWhiteSpace(blobContainer))
-        throw new InvalidOperationException("A production Azure Blob connection string and private container name are required.");
+    if(!Uri.TryCreate(blobServiceUri,UriKind.Absolute,out var blobUri)||blobUri.Scheme!=Uri.UriSchemeHttps||
+       !blobUri.Host.EndsWith(".blob.core.windows.net",StringComparison.OrdinalIgnoreCase)||string.IsNullOrWhiteSpace(blobContainer))
+        throw new InvalidOperationException("A production HTTPS Azure Blob service URI and pre-provisioned private container name are required; managed identity provides authentication.");
     if(string.IsNullOrWhiteSpace(builder.Configuration["Documents:MalwareScan:Host"]))
         throw new InvalidOperationException("A production ClamAV malware scanner host is required.");
     if(!int.TryParse(builder.Configuration["Documents:RetentionDays"],out var documentRetentionDays)||

@@ -3,6 +3,7 @@ using AurqythGuard.Infrastructure.Persistence;
 using AurqythGuard.Infrastructure.Security;
 using AurqythGuard.Infrastructure.Notifications;
 using AurqythGuard.Infrastructure.Storage;
+using Azure.Identity;
 using Microsoft.Extensions.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -48,10 +49,16 @@ public static class DependencyInjection
         var documentProvider = configuration["Documents:Provider"] ?? "local";
         if (string.Equals(documentProvider, "azure", StringComparison.OrdinalIgnoreCase))
         {
-            var blobConnection = configuration["Documents:Azure:ConnectionString"];
-            if (string.IsNullOrWhiteSpace(blobConnection))
-                throw new InvalidOperationException("Documents:Azure:ConnectionString is required for Azure document storage.");
-            services.AddSingleton(new Azure.Storage.Blobs.BlobServiceClient(blobConnection));
+            var serviceUri = configuration["Documents:Azure:ServiceUri"];
+            if (!Uri.TryCreate(serviceUri, UriKind.Absolute, out var blobServiceUri) ||
+                blobServiceUri.Scheme != Uri.UriSchemeHttps ||
+                !blobServiceUri.Host.EndsWith(".blob.core.windows.net", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Documents:Azure:ServiceUri must be the HTTPS URI of the approved Azure Blob account.");
+            // Use the workload's managed identity (or another DefaultAzureCredential
+            // source in development). No storage account key or connection string
+            // is accepted by the production document-storage path.
+            services.AddSingleton(new Azure.Storage.Blobs.BlobServiceClient(
+                blobServiceUri, new DefaultAzureCredential()));
             services.AddSingleton<IEmployeeDocumentStorageBackend, AzureBlobEmployeeDocumentStorage>();
         }
         else if (string.Equals(documentProvider, "local", StringComparison.OrdinalIgnoreCase))

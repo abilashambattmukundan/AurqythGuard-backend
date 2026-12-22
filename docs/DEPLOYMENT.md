@@ -8,7 +8,7 @@ The docker-publish.yml workflow publishes the API image to GitHub Container Regi
 - PostgreSQL 17 with automated backups, encryption at rest, private networking and tested restore procedures.
 - TLS reverse proxy/load balancer in front of the API. Do not expose container port 8080 directly to the public internet.
 - Persistent encrypted volume for /var/lib/aurqythguard/keyring.
-- Private Azure Blob container for employee documents, with encryption at rest and restricted service identity.
+- Private Azure Blob container for employee documents, with encryption at rest, disabled anonymous access and a workload managed identity scoped to that container.
 - Internal ClamAV service reachable only on the private backend network; uploads fail closed when scanning is unavailable.
 - HTTPS notification webhook adapter endpoint with its shared secret.
 - Central log collection, metrics, uptime monitoring and alerting.
@@ -29,7 +29,7 @@ Also configure:
 - PlatformAdmin__EntraObjectIds__0 (and further indexed values) with the exact Entra user object IDs permitted to administer all tenants and subscription plans. A valid Entra login alone does not grant platform access.
 - Bootstrap__EnrollmentKey (32+ random bytes; remove/rotate after first owner bootstrap).
 - DataProtection__KeysPath=/var/lib/aurqythguard/keyring; use encrypted persistent storage. For multi-replica deployments use a shared protected key store and a platform key-encryption service.
-- Documents__Provider=azure, Documents__Azure__ConnectionString and Documents__Azure__Container for private Azure Blob storage.
+- Documents__Provider=azure, Documents__Azure__ServiceUri (for example `https://account.blob.core.windows.net`) and Documents__Azure__Container for private Azure Blob storage. The API uses `DefaultAzureCredential`; do not provide storage account keys or connection strings.
 - Documents__MalwareScan__Host and Documents__MalwareScan__Port for the internal ClamAV daemon.
 - Documents__RetentionDays (1–3650) to retain soft-deleted files before the dedicated worker permanently purges their blob and metadata.
 - Cors__AllowedOrigins__0 and further indexed entries with exact HTTPS frontend origins.
@@ -52,8 +52,8 @@ After PostgreSQL initializes:
 Never run migrations 019–021 as the runtime application roles. Do not FORCE RLS: the narrowly scoped pre-authentication SECURITY DEFINER lookup functions rely on their controlled owner and pinned search_path. The custom `app.tenant_id` GUC is a tenant filter, not a defense against arbitrary SQL execution that can set custom GUC values; parameterization, authorization and least-privilege roles remain mandatory.
 
 ## First deployment
-1. Provision host, private network, TLS proxy, PostgreSQL backups and encrypted persistent volumes.
-2. Copy the environment file and verify every production-required setting and role-specific connection string.
+1. Provision host, private network, TLS proxy, PostgreSQL backups and encrypted persistent volumes. Enable a managed identity for the API workload and grant it `Storage Blob Data Contributor` scoped only to the employee-document container.
+2. Provision the storage account and private container before starting the API. Disable public blob access and configure the container lifecycle/soft-delete policy according to the approved retention and recovery policy. Copy the environment file and verify every production-required setting and role-specific connection string.
 3. Start PostgreSQL with `docker compose up -d postgres`; wait for its health check and confirm migrations 001–018 completed on a fresh data volume.
 4. Provision the three runtime roles and apply migrations 019–021 as described above.
 5. Apply schema migrations 022–029 in order as the schema owner; verify the employee mobile RLS policies before starting the API.
@@ -67,6 +67,14 @@ Never run migrations 019–021 as the runtime application roles. Do not FORCE RL
 
 ## Upgrades and rollback
 Back up PostgreSQL and persistent volumes before every release. The SQL files are ordered migrations, not an automatic upgrade mechanism for an existing database volume. Apply each new migration once, in order, during a maintenance window; do not rely on container startup to upgrade an existing database. Keep the previous image digest available for rollback. Roll back application images only when the database schema remains backward-compatible.
+
+## Azure Blob workload identity
+
+The API authenticates to Azure Blob Storage through `DefaultAzureCredential`. In Azure-hosted environments, configure a system-assigned or user-assigned managed identity for the API workload and grant only `Storage Blob Data Contributor` at the employee-document container scope. Set `Documents__Azure__ServiceUri` to the HTTPS blob endpoint and `Documents__Azure__Container` to the pre-created private container. Do not inject storage account keys, connection strings or broad subscription-level roles.
+
+The API intentionally does not call `CreateIfNotExistsAsync`; container provisioning belongs to infrastructure deployment. The workload identity therefore does not need account/container-management permissions. A missing container or insufficient data-plane role fails the document operation rather than silently provisioning storage.
+
+For a generic Docker Compose host, `DefaultAzureCredential` must have access to an Azure-supported managed identity endpoint or a workload identity credential source. A plain non-Azure VM without identity federation must not be treated as managed-identity-ready; configure the host's supported workload identity integration before deployment. Local development can use `az login` with a developer identity granted access to a non-production test container.
 
 ## Current operational limitations
 Production document storage uses Azure Blob, ClamAV scanning and a PostgreSQL-governed retention worker. The Azure account, container, network access and retention period must be provisioned by the operator. The ClamAV service must be monitored and kept current with signature updates; the API fails closed when it cannot scan. Data Protection keys must be encrypted by the host/platform. Configure the webhook receiver and provider delivery pipeline; the backend does not ship with FCM/APNs/email/SMS credentials.
