@@ -65,6 +65,9 @@ if(builder.Environment.IsProduction())
         throw new InvalidOperationException("A production Azure Blob connection string and private container name are required.");
     if(string.IsNullOrWhiteSpace(builder.Configuration["Documents:MalwareScan:Host"]))
         throw new InvalidOperationException("A production ClamAV malware scanner host is required.");
+    if(!int.TryParse(builder.Configuration["Documents:RetentionDays"],out var documentRetentionDays)||
+       documentRetentionDays is < 1 or > 3650)
+        throw new InvalidOperationException("Documents:RetentionDays must be configured between 1 and 3650 days in production.");
 }
 
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
