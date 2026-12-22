@@ -38,7 +38,7 @@ public sealed class ClamAvEmployeeDocumentScanner(IConfiguration configuration) 
             }
 
             await network.WriteAsync(new byte[4], scanToken);
-            await network.FlushAsync(cancellationToken);
+            await network.FlushAsync(scanToken);
             using var response = new MemoryStream();
             var one = new byte[1];
             while (response.Length < 4096)
